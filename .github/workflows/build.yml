@@ -1,0 +1,102 @@
+name: Build
+
+# Linux tests run on every push.
+# The macOS build costs 10x runner minutes on a private repo, so it only runs when
+#   - the commit message contains [mac], or
+#   - a version tag (v*) is pushed, or
+#   - the workflow is started by hand.
+on:
+  push:
+    branches: [main, 'claude/**']
+    tags: ['v*']
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux build + DSP tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build \
+            libasound2-dev libx11-dev libxext-dev libxrandr-dev libxinerama-dev \
+            libxcursor-dev libxcomposite-dev libxi-dev libfreetype-dev \
+            libfontconfig1-dev libgl1-mesa-dev libcurl4-openssl-dev
+
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build
+
+      - name: DSP tests
+        run: ctest --test-dir build --output-on-failure
+
+  macos:
+    name: macOS VST3 (universal)
+    if: >-
+      github.event_name != 'push'
+      || startsWith(github.ref, 'refs/tags/')
+      || contains(github.event.head_commit.message, '[mac]')
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ninja
+        run: brew install ninja
+
+      - name: Configure
+        run: >-
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
+
+      - name: Build
+        run: cmake --build build --target LufsMaxx_VST3 lufsmaxx_tests
+
+      - name: DSP tests
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Check the bundle
+        run: |
+          VST3="build/plugin/LufsMaxx_artefacts/Release/VST3/LufsMaxx.vst3"
+          test -d "$VST3"
+          lipo -archs "$VST3/Contents/MacOS/LufsMaxx"
+          codesign -dv "$VST3" 2>&1 | head -5 || true
+
+      - name: Validate with pluginval
+        run: |
+          curl -fsSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+          unzip -q pluginval.zip
+          ./pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --validate-in-process \
+            --output-dir pluginval-logs \
+            "build/plugin/LufsMaxx_artefacts/Release/VST3/LufsMaxx.vst3"
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          ditto -c -k --keepParent \
+            "build/plugin/LufsMaxx_artefacts/Release/VST3/LufsMaxx.vst3" \
+            "dist/LufsMaxx-macOS-VST3.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LufsMaxx-macOS-VST3
+          path: dist/LufsMaxx-macOS-VST3.zip
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pluginval-logs
+          path: pluginval-logs
+          if-no-files-found: ignore

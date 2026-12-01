@@ -1,0 +1,42 @@
+cmake_minimum_required(VERSION 3.22)
+
+# Must be set before project(): oldest macOS the plug-in will load on.
+set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "Minimum macOS version")
+
+project(LufsMaxx VERSION 0.1.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
+endif()
+
+option(LUFSMAXX_BUILD_PLUGIN "Build the JUCE plug-in targets" ON)
+option(LUFSMAXX_BUILD_TESTS  "Build the DSP test-suite and tools" ON)
+set(LUFSMAXX_JUCE_PATH "" CACHE PATH "Use a local JUCE checkout instead of downloading it")
+
+add_subdirectory(dsp)
+
+if(LUFSMAXX_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+    add_subdirectory(tools)
+endif()
+
+if(LUFSMAXX_BUILD_PLUGIN)
+    if(LUFSMAXX_JUCE_PATH)
+        add_subdirectory("${LUFSMAXX_JUCE_PATH}" "${CMAKE_BINARY_DIR}/_juce" EXCLUDE_FROM_ALL)
+    else()
+        include(FetchContent)
+        FetchContent_Declare(JUCE
+            GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
+            GIT_TAG        9.0.6
+            GIT_SHALLOW    TRUE)
+        FetchContent_MakeAvailable(JUCE)
+    endif()
+    add_subdirectory(plugin)
+endif()
