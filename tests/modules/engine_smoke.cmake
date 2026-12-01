@@ -1,0 +1,3 @@
+add_executable(test_engine_smoke ${CMAKE_SOURCE_DIR}/tests/test_engine_smoke.cpp)
+target_link_libraries(test_engine_smoke PRIVATE lufsmaxx_dsp lufsmaxx_testutil lufsmaxx_warnings)
+add_test(NAME test_engine_smoke COMMAND test_engine_smoke)

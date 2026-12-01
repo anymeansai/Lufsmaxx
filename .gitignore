@@ -9,3 +9,5 @@ __pycache__/
 *.pyc
 /reference/
 /renders/
+measurement-kit/*.wav
+measurement-kit/*.json

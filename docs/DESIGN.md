@@ -1,0 +1,193 @@
+# LufsMaxx DSP design
+
+LufsMaxx is a mastering limiter: a four-band look-ahead limiter whose smoothing
+speed is chosen by a psychoacoustic audibility estimate, followed by a wideband
+catch limiter. Around it sit a low-level lift, a soft clipper and a transient
+emphasis stage.
+
+This document is the contract every module is written against.
+
+## Ground rules
+
+1. **Original code, measured constants.** Every constant that shapes the sound
+   lives in a `...Tuning` struct with a generic engineering default. Final
+   values come from fitting against measured renders, or from public standards
+   (ITU-R BS.1387 for the ear model, ITU-R BS.1770 for loudness and true peak).
+   Do not hard-code magic numbers inside process code.
+2. **Unity-ceiling domain.** The engine multiplies the input by the user Gain,
+   so inside the engine the ceiling is always 1.0 (0 dB). The Output setting is
+   one multiply at the very end. Modules never see Gain or Output.
+3. **Streaming and block-size invariant.** `process(n)` must give bit-identical
+   output for any split of the same input into blocks (n from 1 to maxBlock).
+   Modules that work on frames (FFT) buffer internally and report the delay.
+4. **Real-time safe.** No allocation, locks, I/O or exceptions in `process`.
+   Everything is sized in `prepare`. Denormals: the host wrapper sets FTZ/DAZ,
+   but states must still decay to exact zero (flush below 1e-30).
+5. **Fixed latency.** A module's `latency()` never depends on user settings.
+   A stage that is switched off still delays by the same amount.
+6. **Sample rates** 44.1 to 192 kHz. Times are in seconds and converted with
+   `round(t * fs)`. `rateFactor(fs)` is 1, 2 or 4 for FFT and partition sizes.
+7. **Channels** 1 or 2 (`kMaxChannels`).
+8. **Precision.** Audio buffers are `float`. Recursive accumulators that must
+   not drift (running sums, rotators) use `double` and are re-synchronised.
+9. C++20, no dependencies beyond the standard library in `dsp/`.
+
+## Signal flow
+
+All of this happens in the unity-ceiling domain.
+
+```
+in --[x gain]--> DcBlocker --> Lift --> SoftClip --> MultibandStage --> CatchLimiter --[x output]--> out
+                                                         ^ Punch runs inside, before the band split
+```
+
+| Stage | What it does | Latency |
+|---|---|---|
+| DcBlocker | first-order high-pass, optional | 0 |
+| Lift | raises quiet material by up to `liftDb`, leaves loud material alone | look-ahead, fixed |
+| SoftClip | 4x oversampled wave-shaper with a mix control | oversampler delay, fixed |
+| MultibandStage | 4 linear-phase bands share one ceiling; per-band look-ahead envelopes | split + selector + envelope look-ahead |
+| CatchLimiter | wideband linked look-ahead limiter, then a hard clip at 1.0 | envelope look-ahead + true-peak filter |
+
+The engine reports the sum as plug-in latency. Bypass and Delta use a dry path
+delayed by the same amount.
+
+## Modules
+
+### LookaheadEnvelope (`Envelope.h`)
+
+Turns a demand signal `d[n] >= 0` (dB of reduction needed at each sample) into a
+smooth gain-reduction curve `g[n] >= 0` (dB) with look-ahead.
+
+With `W = round(holdSec * fs)`:
+
+1. Hold: `h[n] = max(d[n-2W .. n])`.
+2. Activity: `a[n]` is a one-pole follower of `(h[n] > activityFloorDb ? 1 : 0)`
+   with separate rise and fall time constants. It is near 0 for isolated peaks
+   and near 1 while limiting is sustained or dense.
+3. Release: `y[n] = max(h[n], c[n] * y[n-1])`, `c[n] = cFast + a[n] * (cSlow - cFast)`,
+   where `cFast`, `cSlow` are `exp(-1/(tau*fs))` for the fast and slow release
+   time constants (`tau <= 0` gives 0, an instant release). Flush `y` to 0 below 1e-30.
+4. Attack: `g[n]` = Hann-weighted mean of `y` over the last `2W+1` samples
+   (`W = 0`: no smoothing).
+5. Alignment: extra pure delay so that the total latency is `alignSamples`.
+
+Guarantee (brick wall): `g[n] >= d[n - latency]` for every n. Tests must check it.
+
+### EnvelopeBank (`Envelope.h`)
+
+`K` LookaheadEnvelopes with graded speed, all aligned to the slowest one, fed
+the same demand. `blend()` crossfades linearly between neighbouring candidates
+with a per-sample fractional index `f` in `[0, K-1]`. A linear blend of aligned
+candidates keeps the brick-wall guarantee.
+
+Candidate 0 is the fastest (`W = 0`, release instant): its output is the demand
+itself, delayed. Candidate `K-1` is the slowest. Hold and release times are
+spaced geometrically between the tuned minimum and maximum.
+
+### PsychoModel (`PsychoModel.h`)
+
+Masking threshold of one channel, frame by frame, from the power spectrum of a
+Hann-windowed STFT frame. It follows the FFT ear model of ITU-R BS.1387 (PEAQ):
+outer and middle ear weighting, grouping into quarter-Bark bands, internal
+noise, level-dependent frequency spreading, forward masking, and the masking
+offset. Two tunable refinements sit on top: a tonality-dependent offset
+(noise-like maskers mask more than tonal ones) and extra masking around onsets.
+
+`groupToBands()` applies the same ear weighting and band grouping to a
+distortion spectrum so it can be compared with the mask.
+
+### SpeedSelector (`SpeedSelector.h`)
+
+Decides how fast the envelopes may be. It runs its own EnvelopeBank on the
+wideband demand `max(0, 20 log10 |x|)`, applies each candidate's gain to the
+(delayed) input, and for every analysis frame measures how audible each
+candidate's distortion is: the noise-to-mask ratio between the distortion
+spectrum (candidate output minus the level-matched input) and the PsychoModel
+mask of the input.
+
+It picks the fastest candidate whose score is under the tolerance set by
+Character, interpolates a fractional index, applies the floor and the Style
+cap, smooths the index and outputs one value per sample for all channels and
+bands. `latency()` says how far the index lags its input.
+
+### Crossover (`Crossover.h`)
+
+Linear-phase FIR split into 4 bands. The three lower bands are FIR filters of
+odd length `N`; the top band is the input delayed by `(N-1)/2` minus the others,
+so the bands sum to the delayed input exactly (to float rounding). Convolution
+is FFT-based and partitioned; `latency()` includes any partition delay.
+
+### BandAllocator, StereoLinker, TransientDetector (`BandAllocator.h`)
+
+Per sample and channel, the allocator decides how much each band must come down
+so that the signed band sum stays inside the ceiling, changing as little as
+possible: bands whose sign opposes the overshoot are left alone; the others
+share what is left by weighted water-filling (a band that already fits its
+share is untouched, the rest are scaled to their share). Output is a demand in
+dB per band, `>= 0`.
+
+StereoLinker moves each channel's band demand toward the largest demand across
+channels by a link amount. TransientDetector produces a 0..1 weight that blends
+the sustain and transient link amounts.
+
+### MultibandStage (`MultibandStage.h`)
+
+Wires Punch, Crossover, SpeedSelector, BandAllocator, StereoLinker and one
+EnvelopeBank per band and channel. Aligns the selector index with the band
+gain it steers. Applies the band gains to the delayed bands and sums them.
+With True Peak on, the ceiling handed to the allocator is lowered where the
+oversampled peak of the band sum exceeds the sample peak.
+
+### Punch (`Punch.h`)
+
+Transient emphasis ahead of the band split: a transient detector (fast against
+slow envelope) drives a short, bounded boost of the attack portion.
+
+### TruePeakDetector, CatchLimiter (`CatchLimiter.h`)
+
+TruePeakDetector estimates, for every sample, the largest magnitude of the
+4x-interpolated waveform around it (never less than the sample itself).
+
+CatchLimiter: demand `max(0, 20 log10 peak)` where peak is the largest sample
+magnitude across channels (or the true-peak estimate when True Peak is on), one
+fixed LookaheadEnvelope, gain on the delayed signal, then a hard clip at
+`+-1.0`. After it no output sample exceeds 1.0, whatever came before.
+
+### SoftClip (`SoftClip.h`)
+
+4x oversampling through two half-band FIR stages. At 4x: `u = x * drive`,
+`w = sign(u) * shape(|u|)`, `out = mix * w + (1 - mix) * x`. The shape is linear
+up to a knee start, then a smooth knee that reaches exactly 1.0 with zero slope,
+flat above. Three shapes (Low, Mid, High) differ in drive and knee start.
+Switching on or off crossfades over a few milliseconds against an equally
+delayed clean path.
+
+### Lift (`Lift.h`)
+
+Upward compression as a level-dependent gain: full `liftDb` of boost below a
+lower level, tapering to no boost near the ceiling. Peak detector linked across
+channels, look-ahead, fast attack, programme-dependent release.
+
+### DcBlocker (`DcBlocker.h`)
+
+`y = x - s`, `s += a * (x - s)` in double precision.
+
+### LoudnessMeter (`Loudness.h`)
+
+ITU-R BS.1770-4: K-weighting, 400 ms blocks, momentary, short-term and gated
+integrated loudness, and maximum true peak. Used by the plug-in's meters only.
+
+### Limiter (`Limiter.h`)
+
+The engine. Owns every stage, smooths Gain and Output, keeps the dry path for
+Bypass and Delta, reports latency and fills the meter frame.
+
+## Tests every module needs
+
+- Block-size invariance: same input, random block sizes, bit-identical output.
+- Latency: an impulse or step appears where `latency()` says.
+- No allocation in `process` (tests link the allocation guard in `tests/TestUtil.h`).
+- Silence in gives exact silence out, and states decay to exact zero.
+- All supported sample rates, mono and stereo.
+- The module's own guarantees (brick wall, exact band sum, output bound, ...).
