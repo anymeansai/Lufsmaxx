@@ -18,9 +18,11 @@ endif()
 option(LUFSMAXX_BUILD_PLUGIN "Build the JUCE plug-in targets" ON)
 option(LUFSMAXX_BUILD_TESTS  "Build the DSP test-suite and tools" ON)
 set(LUFSMAXX_JUCE_PATH "" CACHE PATH "Use a local JUCE checkout instead of downloading it")
+set(LUFSMAXX_PRODUCT_ID "" CACHE STRING "Store product ID for licence activation. Empty = development build, activation switched off")
 
 add_subdirectory(third_party)
 add_subdirectory(dsp)
+add_subdirectory(licence)
 
 if(LUFSMAXX_BUILD_TESTS)
     enable_testing()
