@@ -14,7 +14,6 @@ namespace
     constexpr float rotaryEnd   = pi * 2.75f;
 
     constexpr int knobFieldHeight = 16;     // value text under a small knob
-    constexpr int linearFieldWidth = 46;    // value text right of a slider
 
     bool isFineAdjust (const juce::ModifierKeys& mods) noexcept
     {
@@ -58,14 +57,14 @@ public:
         setAccessible (false);   // the slider itself reports the value
     }
 
-    void editorShown (juce::TextEditor* editor) override
+    void editorShown (juce::TextEditor* textEditor) override
     {
         setInterceptsMouseClicks (true, true);
-        editor->setJustification (juce::Justification::centred);
-        editor->setInputRestrictions (12, "0123456789.,+-");
-        editor->setIndents (2, 0);
-        editor->setText (owner.getTextFromValue (owner.getValue()).upToFirstOccurrenceOf (" ", false, false), false);
-        editor->selectAll();
+        textEditor->setJustification (juce::Justification::centred);
+        textEditor->setInputRestrictions (12, "0123456789.,+-");
+        textEditor->setIndents (2, 0);
+        textEditor->setText (owner.getTextFromValue (owner.getValue()).upToFirstOccurrenceOf (" ", false, false), false);
+        textEditor->selectAll();
     }
 
     void editorAboutToBeHidden (juce::TextEditor*) override
@@ -98,7 +97,10 @@ ParamSlider::ParamSlider (juce::AudioProcessorValueTreeState& state, const char*
       kind (k),
       field (std::make_unique<ValueField> (*this)),
       attachment (state, parameterId, *this),
-      reductionFont (Style::semibold (11.0f))
+      reductionFont (Style::semibold (11.0f)),
+      scaleFont (Style::regular (10.0f)),
+      scaleLow (juce::String (getMinimum(), 0)),
+      scaleHigh (juce::String (getMaximum(), 0))
 {
     setTitle (parameterName (parameter));
 
@@ -155,6 +157,7 @@ void ParamSlider::setReduction (float newReductionDb)
         return;
 
     reductionDb = newReductionDb;
+    reductionText = reductionDb >= 0.05f ? "GR -" + juce::String (reductionDb, 1) + " dB" : juce::String ("GR 0.0 dB");
     repaint (knobArea().toNearestInt());
 }
 
@@ -166,6 +169,12 @@ void ParamSlider::setDimmed (bool shouldBeDimmed)
         field->setColour (juce::Label::textColourId, dimmed ? Style::textDim : Style::text);
         repaint();
     }
+}
+
+void ParamSlider::setValueWidth (int width)
+{
+    valueWidth = width;
+    resized();
 }
 
 void ParamSlider::setValueFromUser (double newValue)
@@ -212,7 +221,7 @@ juce::Rectangle<int> ParamSlider::fieldArea() const
         }
 
         case Kind::knob:       return bounds.removeFromBottom (knobFieldHeight);
-        case Kind::linear:     return bounds.removeFromRight (linearFieldWidth);
+        case Kind::linear:     return bounds.removeFromRight (valueWidth);
         case Kind::numberBox:  return bounds.withTrimmedLeft (14).withTrimmedRight (6);
     }
 
@@ -224,7 +233,7 @@ juce::Slider::SliderLayout ParamSlider::getLayout() const
     SliderLayout layout;
 
     if (kind == Kind::linear)
-        layout.sliderBounds = getLocalBounds().withTrimmedRight (linearFieldWidth + 6).reduced (7, 0);
+        layout.sliderBounds = getLocalBounds().withTrimmedRight (valueWidth + 6).reduced (7, 0);
     else
         layout.sliderBounds = knobArea().toNearestInt();
 
@@ -312,8 +321,9 @@ void ParamSlider::paintKnob (juce::Graphics& g, bool big)
 
     if (big)
     {
-        // Gain reduction: the part of the Gain that the limiter takes back, drawn on an outer
-        // ring from (gain - reduction) up to the gain.
+        // Gain reduction, on an outer ring and on the same dB scale as the Gain: the part of
+        // the Gain that the limiter takes back, ending at the pointer. With more reduction than
+        // Gain (a hot input) it starts at 0 dB so its full length still shows.
         const auto ringRadius = radius - 3.0f;
 
         g.setColour (Style::track.withAlpha (0.55f));
@@ -321,12 +331,21 @@ void ParamSlider::paintKnob (juce::Graphics& g, bool big)
 
         if (reductionDb > 0.0f)
         {
-            const auto from = (float) valueToProportionOfLength (juce::jmax (getMinimum(), getValue() - (double) reductionDb));
-            const auto fromAngle = rotaryStart + from * (rotaryEnd - rotaryStart);
+            const auto top = juce::jmin (getMaximum(), juce::jmax (getValue(), getMinimum() + (double) reductionDb));
+            const auto toAngle = rotaryStart + (float) valueToProportionOfLength (top) * (rotaryEnd - rotaryStart);
+            const auto fromAngle = rotaryStart + (float) valueToProportionOfLength (top - (double) reductionDb) * (rotaryEnd - rotaryStart);
 
             g.setColour (Style::accent);
-            strokeArc (g, scratch, centre, ringRadius, fromAngle, juce::jmax (angle, fromAngle + 0.02f), 4.0f);
+            strokeArc (g, scratch, centre, ringRadius, fromAngle, juce::jmax (toAngle, fromAngle + 0.02f), 4.0f);
         }
+
+        // Ends of the scale.
+        g.setFont (scaleFont);
+        g.setColour (Style::textDim);
+        const auto low = onCircle (centre, radius - 2.0f, rotaryStart);
+        const auto high = onCircle (centre, radius - 2.0f, rotaryEnd);
+        g.drawText (scaleLow, juce::Rectangle<float> (24.0f, 12.0f).withCentre (low.translated (6.0f, 12.0f)), juce::Justification::centred, false);
+        g.drawText (scaleHigh, juce::Rectangle<float> (24.0f, 12.0f).withCentre (high.translated (-6.0f, 12.0f)), juce::Justification::centred, false);
     }
 
     g.setColour (Style::track);
@@ -354,17 +373,8 @@ void ParamSlider::paintKnob (juce::Graphics& g, bool big)
         const auto textArea = juce::Rectangle<float> (bodyRadius * 1.4f, 16.0f).withCentre (centre.translated (0.0f, 18.0f));
 
         g.setFont (reductionFont);
-
-        if (reductionDb >= 0.05f)
-        {
-            g.setColour (Style::accent);
-            g.drawText ("GR -" + juce::String (reductionDb, 1) + " dB", textArea, juce::Justification::centred, false);
-        }
-        else
-        {
-            g.setColour (Style::textDim);
-            g.drawText ("GR 0.0 dB", textArea, juce::Justification::centred, false);
-        }
+        g.setColour (reductionDb >= 0.05f ? Style::accent : Style::textDim);
+        g.drawText (reductionText, textArea, juce::Justification::centred, false);
     }
 }
 
@@ -440,6 +450,27 @@ void ParamToggle::paintButton (juce::Graphics& g, bool isHighlighted, bool isDow
     const auto on = getToggleState();
     const auto bounds = getLocalBounds().toFloat().reduced (0.5f);
     const auto hot = isHighlighted || isDown;
+
+    if (kind == Kind::check)
+    {
+        auto content = bounds;
+        const auto led = juce::Rectangle<float> (7.0f, 7.0f).withCentre ({ content.getX() + 4.5f, content.getCentreY() });
+        content.removeFromLeft (15.0f);
+
+        if (on)
+        {
+            g.setColour (Style::accent.withAlpha (0.25f));
+            g.fillEllipse (led.expanded (3.0f));
+        }
+
+        g.setColour (on ? Style::accent : (hot ? Style::textDim : Style::track.brighter (0.2f)));
+        g.fillEllipse (led);
+
+        g.setFont (font);
+        g.setColour (on || hot ? Style::text : Style::textSoft);
+        g.drawFittedText (getButtonText(), content.toNearestInt(), juce::Justification::centredLeft, 1, 0.85f);
+        return;
+    }
 
     if (kind == Kind::pill || kind == Kind::bypass)
     {
@@ -530,6 +561,8 @@ public:
         setRadioGroupId (1);
         setMouseCursor (juce::MouseCursor::PointingHandCursor);
     }
+
+    using juce::Button::clicked;
 
     void clicked() override
     {
@@ -642,10 +675,10 @@ void ChoiceSelector::resized()
 }
 
 //==============================================================================
-FlatButton::FlatButton (const juce::String& text, const juce::String& statusText)
-    : juce::Button (text), status (statusText), font (Style::semibold (11.5f))
+FlatButton::FlatButton (const juce::String& buttonText, const juce::String& statusText)
+    : juce::Button (buttonText), status (statusText), font (Style::semibold (11.5f))
 {
-    setTitle (text);
+    setTitle (buttonText);
     setDescription (statusText);
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
 }

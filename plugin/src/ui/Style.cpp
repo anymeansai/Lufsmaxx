@@ -21,7 +21,7 @@ namespace
         auto options = (typeface != nullptr ? juce::FontOptions (typeface) : juce::FontOptions())
                            .withHeight (height);
 
-        if (tracking != 0.0f)
+        if (tracking > 0.0f)
             options = options.withKerningFactor (tracking);
 
         return juce::Font (options);

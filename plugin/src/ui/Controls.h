@@ -52,6 +52,9 @@ public:
     /** Greys the value out while the module it belongs to is switched off. It stays usable. */
     void setDimmed (bool shouldBeDimmed);
 
+    /** Width of the value text of a linear slider (default 46). */
+    void setValueWidth (int width);
+
     /** Sets the value as one complete user gesture, as if it had been dragged there. */
     void setValueFromUser (double newValue);
 
@@ -87,9 +90,12 @@ private:
 
     juce::Path scratch;   // reused by paint: the Gain knob is redrawn every frame while limiting
     juce::Point<float> lastMousePosition, virtualMousePosition;
+    int valueWidth = 46;
     float reductionDb = 0.0f;
+    juce::String reductionText { "GR 0.0 dB" };
     bool dimmed = false;
-    juce::Font reductionFont;
+    juce::Font reductionFont, scaleFont;
+    juce::String scaleLow, scaleHigh;   // labels at the ends of the big knob's scale
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ParamSlider)
 };
@@ -103,6 +109,7 @@ public:
     enum class Kind
     {
         pill,      ///< rounded button with a light and its name
+        check,     ///< a light and its name, no box (small switches)
         power,     ///< a module's on/off switch: a power symbol
         chain,     ///< a link symbol (the stereo link)
         bypass     ///< the header's Bypass button

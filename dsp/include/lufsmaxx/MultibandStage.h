@@ -10,6 +10,7 @@
 #include "lufsmaxx/Punch.h"
 #include "lufsmaxx/Settings.h"
 #include "lufsmaxx/SpeedSelector.h"
+#include "lufsmaxx/util/DelayLine.h"
 
 namespace lufsmaxx {
 
@@ -23,12 +24,14 @@ struct MultibandTuning
     LinkTuning link;
     PunchTuning punch;
     TruePeakTuning truePeak;        ///< for the band-sum true-peak check
+    float selectorLinkBelow = 0.005f; ///< the selector analyses the channels as one while both stereo independences are below this
 
     template <class V> void visit (V&& v)
     {
         v.group ("crossover", crossover); v.group ("family", family); v.group ("selector", selector);
         v.group ("psycho", psycho); v.group ("allocator", allocator); v.group ("link", link);
         v.group ("punch", punch); v.group ("truePeak", truePeak);
+        v ("selectorLinkBelow", selectorLinkBelow);
     }
 };
 
@@ -60,8 +63,54 @@ public:
     float speed() const noexcept;
 
 private:
-    std::vector<float> state_;      // implementer: replace with real members
+    // How the pieces fit together (the derivation of the latency is in MultibandStage.cpp):
+    //
+    //   in -> Punch -+-> SpeedSelector ------------------------------------------> [index delay] --+
+    //                +-> Crossover -> [Lt] -> BandAllocator -> StereoLinker -> [demand delay] ->   |
+    //                |      |                    ^                                EnvelopeBank -> blend -> gain
+    //                |      +-> band sum -> TruePeakDetector -> ceiling            (per band and channel)
+    //                +-> TransientDetector -> [Lx + Lt] -> StereoLinker weight
+    //
+    //   Bands, late by Lt + demand delay + Le, times the gains, summed -> out.
+    //
+    // Only one of the index delay and the demand delay is ever non-zero: whichever path is ready
+    // first waits for the other.
+
+    /** One chunk of at most maxBlock_ samples, starting at `offset`. */
+    void processChunk (float* const* io, int offset, int numSamples) noexcept;
+    /** Passes the stored controls on to the parts that use them. */
+    void applyControls() noexcept;
+
+    MultibandTuning tuning_;
+    Controls controls_;
+
+    Punch punch_;
+    SpeedSelector selector_;
+    Crossover crossover_;
+    TransientDetector transient_;
+    TruePeakDetector truePeak_[kMaxChannels];   ///< on the band sum; runs with True Peak off too, so switching finds it current
+    DelayLine sumAlign_[kMaxChannels];          ///< band sum, late by the detector's latency
+    DelayLine bandAlign_[kNumBands][kMaxChannels];  ///< bands for the allocator, late by the detector's latency
+    DelayLine demandDelay_[kNumBands][kMaxChannels];///< demand, late by the index path's lead (often 0 the other way)
+    DelayLine bandDelay_[kNumBands][kMaxChannels];  ///< bands, late by demand delay + Le, to meet their gains
+    DelayLine indexDelay_;                      ///< index, late by the band path's lead
+    DelayLine weightDelay_;                     ///< transient weight, late by Lx + Lt, to meet the demand
+    std::vector<EnvelopeBank> banks_;           ///< [band * numChannels_ + channel]
+    std::vector<float> scratch_;                ///< rows of maxBlock_, see processChunk()
+
+    int numChannels_ = 0;
+    int maxBlock_ = 0;
+    int numCandidates_ = 0;         ///< K of the family
     int latency_ = 0;
+
+    // Controls as used by processChunk().
+    bool truePeakOn_ = false;
+    float sustainLink_ = 1.0f;      ///< 1 - stereoIndSustain
+    float transientLink_ = 1.0f;    ///< 1 - stereoIndTransient
+
+    // Meters of the last process() call.
+    float bandGr_[kNumBands] = {};
+    float speed_ = 0.0f;
 };
 
 } // namespace lufsmaxx

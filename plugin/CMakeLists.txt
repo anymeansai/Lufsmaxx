@@ -35,6 +35,15 @@ file(GLOB_RECURSE LUFSMAXX_PLUGIN_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.h")
 
 target_sources(LufsMaxx PRIVATE ${LUFSMAXX_PLUGIN_SOURCES})
+
+# Editor assets, embedded in the binary: the Inter typeface (SIL Open Font License 1.1, see
+# assets/fonts/Inter-OFL.txt). Code reads them through the generated LufsMaxxAssets.h.
+juce_add_binary_data(LufsMaxxAssets
+    HEADER_NAME LufsMaxxAssets.h
+    NAMESPACE LufsMaxxAssets
+    SOURCES
+        assets/fonts/Inter-Regular.ttf
+        assets/fonts/Inter-SemiBold.ttf)
 target_include_directories(LufsMaxx PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
 # ---- INTERIM: delete this block once dsp/sources.cmake lists Loudness.cpp -------------------------
@@ -65,6 +74,7 @@ target_link_libraries(LufsMaxx
     PRIVATE
         lufsmaxx_dsp
         lufsmaxx_licence
+        LufsMaxxAssets
         juce::juce_audio_utils
         juce::juce_dsp
         juce::juce_cryptography

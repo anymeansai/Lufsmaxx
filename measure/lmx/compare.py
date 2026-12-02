@@ -64,7 +64,8 @@ _SKIP = {
     "in_db", "in_peak_db", "in_true_peak_db", "loudness_in_lufs", "crest_in_db", "freq_hz", "hz",
     "carrier_hz", "loud_freq_hz", "burst_freq_hz", "start_ms", "length_ms", "window_ms", "step_up_ms", "step_down_ms",
     "time_resolution_ms", "blind_ms", "settle_tol_up_db", "settle_tol_down_db", "scatter_shift_samples",
-    "peak", "polarity", "split_between_hz", "freqs_hz", "kind", "source", "traces",
+    "peak", "polarity", "split_between_hz", "freqs_hz", "kind", "source", "traces", "problems", "upper_bounds",
+    "crosstalk_db",  # a check on the export, not limiter behaviour
 }
 _SKIP_PATHS = ("curve.in_db", "wave_curve.in")
 _FLOORS = re.compile(r"(thd_db|thdn_db|ringing_db|outside_db|scatter_db|^distortion_.*_db)$")
@@ -259,10 +260,11 @@ def compare(res_a: dict, res_b: dict, manifest: Manifest | None = None, aligned_
     is measured too; without them the comparison uses the measurements alone,
     which is all a fitter needs when it only keeps the JSON of the target.
 
-    When the two renders sit a fraction of a sample apart (their sub-sample
-    delays against the dry file differ by more than 0.02), A is shifted by that
-    fraction before the null is taken, and "fractional_shift_samples" says by
-    how much.
+    Alignment normally removes each render's fraction of a sample already
+    (`align.align_render`). When what is left still differs by more than 0.02
+    samples between the two (an analysis made with an older version), A is
+    shifted by that fraction before the null is taken, and
+    "fractional_shift_samples" says by how much.
 
     weights: {segment name: weight} for the overall score, default 1 each.
     only: compare just these segments.
@@ -278,7 +280,10 @@ def compare(res_a: dict, res_b: dict, manifest: Manifest | None = None, aligned_
     if manifest is not None and aligned_a is not None and aligned_b is not None:
         xa = aligned_a * dsp.lin(-res_a["ceiling_db"])
         xb = aligned_b * dsp.lin(-res_b["ceiling_db"])
-        shift = float(res_a["alignment"]["subsample"] - res_b["alignment"]["subsample"])
+        # what is left of each render's fraction of a sample after alignment removed it
+        left_a = res_a["alignment"]["subsample"] - res_a["alignment"].get("subsample_removed", 0.0)
+        left_b = res_b["alignment"]["subsample"] - res_b["alignment"].get("subsample_removed", 0.0)
+        shift = float(left_a - left_b)
         if abs(shift) > 0.02:
             xa = fractional_shift(xa, -shift)
         else:

@@ -313,8 +313,8 @@ void printTiming()
     }
     const double seconds = std::chrono::duration<double> (std::chrono::steady_clock::now() - start).count();
 
-    std::printf ("timing: stereo 48 kHz, %.0f us per second of audio, %.0fx real time (mean index %.2f)\n",
-                 1.0e6 * seconds / 10.0, 10.0 / seconds, meanIndex (out, r.fs, 1.0, 10.0));
+    std::printf ("timing: stereo 48 kHz, limiting throughout, %.0f us per second of audio, %.0fx real time\n",
+                 1.0e6 * seconds / 10.0, 10.0 / seconds);
 }
 
 } // namespace

@@ -35,6 +35,7 @@ public:
     std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
 
     static constexpr float seconds = 8.0f;
+    static constexpr float scaleGutter = 26.0f;
     static constexpr float rangeDb = 36.0f;
 
 private:

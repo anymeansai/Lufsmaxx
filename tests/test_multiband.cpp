@@ -1,0 +1,456 @@
+// Tests for MultibandStage (docs/DESIGN.md, "MultibandStage").
+//
+// Latencies are worked out by hand from the default tunings (see kRates). Tone levels are measured
+// by projecting the signal onto the tone's frequency over a window that holds a whole number of
+// periods of every tone in it, so the tones do not leak into each other's measurement.
+
+#include "TestUtil.h"
+
+#include "lufsmaxx/MultibandStage.h"
+
+#include <algorithm>
+#include <chrono>
+#include <limits>
+
+using namespace lufsmaxx;
+
+namespace {
+
+constexpr int kMaxBlock = 512;
+constexpr double kTwoPi = 6.283185307179586;
+
+/** latency = Lp + max (Lx + Lt + Le, Ls), all from the default tunings:
+      Lp = 2 * round (0.002 fs)                    punch look-ahead
+      Lx = (taps - 1) / 2 + partition              1023 taps, 256 partition at 44.1/48k (x2 at 96k)
+      Lt = 12 / 2                                  true-peak filter
+      Le = 2 * round (0.004 fs)                    envelope bank
+      Ls = Le + N/2 + N/4, N = nextPow2 (round (0.04 fs))
+    44.1k: 176 + max (767 + 6 + 352, 352 + 1024 + 512) = 176 + 1888 = 2064
+    48k:   192 + max (767 + 6 + 384, 384 + 1024 + 512) = 192 + 1920 = 2112
+    96k:   384 + max (1535 + 6 + 768, 768 + 2048 + 1024) = 384 + 3840 = 4224 */
+struct Rate { double fs; int latency; };
+constexpr Rate kRates[] = { { 44100.0, 2064 }, { 48000.0, 2112 }, { 96000.0, 4224 } };
+
+using Signal = std::vector<std::vector<float>>;     // [channel][sample]
+
+int toSamples (double seconds, double fs) { return static_cast<int> (std::lround (seconds * fs)); }
+int length (const Signal& x) { return static_cast<int> (x[0].size()); }
+Signal zeros (int numCh, int n) { return Signal (static_cast<size_t> (numCh), std::vector<float> (static_cast<size_t> (n), 0.0f)); }
+
+void addSine (std::vector<float>& x, double freq, double fs, float amp, double phase = 0.0)
+{
+    const auto s = testutil::sine (static_cast<int> (x.size()), freq, fs, amp, phase);
+    for (size_t i = 0; i < x.size(); ++i) x[i] += s[i];
+}
+
+/** A dense loop at 120 BPM: kick on every beat, snare on 2 and 4, hats on every 16th, a 55 Hz bass.
+    Normalised so the loudest sample is peakDb over the ceiling. */
+Signal drumLoop (double fs, int numCh, double seconds, double peakDb, uint32_t seed)
+{
+    const int total = toSamples (seconds, fs);
+    const int sixteenth = toSamples (0.125, fs);
+    Signal x = zeros (numCh, total);
+
+    for (int c = 0; c < numCh; ++c)
+    {
+        std::mt19937 rng (seed + static_cast<uint32_t> (c));
+        std::uniform_real_distribution<float> uni (-1.0f, 1.0f);
+        auto& ch = x[static_cast<size_t> (c)];
+        addSine (ch, 55.0, fs, 0.35f, 0.4 * c);
+
+        for (int step = 0; step * sixteenth < total; ++step)
+        {
+            const int start = step * sixteenth;
+            double phase = 0.0;
+            float previous = 0.0f;
+            for (int i = start; i < std::min (total, start + 4 * sixteenth); ++i)
+            {
+                const double t = (i - start) / fs;
+                float v = 0.0f;
+                if (step % 4 == 0)          // kick: falling pitch, long decay
+                {
+                    phase += kTwoPi * (50.0 + 110.0 * std::exp (-t / 0.03)) / fs;
+                    v += static_cast<float> (std::sin (phase) * std::exp (-t / 0.25));
+                }
+                if (step % 8 == 4)          // snare: tone and noise
+                    v += static_cast<float> ((0.5 * std::sin (kTwoPi * 190.0 * t) + 0.6 * uni (rng)) * std::exp (-t / 0.09));
+                const float n = uni (rng);  // hat: differenced noise, very short
+                v += static_cast<float> (0.3 * (n - previous) * std::exp (-t / 0.02));
+                previous = n;
+                ch[static_cast<size_t> (i)] += v;
+            }
+        }
+    }
+
+    double peak = 0.0;
+    for (const auto& ch : x) peak = std::max (peak, testutil::maxAbs (ch));
+    const auto scale = static_cast<float> (std::pow (10.0, peakDb / 20.0) / peak);
+    for (auto& ch : x) for (auto& v : ch) v *= scale;
+    return x;
+}
+
+Signal noiseSignal (double fs, int numCh, double seconds, float amp, uint32_t seed)
+{
+    Signal x;
+    for (int c = 0; c < numCh; ++c)
+        x.push_back (testutil::noise (toSamples (seconds, fs), seed + static_cast<uint32_t> (c), amp));
+    return x;
+}
+
+MultibandStage::Controls allOff() { return MultibandStage::Controls {}; }
+
+/** Processes x[begin, end) in place: one call for the whole range when blockSeed is 0 (far more than
+    maxBlockSize, so the stage must split it), else random blocks. Counts allocations and checks the
+    meters after every call. */
+void processRange (MultibandStage& st, Signal& x, int begin, int end, uint32_t blockSeed,
+                   long* allocations = nullptr, bool* metersOk = nullptr)
+{
+    const auto call = [&] (int offset, int n)
+    {
+        float* ptr[2] = { x.front().data() + offset, x.back().data() + offset };
+        testutil::AllocGuard guard;
+        st.process (ptr, n);
+        if (allocations != nullptr) *allocations += guard.count();
+        if (metersOk != nullptr)
+        {
+            for (int b = 0; b < kNumBands; ++b)
+                *metersOk = *metersOk && std::isfinite (st.bandReductionDb (b)) && st.bandReductionDb (b) >= 0.0f;
+            *metersOk = *metersOk && st.speed() >= 0.0f && st.speed() <= 1.0f;
+        }
+    };
+
+    if (blockSeed == 0)
+        call (begin, end - begin);
+    else
+        testutil::forRandomBlocks (end - begin, kMaxBlock, blockSeed, [&] (int offset, int n) { call (begin + offset, n); });
+}
+
+Signal run (const Rate& r, const Signal& in, const MultibandStage::Controls& c, uint32_t blockSeed = 0, bool* metersOk = nullptr)
+{
+    MultibandStage st;
+    st.prepare (r.fs, static_cast<int> (in.size()), kMaxBlock, MultibandTuning {});
+    st.setControls (c);
+    Signal x = in;
+    processRange (st, x, 0, length (x), blockSeed, nullptr, metersOk);
+    return x;
+}
+
+/** Amplitude of the component at freq in x[from, from + count). */
+double amplitude (const std::vector<float>& x, int from, int count, double freq, double fs)
+{
+    double re = 0.0, im = 0.0;
+    for (int i = 0; i < count; ++i)
+    {
+        const double ph = kTwoPi * freq * (from + i) / fs;
+        re += x[static_cast<size_t> (from + i)] * std::cos (ph);
+        im += x[static_cast<size_t> (from + i)] * std::sin (ph);
+    }
+    return 2.0 * std::sqrt (re * re + im * im) / count;
+}
+
+/** How much the tone at freq came down (dB), over the last `window` input samples that have reached
+    the output. */
+double reductionDb (const Rate& r, const std::vector<float>& in, const std::vector<float>& out, double freq, int window)
+{
+    const int from = static_cast<int> (in.size()) - r.latency - window;
+    return testutil::toDb (amplitude (in, from, window, freq, r.fs) / amplitude (out, from + r.latency, window, freq, r.fs));
+}
+
+//======================================================================================================
+
+/** An impulse comes out exactly latency() later, whatever the controls; latency() never moves. */
+void testLatency (const Rate& r, int numCh)
+{
+    MultibandStage::Controls punchy;   punchy.punchOn = true; punchy.punch = 2.0f;
+    MultibandStage::Controls peaky;    peaky.truePeak = true;
+    MultibandStage::Controls apart;    apart.stereoIndSustain = 1.0f; apart.stereoIndTransient = 1.0f;
+    MultibandStage::Controls slow;     slow.character = 10.0f; slow.style = 3;
+    MultibandStage::Controls fast;     fast.character = 0.0f; fast.style = 0;
+    const MultibandStage::Controls cases[] = { allOff(), punchy, peaky, apart, slow, fast };
+
+    MultibandStage st;
+    st.prepare (r.fs, numCh, kMaxBlock, MultibandTuning {});
+    CHECK_MSG (st.latency() == r.latency, "fs %.0f: latency %d, expected %d", r.fs, st.latency(), r.latency);
+
+    const int at = 1000;
+    for (const auto& c : cases)
+    {
+        st.setControls (c);
+        st.reset();
+        CHECK (st.latency() == r.latency);
+
+        Signal x = zeros (numCh, at + r.latency + 2000);
+        for (auto& ch : x) ch[at] = 0.2f;      // 12 dB of punch still leaves it under the ceiling
+        processRange (st, x, 0, length (x), 5);
+
+        for (const auto& ch : x)
+        {
+            const auto peak = std::max_element (ch.begin(), ch.end(), [] (float a, float b) { return std::abs (a) < std::abs (b); });
+            const int where = static_cast<int> (peak - ch.begin());
+            double rest = 0.0;
+            for (int i = 0; i < length (x); ++i) if (i != where) rest = std::max (rest, static_cast<double> (std::abs (ch[static_cast<size_t> (i)])));
+            CHECK_MSG (where == at + r.latency && *peak >= 0.2f - 1.0e-5f && rest < 1.0e-5,
+                       "fs %.0f, %d ch: peak %.4f at %d, rest %.2g", r.fs, numCh, static_cast<double> (*peak), where - at, rest);
+        }
+    }
+}
+
+/** Below the ceiling with everything off the stage is a delay: output = input, latency() late. */
+void testTransparent (const Rate& r, int numCh)
+{
+    Signal in = noiseSignal (r.fs, numCh, 1.0, 0.3f, 3);
+    for (int c = 0; c < numCh; ++c)
+    {
+        addSine (in[static_cast<size_t> (c)], 100.0, r.fs, 0.25f, 0.5 * c);
+        addSine (in[static_cast<size_t> (c)], 3000.0, r.fs, 0.2f);
+    }
+
+    MultibandStage st;
+    st.prepare (r.fs, numCh, kMaxBlock, MultibandTuning {});
+    Signal out = in;
+    processRange (st, out, 0, length (out), 9);
+
+    double worst = 0.0;
+    for (int c = 0; c < numCh; ++c)
+        for (int i = r.latency; i < length (in); ++i)
+            worst = std::max (worst, static_cast<double> (std::abs (out[static_cast<size_t> (c)][static_cast<size_t> (i)]
+                                                                     - in[static_cast<size_t> (c)][static_cast<size_t> (i - r.latency)])));
+    CHECK_MSG (worst < 1.0e-5, "fs %.0f, %d ch: largest difference %.3g", r.fs, numCh, worst);
+    for (int b = 0; b < kNumBands; ++b) CHECK (st.bandReductionDb (b) == 0.0f);
+}
+
+/** Four hot tones, one per band: every one comes down, none comes up, and the meters stay >= 0. */
+void testNoBoost (const Rate& r, int numCh)
+{
+    const double freqs[kNumBands] = { 50.0, 400.0, 2500.0, 12000.0 };   // all multiples of 50 Hz
+    Signal in = zeros (numCh, toSamples (1.5, r.fs));
+    for (int c = 0; c < numCh; ++c)
+        for (int b = 0; b < kNumBands; ++b)
+            addSine (in[static_cast<size_t> (c)], freqs[b], r.fs, 0.8f, 0.7 * b + 0.3 * c);
+
+    bool metersOk = true;
+    const Signal out = run (r, in, allOff(), 11, &metersOk);
+    CHECK (metersOk);
+
+    const int window = 20 * toSamples (1.0 / 50.0, r.fs);
+    for (int c = 0; c < numCh; ++c)
+        for (int b = 0; b < kNumBands; ++b)
+        {
+            const double db = reductionDb (r, in[static_cast<size_t> (c)], out[static_cast<size_t> (c)], freqs[b], window);
+            CHECK_MSG (db > -0.01, "fs %.0f, ch %d, %.0f Hz: %.3f dB of boost", r.fs, c, freqs[b], -db);
+        }
+}
+
+/** Overshoot of the stage on hot material, for the report. The catch limiter takes care of it. */
+struct Overshoot { double worst = 1.0; long over = 0; long total = 0; };
+
+void measureHot (const Rate& r, int numCh, const Signal& in, Overshoot& o)
+{
+    const Signal out = run (r, in, allOff());
+    for (const auto& ch : out)
+        for (int i = r.latency; i < length (out); ++i)
+        {
+            const double v = std::abs (ch[static_cast<size_t> (i)]);
+            o.worst = std::max (o.worst, v);
+            o.over += v > 1.0 ? 1 : 0;
+            ++o.total;
+        }
+    static_cast<void> (numCh);
+}
+
+void testHot()
+{
+    Overshoot noise, drums;
+    for (const Rate& r : kRates)
+        for (int numCh : { 1, 2 })
+        {
+            measureHot (r, numCh, noiseSignal (r.fs, numCh, 2.0, 2.0f, 21), noise);
+            measureHot (r, numCh, drumLoop (r.fs, numCh, 2.0, 10.0, 31), drums);
+        }
+
+    for (const auto* o : { &noise, &drums })
+    {
+        const double share = static_cast<double> (o->over) / static_cast<double> (o->total);
+        std::printf ("hot %s: worst %.3f dB over the ceiling, %.4f %% of samples over\n",
+                     o == &noise ? "noise +6 dB" : "drum loop +10 dB", testutil::toDb (o->worst), 100.0 * share);
+        CHECK (testutil::toDb (o->worst) < 1.0);
+        CHECK (share < 0.005);
+    }
+}
+
+/** A loud 60 Hz tone and a quiet 3 kHz tone: only the low band comes down. */
+void testSeparation (const Rate& r, int numCh)
+{
+    Signal in = zeros (numCh, toSamples (1.5, r.fs));
+    for (auto& ch : in)
+    {
+        addSine (ch, 60.0, r.fs, 3.0f);
+        addSine (ch, 3000.0, r.fs, 0.1f);
+    }
+
+    const Signal out = run (r, in, allOff());
+    const int window = 24 * toSamples (1.0 / 60.0, r.fs);
+    const double low = reductionDb (r, in[0], out[0], 60.0, window);
+    const double high = reductionDb (r, in[0], out[0], 3000.0, window);
+    CHECK_MSG (low > 6.0 && std::abs (high) < 0.1, "fs %.0f, %d ch: 60 Hz down %.2f dB, 3 kHz down %.3f dB", r.fs, numCh, low, high);
+}
+
+/** A loud tone in the left channel only: at link 1 the right channel's same band comes down with it,
+    at independence 1 it is left alone. */
+void testStereoLink (const Rate& r)
+{
+    Signal in = zeros (2, toSamples (1.5, r.fs));
+    addSine (in[0], 400.0, r.fs, 3.0f);
+    addSine (in[1], 500.0, r.fs, 0.2f);         // same band (120 Hz .. 1 kHz), far under the ceiling
+    const int window = 40 * toSamples (1.0 / 100.0, r.fs);
+
+    MultibandStage::Controls apart;
+    apart.stereoIndSustain = 1.0f;
+    apart.stereoIndTransient = 1.0f;
+
+    const Signal linkedOut = run (r, in, allOff());
+    const Signal apartOut = run (r, in, apart);
+    const double linkedLeft = reductionDb (r, in[0], linkedOut[0], 400.0, window);
+    const double linkedRight = reductionDb (r, in[1], linkedOut[1], 500.0, window);
+    const double apartLeft = reductionDb (r, in[0], apartOut[0], 400.0, window);
+    const double apartRight = reductionDb (r, in[1], apartOut[1], 500.0, window);
+
+    CHECK_MSG (linkedLeft > 6.0 && linkedRight > 6.0, "fs %.0f linked: left %.2f, right %.2f dB", r.fs, linkedLeft, linkedRight);
+    CHECK_MSG (apartLeft > 6.0 && std::abs (apartRight) < 0.01, "fs %.0f apart: left %.2f, right %.3f dB", r.fs, apartLeft, apartRight);
+}
+
+/** Random blocks, one call far over maxBlockSize and a second pass after reset() give bit-identical
+    output across control changes, with every option in use; no allocation in process(). */
+void testBlocks (const Rate& r, int numCh)
+{
+    Signal in = drumLoop (r.fs, numCh, 1.5, 8.0, 41);
+    const Signal hiss = noiseSignal (r.fs, numCh, 1.5, 0.5f, 43);
+    for (size_t c = 0; c < in.size(); ++c)
+        for (size_t i = 0; i < in[c].size(); ++i) in[c][i] += hiss[c][i];
+    const int switchAt = toSamples (0.7, r.fs) + 101;
+
+    MultibandStage::Controls first;
+    first.truePeak = true; first.punchOn = true; first.punch = 1.0f;
+    first.stereoIndSustain = 0.3f; first.stereoIndTransient = 0.7f; first.character = 6.0f; first.style = 2;
+    MultibandStage::Controls second;
+    second.character = 1.0f; second.style = 0; second.stereoIndTransient = 1.0f;
+
+    MultibandStage st;
+    st.prepare (r.fs, numCh, kMaxBlock, MultibandTuning {});
+
+    const auto pass = [&] (uint32_t seedA, uint32_t seedB, long* allocations)
+    {
+        Signal x = in;
+        st.reset();
+        st.setControls (first);
+        processRange (st, x, 0, switchAt, seedA, allocations);
+        st.setControls (second);
+        processRange (st, x, switchAt, length (x), seedB, allocations);
+        return x;
+    };
+
+    long allocations = 0;
+    const Signal whole = pass (0, 0, nullptr);
+    const Signal blocks = pass (7, 8, &allocations);
+    const Signal again = pass (0, 0, nullptr);
+
+    bool same = true, finite = true;
+    for (int c = 0; c < numCh; ++c)
+    {
+        same = same && testutil::identical (whole[static_cast<size_t> (c)], blocks[static_cast<size_t> (c)])
+                    && testutil::identical (whole[static_cast<size_t> (c)], again[static_cast<size_t> (c)]);
+        for (float v : whole[static_cast<size_t> (c)]) finite = finite && std::isfinite (v);
+    }
+    CHECK_MSG (same, "fs %.0f, %d ch", r.fs, numCh);
+    CHECK (finite);
+    CHECK (allocations == 0);
+}
+
+/** Silence gives exact silence. Loud material, then huge, infinite and NaN samples, then silence:
+    the output stays finite and ends in exact silence. */
+void testSilenceAndExtremes (const Rate& r, int numCh)
+{
+    MultibandStage::Controls c;
+    c.truePeak = true; c.punchOn = true; c.punch = 2.0f;
+
+    MultibandStage st;
+    st.prepare (r.fs, numCh, kMaxBlock, MultibandTuning {});
+    st.setControls (c);
+
+    Signal quiet = zeros (numCh, toSamples (0.5, r.fs));
+    processRange (st, quiet, 0, length (quiet), 13);
+    bool silent = true;
+    for (const auto& ch : quiet) for (float v : ch) silent = silent && v == 0.0f;
+    CHECK (silent);
+
+    Signal x = noiseSignal (r.fs, numCh, 2.0, 4.0f, 51);
+    const float extremes[] = { 1.0e30f, std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(),
+                               std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(),
+                               std::numeric_limits<float>::quiet_NaN(), 0.0f };
+    for (auto& ch : x)
+    {
+        for (int i = toSamples (0.3, r.fs); i < toSamples (0.35, r.fs); ++i)
+            ch[static_cast<size_t> (i)] = extremes[i % 7];
+        std::fill (ch.begin() + toSamples (0.35, r.fs), ch.end(), 0.0f);
+    }
+
+    bool metersOk = true;
+    processRange (st, x, 0, length (x), 17, nullptr, &metersOk);
+    CHECK (metersOk);
+
+    bool finite = true, endsSilent = true;
+    for (const auto& ch : x)
+        for (int i = 0; i < length (x); ++i)
+        {
+            finite = finite && std::isfinite (ch[static_cast<size_t> (i)]);
+            if (i >= toSamples (1.5, r.fs)) endsSilent = endsSilent && ch[static_cast<size_t> (i)] == 0.0f;
+        }
+    CHECK_MSG (finite && endsSilent, "fs %.0f, %d ch", r.fs, numCh);
+}
+
+/** One line: cost per second of hot stereo audio at 48 and 192 kHz. */
+void printTiming()
+{
+    double us[2] = {};
+    const double rates[2] = { 48000.0, 192000.0 };
+    for (int k = 0; k < 2; ++k)
+    {
+        const double seconds = 5.0;
+        Signal x = drumLoop (rates[k], 2, seconds, 10.0, 61);
+        MultibandStage st;
+        st.prepare (rates[k], 2, kMaxBlock, MultibandTuning {});
+
+        const auto start = std::chrono::steady_clock::now();
+        for (int offset = 0; offset < length (x); offset += kMaxBlock)
+        {
+            float* ptr[2] = { x[0].data() + offset, x[1].data() + offset };
+            st.process (ptr, std::min (kMaxBlock, length (x) - offset));
+        }
+        us[k] = 1.0e6 * std::chrono::duration<double> (std::chrono::steady_clock::now() - start).count() / seconds;
+    }
+
+    std::printf ("timing: stereo, drum loop +10 dB: %.0f us per second of audio at 48 kHz, %.0f us at 192 kHz\n", us[0], us[1]);
+}
+
+} // namespace
+
+int main()
+{
+    for (const Rate& r : kRates)
+    {
+        for (int numCh : { 1, 2 })
+        {
+            testLatency (r, numCh);
+            testTransparent (r, numCh);
+            testNoBoost (r, numCh);
+            testSeparation (r, numCh);
+            testBlocks (r, numCh);
+            testSilenceAndExtremes (r, numCh);
+        }
+        testStereoLink (r);
+    }
+
+    testHot();
+    printTiming();
+    return testutil::finish ("test_multiband");
+}

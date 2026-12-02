@@ -57,15 +57,23 @@ def _ramp(r: dict) -> str:
             f"top gain {_n(r['gain_top_db'])} dB; highest output peak {_n(r['max_out_peak_db'])} dB")
 
 
+def _hold(f: dict) -> str:
+    return ("<= " if f.get("hold_upper_bound") else "") + _ms(f["hold_ms"])
+
+
 def _fit(b: dict) -> str:
     if b.get("best_fit") == 2 and b.get("fit2"):
         f = b["fit2"]
         return (f"release {_ms(f['tau_fast_ms'])} ({100 * f['frac_fast']:.0f} %) + {_ms(f['tau_slow_ms'])} "
-                f"after {_ms(f['hold_ms'])} hold (fit error {f['rms_err_db']:.2f} dB)")
+                f"after {_hold(f)} hold (fit error {f['rms_err_db']:.2f} dB)")
     if b.get("fit1"):
         f = b["fit1"]
-        return f"release {_ms(f['tau_ms'])} after {_ms(f['hold_ms'])} hold (fit error {f['rms_err_db']:.2f} dB)"
+        return f"release {_ms(f['tau_ms'])} after {_hold(f)} hold (fit error {f['rms_err_db']:.2f} dB)"
     return "no release to fit"
+
+
+def _rec(b: dict, key: str) -> str:
+    return ("<= " if key in (b.get("upper_bounds") or []) else "") + _ms(b[key])
 
 
 def _bursts(r: dict) -> list[str]:
@@ -78,12 +86,12 @@ def _bursts(r: dict) -> list[str]:
         _ms(looks[0]) if looks else "-")
     out = [f"bed gain {_n(r['rest_gain_db'])} dB; reduction {_n(gr, '.2f')} dB; look-ahead {look} "
            f"(sees {r['blind_ms']:.1f} ms or more); {_fit(longest)}; back within 1 dB after "
-           f"{_ms(longest['recover_1db_ms'])}, 0.1 dB after {_ms(longest['recover_01db_ms'])}"]
+           f"{_rec(longest, 'recover_1db_ms')}, 0.1 dB after {_rec(longest, 'recover_01db_ms')}"]
     d = r.get("dense")
     if d:
         at, ai = d["after_train"], d["after_isolated"]
-        out.append(f"after the dense train: tau {_ms(at['tau_ms'])}, 1 dB after {_ms(at['recover_1db_ms'])}; "
-                   f"after the isolated burst: tau {_ms(ai['tau_ms'])}, 1 dB after {_ms(ai['recover_1db_ms'])}; "
+        out.append(f"after the dense train: tau {_ms(at['tau_ms'])}, 1 dB after {_rec(at, 'recover_1db_ms')}; "
+                   f"after the isolated burst: tau {_ms(ai['tau_ms'])}, 1 dB after {_rec(ai, 'recover_1db_ms')}; "
                    f"tau ratio {_n(d['tau_ratio'], '.2f')}; bed in the train gaps {_n(d['train_bed_gain_min_db'])} dB")
     return out
 
@@ -119,7 +127,7 @@ def _cross_band(r: dict) -> str:
 def _stereo(r: dict) -> str:
     tones = ", ".join(f"{_hz(t['freq_hz'])} dips {_n(t['dip_mean_db'], '.2f')} dB (link {_n(t['link'], '.2f')})"
                       for t in r["right"]["tones"])
-    return f"left burst gain {_n(r['left']['burst_gain_db'])} dB; right: {tones}"
+    return f"left burst gain {_n(r['left']['burst_gain_db'])} dB; right: {tones}; crosstalk {_n(r.get('crosstalk_db'), '.0f')} dB"
 
 
 def _tone(r: dict) -> str:

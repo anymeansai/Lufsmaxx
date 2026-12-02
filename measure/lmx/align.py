@@ -33,22 +33,46 @@ def _take(x: np.ndarray, a: int, b: int) -> np.ndarray:
     return out
 
 
+def _chans(x: np.ndarray) -> np.ndarray:
+    return x if x.ndim == 2 else x[:, None]
+
+
 def local_delay(dry: np.ndarray, render: np.ndarray, start: int, length: int, lag_lo: int, lag_hi: int) -> dict:
     """Whole-sample delay of `render` against dry[start:start+length], searched over lags lag_lo..lag_hi.
 
-    Returns the lag with the largest |cross-correlation|, the polarity (sign of the
-    correlation there) and `corr`, the correlation normalised to 0..1 (1 = the
-    render window is a scaled copy of the dry block).
+    Mono (n,) or frames x channels. Each channel is correlated with its own dry
+    channel (a one-channel render against the dry mid), and the magnitudes are
+    added, so a channel with inverted polarity does not cancel the other.
+    Returns the lag with the largest summed |cross-correlation|, the polarity of
+    each channel there (`polarity_per_channel`), `polarity` (+1, or -1 when every
+    channel is inverted) and `corr`, the match normalised to 0..1 (1 = the render
+    window is a scaled copy of the dry block, channel by channel).
     """
-    ref = _take(dry, start, start + length)
-    sig = _take(render, start + lag_lo, start + length + lag_hi)
-    c = signal.correlate(sig, ref, mode="valid", method="fft")
-    k = int(np.argmax(np.abs(c)))
-    e_ref = float(np.sum(ref * ref))
-    win = sig[k:k + length]
-    e_sig = float(np.sum(win * win))
-    corr = abs(float(c[k])) / np.sqrt(e_ref * e_sig) if e_ref > 0.0 and e_sig > 0.0 else 0.0
-    return {"lag": lag_lo + k, "polarity": 1 if c[k] >= 0.0 else -1, "corr": float(corr)}
+    d2, r2 = _chans(dry), _chans(render)
+    if r2.shape[1] != d2.shape[1]:
+        d2 = np.mean(d2, axis=1, keepdims=True)
+        if r2.shape[1] != 1:
+            r2 = np.mean(r2, axis=1, keepdims=True)
+    cs, e_ref, sigs = [], 0.0, []
+    for ch in range(r2.shape[1]):
+        ref = _take(d2[:, ch], start, start + length)
+        sig = _take(r2[:, ch], start + lag_lo, start + length + lag_hi)
+        cs.append(signal.correlate(sig, ref, mode="valid", method="fft"))
+        e_ref += float(np.sum(ref * ref))
+        sigs.append(sig)
+    total = np.sum(np.abs(np.array(cs)), axis=0)
+    k = int(np.argmax(total))
+    e_sig = float(sum(np.sum(sg[k:k + length] ** 2) for sg in sigs))
+    corr = float(total[k]) / np.sqrt(e_ref * e_sig) if e_ref > 0.0 and e_sig > 0.0 else 0.0
+    pols = [1 if c[k] >= 0.0 else -1 for c in cs]
+    return {"lag": lag_lo + k, "polarity": -1 if all(p < 0 for p in pols) else 1,
+            "polarity_per_channel": pols, "corr": float(corr)}
+
+
+def _mono_fixed(render: np.ndarray, pols) -> np.ndarray:
+    """Mean of the channels after undoing each channel's polarity."""
+    r2 = _chans(render)
+    return np.mean(r2 * np.asarray(pols, dtype=np.float64)[None, :r2.shape[1]], axis=1)
 
 
 def subsample_delay(ref: np.ndarray, sig: np.ndarray, fs: float, f_lo: float = 200.0, f_hi: float | None = None) -> float:
@@ -81,8 +105,8 @@ def find_delay(dry: np.ndarray, render: np.ndarray, manifest: Manifest,
       delay_samples   whole-sample delay used for alignment (from the opening block)
       delay_ms        the same in milliseconds
       subsample       fraction of a sample on top of delay_samples (opening block)
-      polarity        +1 or -1
-      polarity_per_channel
+      polarity        +1, or -1 when every channel is inverted
+      polarity_per_channel   +1 or -1 per channel of the render (alignment undoes each)
       corr            0..1 quality of the opening match (below 0.5: do not trust the delay)
       delay_start     delay at the opening sync impulse, samples, with fraction
       delay_end       delay at the closing sync impulse, samples, with fraction
@@ -91,30 +115,23 @@ def find_delay(dry: np.ndarray, render: np.ndarray, manifest: Manifest,
       ok / problems   plain-language list of what is wrong, empty when fine
     """
     fs = manifest.fs
-    dm, rm = _mono(dry), _mono(render)
     impulses = manifest.by_kind("impulse")
     sweeps = manifest.by_kind("sweep")
     if impulses:
         b0 = impulses[0]["start"] - 64
         b1 = (sweeps[0]["start"] + sweeps[0]["length"]) if sweeps else impulses[0]["start"] + impulses[0]["length"]
     else:
-        b0, b1 = 0, min(len(dm), 5 * fs)
+        b0, b1 = 0, min(len(dry), 5 * fs)
     lo, hi = -int(max_advance_s * fs), int(max_delay_s * fs)
-    main = local_delay(dm, rm, b0, b1 - b0, lo, hi)
-    lag, pol = main["lag"], main["polarity"]
+    main = local_delay(dry, render, b0, b1 - b0, lo, hi)
+    lag, pol, pol_ch = main["lag"], main["polarity"], main["polarity_per_channel"]
+    dm, rm = _mono(dry), _mono_fixed(render, pol_ch)
 
     if sweeps:
         s0, s1 = sweeps[0]["start"], sweeps[0]["start"] + sweeps[0]["length"]
     else:
         s0, s1 = b0, b1
-    sub = subsample_delay(_take(dm, s0, s1), pol * _take(rm, s0 + lag, s1 + lag), fs)
-
-    pol_ch = []
-    for ch in range(render.shape[1] if render.ndim == 2 else 1):
-        r = render[:, ch] if render.ndim == 2 else render
-        d = dry[:, min(ch, dry.shape[1] - 1)] if dry.ndim == 2 else dry
-        c = float(np.dot(_take(d, b0, b1), _take(r, b0 + lag, b1 + lag)))
-        pol_ch.append(1 if c >= 0.0 else -1)
+    sub = subsample_delay(_take(dm, s0, s1), _take(rm, s0 + lag, s1 + lag), fs)
 
     def at_impulse(seg: dict, search: int) -> float:
         p = seg["start"]
@@ -157,25 +174,47 @@ def find_delay(dry: np.ndarray, render: np.ndarray, manifest: Manifest,
     }
 
 
-def apply_alignment(render: np.ndarray, delay: int, frames: int, polarity: int = 1, channels: int = 2) -> np.ndarray:
-    """The render moved earlier by `delay` samples, cut or zero-padded to `frames`, with polarity undone.
+def apply_alignment(render: np.ndarray, delay: int, frames: int, polarity=1, channels: int = 2,
+                    fraction: float = 0.0) -> np.ndarray:
+    """The render moved earlier by `delay` + `fraction` samples, cut or zero-padded to `frames`, polarity undone.
 
-    A mono render is copied to every channel.
+    `polarity` is +1, -1 or one value per channel of the render. A mono render
+    is copied to every channel. A non-zero `fraction` is removed with
+    `dsp.fractional_shift` (band-limited, exact for a pure delay).
     """
     r = render if render.ndim == 2 else render[:, None]
+    pol = np.atleast_1d(np.asarray(polarity, dtype=np.float64))
+    r = r * (pol[None, :] if len(pol) == r.shape[1] else pol[0])
     if r.shape[1] == 1 and channels > 1:
         r = np.repeat(r, channels, axis=1)
     out = np.zeros((frames, r.shape[1]))
     lo, hi = max(delay, 0), min(delay + frames, len(r))
     if hi > lo:
         out[lo - delay:hi - delay] = r[lo:hi]
-    return polarity * out
+    if fraction:
+        out = dsp.fractional_shift(out, -fraction)
+    return out
+
+
+FRACTION_MIN = 0.005  # sub-sample delays smaller than this are left in (their effect is below -50 dB at 10 kHz)
 
 
 def align_render(dry: np.ndarray, render: np.ndarray, manifest: Manifest, **kw) -> tuple[np.ndarray, dict]:
-    """find_delay + apply_alignment: returns (aligned render with the dry file's shape, alignment info)."""
+    """find_delay + apply_alignment: returns (aligned render with the dry file's shape, alignment info).
+
+    The fraction of a sample left after the whole-sample delay is removed too
+    when it is at least FRACTION_MIN, so that every measurement that compares
+    output and input sample by sample (impulse, distortion, null) sees the
+    render in the dry file's time. info["subsample_removed"] says how much was
+    removed (0 when nothing was). Sample peaks of the aligned render are then
+    read off the re-timed waveform; true peaks do not change.
+    """
     info = find_delay(dry, render, manifest, **kw)
-    return apply_alignment(render, info["delay_samples"], len(dry), info["polarity"], dry.shape[1]), info
+    frac = info["subsample"] if abs(info["subsample"]) >= FRACTION_MIN else 0.0
+    info["subsample_removed"] = float(frac)
+    aligned = apply_alignment(render, info["delay_samples"], len(dry), info["polarity_per_channel"], dry.shape[1],
+                              fraction=frac)
+    return aligned, info
 
 
 def check_dry(dry: np.ndarray, render: np.ndarray, manifest: Manifest) -> dict:
@@ -196,7 +235,7 @@ def check_dry(dry: np.ndarray, render: np.ndarray, manifest: Manifest) -> dict:
     all when the timing is broken (stretched or wrong file).
     """
     info = find_delay(dry, render, manifest)
-    y = apply_alignment(render, info["delay_samples"], len(dry), info["polarity"], dry.shape[1])
+    y = apply_alignment(render, info["delay_samples"], len(dry), info["polarity_per_channel"], dry.shape[1])
     problems = list(info["problems"])
     timing_ok = bool(info["ok"])
     if timing_ok and abs(info["subsample"]) > 0.02:

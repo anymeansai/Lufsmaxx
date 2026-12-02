@@ -382,22 +382,34 @@ def _detrended_sd(v: np.ndarray) -> float:
     return float(np.std(v[ok] - np.polyval(np.polyfit(n, v[ok], 1), n)))
 
 
-def _recovery_times(t: np.ndarray, deficit: np.ndarray) -> dict:
-    """Time from which the deficit stays within 3, 1 and 0.1 dB: 0 = never left, None = not back in the window."""
-    out = {}
+def _recovery_times(t: np.ndarray, deficit: np.ndarray, depth: float | None = None) -> tuple[dict, list[str]]:
+    """Time from which the deficit stays within 3, 1 and 0.1 dB.
+
+    Returns (times, upper_bounds). A time is None when the deficit is not back
+    by the end of the window. When it is already within the limit at the first
+    reading t[0], the time is t[0] if the gain did leave that band at the burst
+    (`depth`, the deficit reached during the burst, is above the limit; the
+    return happened where the trace cannot see it) and the key is listed in
+    upper_bounds; it is 0 when the gain never left the band.
+    """
+    out, bounds = {}, []
     d = np.nan_to_num(deficit, nan=0.0)
     for name, lim in (("recover_3db_ms", 3.0), ("recover_1db_ms", 1.0), ("recover_01db_ms", 0.1)):
         over = np.flatnonzero(d > lim)
         if len(over) == 0:
-            out[name] = 0.0
+            if depth is not None and depth > lim:
+                out[name] = 1000.0 * float(t[0])
+                bounds.append(name)
+            else:
+                out[name] = 0.0
         elif over[-1] >= len(d) - 2:
             out[name] = None
         else:
             out[name] = 1000.0 * float(t[over[-1] + 1])
-    return out
+    return out, bounds
 
 
-def fit_recovery(t: np.ndarray, deficit: np.ndarray, offset_lo: float = -3.0, offset_hi: float = 0.02) -> dict:
+def fit_recovery(t: np.ndarray, deficit: np.ndarray, offset_lo: float | None = None, offset_hi: float = 0.02) -> dict:
     """Fit the recovery of the gain after a burst.
 
     `t` is seconds after the end of the burst, `deficit` how far the gain is
@@ -411,6 +423,13 @@ def fit_recovery(t: np.ndarray, deficit: np.ndarray, offset_lo: float = -3.0, of
     and offset_hi, because the reference is often not the true resting gain:
     when the previous burst had not fully recovered, the gain ends up above the
     reference (negative offset). Fixing it at 0 would bias the time constants.
+    offset_lo defaults to -max(3, 3 * largest deficit): with a slow release the
+    reference can sit several dB under the resting gain.
+
+    Nothing before t[0] is seen, so a hold shorter than t[0] cannot be told
+    from one of exactly t[0] (the model is the same curve). The fit then
+    reports hold_ms = t[0] (with amp_db the deficit there) and
+    hold_upper_bound = True: read it as "the hold is t[0] or shorter".
 
     Each fit reports amp_db (D), hold_ms (the delay before the exponential
     starts), its time constants in ms, offset_db and rms_err_db, the RMS distance
@@ -424,6 +443,9 @@ def fit_recovery(t: np.ndarray, deficit: np.ndarray, offset_lo: float = -3.0, of
     t, d = np.asarray(t)[ok], np.asarray(deficit)[ok]
     if len(t) < 20 or np.max(d) < 0.05:
         return out
+    if offset_lo is None:
+        offset_lo = -max(3.0, 3.0 * float(np.max(d)))
+    t_first = float(t[0])
     sel = np.unique(np.linspace(0, len(t) - 1, min(len(t), 1500)).astype(int))
     t, d = t[sel], d[sel]
     c0 = float(np.clip(np.median(d[-max(3, len(d) // 20):]), offset_lo, offset_hi))
@@ -454,7 +476,11 @@ def fit_recovery(t: np.ndarray, deficit: np.ndarray, offset_lo: float = -3.0, of
         return out
     rms1 = float(np.sqrt(np.mean(best1.fun ** 2)))
     D, h, tau, c = (float(v) for v in best1.x)
-    out["fit1"] = {"amp_db": D, "hold_ms": 1000.0 * h, "tau_ms": 1000.0 * tau, "offset_db": c, "rms_err_db": rms1}
+    bound1 = h <= 1.05 * t_first
+    if bound1:  # same curve, written with the hold at the first reading
+        D, h = D * float(np.exp(-max(t_first - h, 0.0) / tau)), t_first
+    out["fit1"] = {"amp_db": D, "hold_ms": 1000.0 * h, "hold_upper_bound": bool(bound1), "tau_ms": 1000.0 * tau,
+                   "offset_db": c, "rms_err_db": rms1}
     out["best_fit"] = 1
 
     def m2(p):
@@ -475,8 +501,16 @@ def fit_recovery(t: np.ndarray, deficit: np.ndarray, offset_lo: float = -3.0, of
     if best2 is not None:
         rms2 = float(np.sqrt(np.mean(best2.fun ** 2)))
         D2, h2, w, t1, ratio, c2 = (float(v) for v in best2.x)
-        out["fit2"] = {"amp_db": D2, "hold_ms": 1000.0 * h2, "frac_fast": w, "tau_fast_ms": 1000.0 * t1,
-                       "tau_slow_ms": 1000.0 * t1 * ratio, "offset_db": c2, "rms_err_db": rms2}
+        bound2 = h2 <= 1.05 * t_first
+        if bound2:
+            u = max(t_first - h2, 0.0)
+            ef, es = np.exp(-u / t1), np.exp(-u / (t1 * ratio))
+            tot = w * ef + (1.0 - w) * es
+            if tot > 0.0:
+                D2, w, h2 = D2 * float(tot), float(w * ef / tot), t_first
+        out["fit2"] = {"amp_db": D2, "hold_ms": 1000.0 * h2, "hold_upper_bound": bool(bound2), "frac_fast": w,
+                       "tau_fast_ms": 1000.0 * t1, "tau_slow_ms": 1000.0 * t1 * ratio, "offset_db": c2,
+                       "rms_err_db": rms2}
         if rms2 < 0.6 * rms1 and rms1 > 0.02 and 0.05 < w < 0.95:
             out["best_fit"] = 2
     return out
@@ -529,11 +563,16 @@ def measure_bursts(x: np.ndarray, y: np.ndarray, fs: float, seg: dict) -> dict:
                           straight or symmetric fall); None without measurable look-ahead
       deficit_end_db      how far the bed gain is under gain_pre_db right after the burst
                           (blind_ms after its end)
-      hold_01db_ms        time after the burst end until the gain has come back by 0.1 dB
+      hold_01db_ms        time after the burst end until the gain has come back by 0.1 dB from
+                          deficit_end_db
       recover_3db_ms, recover_1db_ms, recover_01db_ms
                           time after the burst end from which the gain stays within 3, 1 and
                           0.1 dB of gain_pre_db; 0 when it never left, None when it is not back
                           by the end of the window
+      upper_bounds        names of the values above that are only an upper bound: the event
+                          happened before the trace can see anything after the burst (blind_ms
+                          after its end), so the value is blind_ms and the truth is that or less.
+                          A fit whose hold is hidden the same way says so with hold_upper_bound.
       window_ms           how long the recovery could be watched; deficit_final_db what was
                           still missing at its end
       fit1, fit2, best_fit   exponential fits of the recovery, see `fit_recovery`; the "hold_ms"
@@ -547,8 +586,9 @@ def measure_bursts(x: np.ndarray, y: np.ndarray, fs: float, seg: dict) -> dict:
       train_bed_gain_db   bed gain in the middle of each gap of the train
       after_train, after_isolated   the recovery after the last burst of the train and after the
                           isolated burst: deficit_end_db and recover_3db/1db/01db_ms, here measured
-                          against rest_gain_db for both so that they can be compared, and tau_ms
-                          and fit_hold_ms from the one-exponential fit
+                          against rest_gain_db for both so that they can be compared (upper_bounds
+                          as for a burst), and tau_ms, fit_hold_ms and fit_hold_upper_bound from
+                          the one-exponential fit
       recover_1db_ratio, recover_01db_ratio, tau_ratio   train divided by isolated
                           (above 1: the limiter releases more slowly after dense material)
     """
@@ -583,6 +623,7 @@ def measure_bursts(x: np.ndarray, y: np.ndarray, fs: float, seg: dict) -> dict:
 
     rows = []
     windows = {}  # burst index -> (first, last + 1) sample of its recovery window
+    floors = {}   # burst index -> lowest gain the trace shows at the burst
     for k, m in enumerate(marks):
         st, ln = m["start"], m["length"]
         en = st + ln
@@ -594,6 +635,7 @@ def measure_bursts(x: np.ndarray, y: np.ndarray, fs: float, seg: dict) -> dict:
         if "isolated" in m:
             row["isolated"] = bool(m["isolated"])
         row.update({key: None for key in _BURST_KEYS})
+        row["upper_bounds"] = []
 
         guard = int(min(LOOKAHEAD_MAX_S * fs, 0.6 * gap_before))
         own_pre = gap_before >= int(0.150 * fs) or k == 0
@@ -615,6 +657,9 @@ def measure_bursts(x: np.ndarray, y: np.ndarray, fs: float, seg: dict) -> dict:
             g_in = med(st + blind, en - blind)
             row["gain_burst_db"] = g_in
             row["gr_db"] = g_pre - g_in
+        lo_f, hi_f = max(st - blind, 0), min(en + blind + 1, n)
+        floors[k] = g_in if g_in is not None else (
+            float(np.nanmin(g[lo_f:hi_f])) if np.any(np.isfinite(g[lo_f:hi_f])) else float("nan"))
 
         # look-ahead: only readings the burst cannot touch
         thr = max(0.1, 4.0 * pre_sd)
@@ -636,8 +681,7 @@ def measure_bursts(x: np.ndarray, y: np.ndarray, fs: float, seg: dict) -> dict:
                 onset = (int(near[-1]) + 1) if len(near) else 0
                 look = (st - (i_lo + onset)) / fs
             row["lookahead_ms"] = 1000.0 * look
-            g_floor = g_in if g_in is not None else float(np.nanmin(g[st - blind:en + blind + 1]))
-            depth = g_top - g_floor
+            depth = g_top - floors[k]
             if depth > 0.2:
                 scan = g[i_lo + i_top:min(en, st + int(0.050 * fs)) + 1]
                 for name, frac in (("fall_t10_ms", 0.1), ("fall_t50_ms", 0.5), ("fall_t90_ms", 0.9)):
@@ -665,8 +709,13 @@ def measure_bursts(x: np.ndarray, y: np.ndarray, fs: float, seg: dict) -> dict:
                 row["deficit_final_db"] = float(np.nanmean(dfc[-max(2, blind // 2):]))
                 if d_end >= 0.1:
                     j = _first_true(dfc < d_end - max(0.1, 4.0 * pre_sd))
+                    if j is not None and j <= blind // 4:  # already rising when the trace can first see it
+                        j = 0
+                        row["upper_bounds"].append("hold_01db_ms")
                     row["hold_01db_ms"] = 1000.0 * float(t[j]) if j is not None else None
-                row.update(_recovery_times(t, dfc))
+                times, bounds = _recovery_times(t, dfc, g_pre - floors[k])
+                row.update(times)
+                row["upper_bounds"] += bounds
                 row.update(fit_recovery(t, dfc))
                 windows[k] = (i0, w_end)
         rows.append(row)
@@ -695,14 +744,18 @@ def measure_bursts(x: np.ndarray, y: np.ndarray, fs: float, seg: dict) -> dict:
         def pick(k: int) -> dict:
             r = rows[k]
             d = {"deficit_end_db": None, "hold_01db_ms": r["hold_01db_ms"], "recover_3db_ms": None,
-                 "recover_1db_ms": None, "recover_01db_ms": None}
+                 "recover_1db_ms": None, "recover_01db_ms": None, "upper_bounds": []}
             if k in windows:
                 i0, i1 = windows[k]
                 dfc = rest - g[i0:i1]
                 d["deficit_end_db"] = float(np.nanmean(dfc[:max(2, blind // 8)]))
-                d.update(_recovery_times((np.arange(i0, i1) - (marks[k]["start"] + marks[k]["length"])) / fs, dfc))
+                times, bounds = _recovery_times((np.arange(i0, i1) - (marks[k]["start"] + marks[k]["length"])) / fs,
+                                                dfc, rest - floors[k])
+                d.update(times)
+                d["upper_bounds"] = bounds + (["hold_01db_ms"] if "hold_01db_ms" in r["upper_bounds"] else [])
             d["tau_ms"] = r["fit1"]["tau_ms"] if r["fit1"] else None
             d["fit_hold_ms"] = r["fit1"]["hold_ms"] if r["fit1"] else None
+            d["fit_hold_upper_bound"] = r["fit1"]["hold_upper_bound"] if r["fit1"] else None
             return d
 
         def ratio(p, q):
@@ -817,9 +870,12 @@ def measure_level_step(x: np.ndarray, y: np.ndarray, fs: float, seg: dict) -> di
                         mean gain (energy ratio) over the second half of each part, leaving
                         out the last 30 ms before a step
       sd_before_db ...  how much the 10 ms gain wanders there (standard deviation)
-      settle_up_ms      time after the step up from which the gain stays within tolerance of
-                        gain_during_db; tolerance is 0.5 dB or 3 standard deviations of the
-                        steady part, whichever is larger (settle_tol_up_db)
+      settle_up_ms      time after the step up at which the gain comes within tolerance of
+                        gain_during_db and then stays there for at least 50 ms (10 frames);
+                        tolerance is 0.5 dB or 3 standard deviations of the steady part,
+                        whichever is larger (settle_tol_up_db). The 50 ms run, rather than
+                        "never leaves again", keeps a chance excursion of the noise late in
+                        the part from reading as a slow settle. None when it never settles.
       settle_down_ms    the same after the step down, against gain_after_db
       release_tau_ms    one-exponential fit of the gain after the step down (None if the gain
                         does not move), release_fit_err_db its RMS error
@@ -850,16 +906,20 @@ def measure_level_step(x: np.ndarray, y: np.ndarray, fs: float, seg: dict) -> di
     g2, sd2 = steady(n1, n1 + n2)
     g3, sd3 = steady(n1 + n2, total - int(round(FADE_S * fs)))
 
+    run = 10  # frames (50 ms) the gain must stay inside the tolerance
+
     def settle(step_at: int, end_at: int, target: float, sd: float):
         tol = max(0.5, 3.0 * sd)
         sel = (t * fs >= step_at) & (t * fs <= end_at - tail)
         tt, gg = t[sel] - step_at / fs, g[sel]
-        out_of = np.flatnonzero(np.abs(np.nan_to_num(gg, nan=target) - target) > tol)
-        if len(out_of) == 0:
-            return 0.0, tol
-        if out_of[-1] >= len(gg) - 2:
+        inside = np.abs(np.nan_to_num(gg, nan=target) - target) <= tol
+        if len(inside) < run:
             return None, tol
-        return 1000.0 * float(tt[out_of[-1] + 1]), tol
+        held = np.convolve(inside.astype(np.int64), np.ones(run, dtype=np.int64), mode="valid") == run
+        j = _first_true(held)
+        if j is None:
+            return None, tol
+        return (0.0 if j == 0 else 1000.0 * float(tt[j])), tol
 
     up, tol_up = settle(n1, n1 + n2, g2, sd2)
     down, tol_down = settle(n1 + n2, total - int(round(FADE_S * fs)), g3, sd3)
@@ -1020,6 +1080,10 @@ def measure_stereo(x: np.ndarray, y: np.ndarray, fs: float, seg: dict) -> dict:
                            1 = fully linked, 0 = independent
       link_min, link_max   smallest and largest link over the quiet tones (they differ when
                            linking depends on the band)
+      crosstalk_db         level of the burst tone in the right output against the left input,
+                           inside the bursts (the right input has none: about -100 dB or lower
+                           for a clean render). Above -40 dB the render's channels are swapped or
+                           mixed; the links are then None and "problems" says so.
       traces               gain of each right-hand tone, named "R_<freq>Hz"
     """
     s, n = seg["start"], seg["length"]
@@ -1028,14 +1092,33 @@ def measure_stereo(x: np.ndarray, y: np.ndarray, fs: float, seg: dict) -> dict:
     a, b = max(s - pad, 0), min(s + n + pad, len(x))
     bg = _burst_tone_gains(x[:, 0], y[:, 0], fs, fb, seg)
     red = -float(np.mean([r["gain_db"] for r in bg]))
+    per = int(round(fs / fb))
+    fit_f = [fb] + [float(f) for f in seg["right_freqs"]]
+    xt = []
+    for m in seg["bursts"]:
+        st, en = s + m["start"] + per, s + m["start"] + m["length"] - per
+        if en - st < 2 * per:
+            continue
+        cl = dsp.tone_fit(x[st:en, 0], fs, fit_f)[0]
+        cr = dsp.tone_fit(y[st:en, 1], fs, fit_f)[0]
+        xt.append(abs(cr) / max(abs(cl), 1e-30))
+    crosstalk = float(db(max(xt))) if xt else None
+    problems = []
+    mixed = crosstalk is not None and crosstalk > -40.0
+    if mixed:
+        problems.append(f"the left bursts are in the right output too ({crosstalk:+.1f} dB against the left input): "
+                        "the render's channels are swapped or mixed, stereo linking was not measured")
     tones, traces = [], {}
     for fq in seg["right_freqs"]:
         tone = _quiet_tone(x[a:b, 1], y[a:b, 1], fs, float(fq), fb, seg["bursts"], n, s - a)
         traces[f"R_{int(round(fq))}Hz"] = tone.pop("_trace")
-        tone["link"] = float(tone["dip_mean_db"] / red) if tone["dip_mean_db"] is not None and red > 0.5 else None
+        tone["link"] = (float(tone["dip_mean_db"] / red)
+                        if tone["dip_mean_db"] is not None and red > 0.5 and not mixed else None)
         tones.append(tone)
     links = [t["link"] for t in tones if t["link"] is not None]
     return {
+        "problems": problems,
+        "crosstalk_db": crosstalk,
         "burst_freq_hz": fb,
         "left": {
             "burst_gain_db": float(np.mean([r["gain_db"] for r in bg])),

@@ -62,18 +62,30 @@ def analyze(dry: np.ndarray, render: np.ndarray, manifest: Manifest, ceiling_db:
     Returns (result, aligned):
       result    {"alignment": ..., "overall": ..., "problems": [...], "sample_rate", "ceiling_db",
                  "gain_db", "makeup_db", "segments": {name: measurements}}
-                "alignment" is `align.find_delay`, "overall" is `overall_checks`, each segment
-                is what the function for its kind in `measure` returns. "problems" collects
-                every warning in plain language; measurements are still made when it is not
-                empty, but should not be trusted.
-      aligned   the render moved to the dry file's time, with the dry file's shape, still in
-                dBFS (the ceiling is NOT removed)
+                "alignment" is `align.align_render`'s info, "overall" is `overall_checks`, each
+                segment is what the function for its kind in `measure` returns. "problems"
+                collects every warning in plain language (a segment's own "problems" come in
+                as "<segment>: ..."); measurements are still made when it is not empty, but
+                should not be trusted.
+      aligned   the render moved to the dry file's time (whole samples, and the fraction of a
+                sample when there is one), with the dry file's shape, polarity undone, still
+                in dBFS (the ceiling is NOT removed)
+
+    Raises ValueError when the render's channel count differs from the dry
+    file's: a mono export of the stereo test signal cannot be measured (which
+    channel, or what sum, it holds is unknown). Export it in stereo.
     """
     if dry.ndim != 2 or render.ndim != 2:
         raise ValueError("audio must have shape (frames, channels)")
+    if render.shape[1] != dry.shape[1]:
+        raise ValueError(f"the render has {render.shape[1]} channel(s), the test signal {dry.shape[1]}: "
+                         "export the render with the same channels (stereo)")
     aligned, info = align.align_render(dry, render, manifest)
     overall = overall_checks(render, info, manifest, ceiling_db)
     res = measure.measure_all(dry, aligned, manifest, ceiling_db, gain_db, only)
-    out = {"alignment": info, "overall": overall, "problems": list(info["problems"]) + list(overall["problems"])}
+    problems = list(info["problems"]) + list(overall["problems"])
+    for name, seg in res["segments"].items():
+        problems += [f"{name}: {p}" for p in seg.get("problems", [])]
+    out = {"alignment": info, "overall": overall, "problems": problems}
     out.update(res)
     return out, aligned

@@ -1,0 +1,370 @@
+// MultibandStage: the four-band limiter. Per chunk of at most maxBlock_ samples:
+//
+//   1. Punch, in place on the input.
+//   2. SpeedSelector on the punched signal: one envelope-speed index per sample.
+//   3. Crossover: four linear-phase bands per channel that sum to the punched signal, delayed.
+//   4. Ceiling: 1.0, or with True Peak on, lowered where the interpolated band sum peaks above 1.
+//   5. BandAllocator per channel: how far each band must come down so the band sum fits the
+//      ceiling. StereoLinker per band pulls the channels' demands together, the link blended
+//      between the sustain and transient amounts by a TransientDetector on the punched signal.
+//   6. One EnvelopeBank per band and channel turns its demand into candidate gain reductions;
+//      the selector index blends them.
+//   7. The delayed bands times their gains, summed.
+//
+// Every candidate of a bank is aligned and keeps the brick-wall guarantee, and a blend of them
+// does too, so the index only decides how smooth the gain is, never whether the demand is met.
+
+#include "lufsmaxx/MultibandStage.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+
+#include "lufsmaxx/util/Math.h"
+
+namespace lufsmaxx {
+
+namespace {
+
+// Numerical guard, not a tuning: input beyond this (120 dB over the ceiling) is taken as this,
+// and not-a-number as silence. Inside the engine real material stays within a few tens of dB of
+// the ceiling; the guard keeps the FFT convolution and the gains finite for any float at all.
+constexpr float kInputLimit = 1.0e6f;
+
+/** Clamp to +-kInputLimit, not-a-number to 0. */
+float guarded (float v) noexcept
+{
+    if (v >= -kInputLimit && v <= kInputLimit)
+        return v;
+
+    return v > 0.0f ? kInputLimit : (v < 0.0f ? -kInputLimit : 0.0f);
+}
+
+/** Clamp to 0..1, not-a-number to 0. */
+float unitRange (float v) noexcept
+{
+    return v > 0.0f ? (v < 1.0f ? v : 1.0f) : 0.0f;
+}
+
+// Rows of the scratch buffer, each maxBlock_ long.
+constexpr int kBandRows = kNumBands * kMaxChannels;     // [band][channel]: band samples
+constexpr int kDemandRows = kNumBands * kMaxChannels;   // [band][channel]: demand, then gain reduction
+constexpr int kSumRow = kBandRows + kDemandRows;        // band sum of one channel
+constexpr int kPeakRow = kSumRow + 1;                   // its true peak
+constexpr int kCeilingRow = kPeakRow + 1;               // the ceiling handed to the allocator
+constexpr int kIndexRow = kCeilingRow + 1;              // selector index, aligned
+constexpr int kWeightRow = kIndexRow + 1;               // transient weight, aligned
+constexpr int kNumRows = kWeightRow + 1;
+
+} // namespace
+
+void MultibandStage::prepare (double sampleRate, int numChannels, int maxBlockSize, const MultibandTuning& tuning)
+{
+    tuning_ = tuning;
+    numChannels_ = std::clamp (numChannels, 1, kMaxChannels);
+    maxBlock_ = std::max (1, maxBlockSize);
+
+    punch_.prepare (sampleRate, numChannels_, maxBlock_, tuning.punch);
+    selector_.prepare (sampleRate, numChannels_, maxBlock_, tuning.family, tuning.selector, tuning.psycho);
+    crossover_.prepare (sampleRate, numChannels_, maxBlock_, tuning.crossover);
+    transient_.prepare (sampleRate, tuning.link);
+
+    banks_.assign (static_cast<std::size_t> (kNumBands * numChannels_), EnvelopeBank {});
+    for (auto& bank : banks_)
+        bank.prepare (sampleRate, tuning.family, maxBlock_);
+
+    for (auto& tp : truePeak_)
+        tp.prepare (sampleRate, tuning.truePeak);
+
+    numCandidates_ = banks_.front().count();
+
+    // Latency. Times below are counted from the punched signal; Punch adds Lp in front of all of it.
+    //
+    //   Index path. indexOut at time t describes punched sample t - Ls (Ls = selector latency).
+    //
+    //   Band path. Crossover output at time t is punched sample t - Lx. The true-peak detector on
+    //   the band sum is Lt late, so the bands and the band sum are delayed by Lt to meet it: the
+    //   allocator and the linker work on sample t - Lx - Lt. The bank's candidates are Le late, so
+    //   the gain for sample u comes out at u + P, P = Lx + Lt + Le.
+    //
+    //   The index for u must blend the gain for u. If Ls > P the demand waits Ls - P before it
+    //   enters the banks, and the gain for u comes out at u + Ls together with its index. If P > Ls
+    //   the index waits P - Ls instead. Either way the gain for u is ready at u + max (P, Ls).
+    //
+    //   The bands (already Lt late) wait for their gains: Le plus whatever the demand waited.
+    //
+    //   latency = Lp + max (Lx + Lt + Le, Ls). None of it depends on a control.
+    const int lp = punch_.latency();
+    const int ls = selector_.latency();
+    const int lx = crossover_.latency();
+    const int lt = truePeak_[0].latency();
+    const int le = banks_.front().latency();
+    const int bandPath = lx + lt + le;
+    const int demandWait = std::max (0, ls - bandPath);
+    const int indexWait = std::max (0, bandPath - ls);
+
+    latency_ = lp + std::max (bandPath, ls);
+
+    indexDelay_.prepare (indexWait);
+    weightDelay_.prepare (lx + lt);
+
+    for (int ch = 0; ch < kMaxChannels; ++ch)
+    {
+        sumAlign_[ch].prepare (lt);
+
+        for (int b = 0; b < kNumBands; ++b)
+        {
+            bandAlign_[b][ch].prepare (lt);
+            demandDelay_[b][ch].prepare (demandWait);
+            bandDelay_[b][ch].prepare (demandWait + le);
+        }
+    }
+
+    scratch_.assign (static_cast<std::size_t> (kNumRows) * static_cast<std::size_t> (maxBlock_), 0.0f);
+
+    applyControls();
+    reset();
+}
+
+void MultibandStage::reset()
+{
+    punch_.reset();
+    selector_.reset();
+    crossover_.reset();
+    transient_.reset();
+
+    for (auto& bank : banks_)
+        bank.reset();
+
+    for (int ch = 0; ch < kMaxChannels; ++ch)
+    {
+        truePeak_[ch].reset();
+        sumAlign_[ch].reset();
+
+        for (int b = 0; b < kNumBands; ++b)
+        {
+            bandAlign_[b][ch].reset();
+            demandDelay_[b][ch].reset();
+            bandDelay_[b][ch].reset();
+        }
+    }
+
+    indexDelay_.reset();
+    weightDelay_.reset();
+
+    std::fill (std::begin (bandGr_), std::end (bandGr_), 0.0f);
+    speed_ = 0.0f;
+}
+
+int MultibandStage::latency() const noexcept
+{
+    return latency_;
+}
+
+void MultibandStage::setControls (const Controls& c) noexcept
+{
+    controls_ = c;
+    applyControls();
+}
+
+void MultibandStage::applyControls() noexcept
+{
+    const float indSustain = unitRange (controls_.stereoIndSustain);
+    const float indTransient = unitRange (controls_.stereoIndTransient);
+
+    sustainLink_ = 1.0f - indSustain;
+    transientLink_ = 1.0f - indTransient;
+    truePeakOn_ = controls_.truePeak;
+
+    // Linked channels get the same gain, so the selector judges them as one signal. As soon as
+    // either independence opens up, each channel's distortion counts on its own.
+    const float below = tuning_.selectorLinkBelow;
+    const bool linked = indSustain < below && indTransient < below;
+
+    punch_.setParams (controls_.punchOn, controls_.punch);
+    selector_.setControls (controls_.character, controls_.style, linked);
+}
+
+float MultibandStage::bandReductionDb (int band) const noexcept
+{
+    return band >= 0 && band < kNumBands ? bandGr_[band] : 0.0f;
+}
+
+float MultibandStage::speed() const noexcept
+{
+    return speed_;
+}
+
+void MultibandStage::process (float* const* io, int numSamples) noexcept
+{
+    // An unprepared stage has no buffers and leaves the audio alone.
+    if (scratch_.empty() || numSamples <= 0)
+        return;
+
+    std::fill (std::begin (bandGr_), std::end (bandGr_), 0.0f);
+    double indexSum = 0.0;
+
+    for (int done = 0; done < numSamples;)
+    {
+        const int n = std::min (maxBlock_, numSamples - done);
+        processChunk (io, done, n);
+
+        const float* const index = scratch_.data() + static_cast<std::ptrdiff_t> (kIndexRow) * maxBlock_;
+        for (int i = 0; i < n; ++i)
+            indexSum += static_cast<double> (index[i]);
+
+        done += n;
+    }
+
+    const int top = std::max (1, numCandidates_ - 1);
+    speed_ = static_cast<float> (indexSum / (static_cast<double> (numSamples) * top));
+}
+
+void MultibandStage::processChunk (float* const* io, int offset, int numSamples) noexcept
+{
+    const int numCh = numChannels_;
+    const int n = numSamples;
+    const std::ptrdiff_t stride = maxBlock_;
+    float* const rows = scratch_.data();
+
+    const auto bandRow = [&] (int b, int ch) { return rows + (b * kMaxChannels + ch) * stride; };
+    const auto demandRow = [&] (int b, int ch) { return rows + (kBandRows + b * kMaxChannels + ch) * stride; };
+    float* const sum = rows + kSumRow * stride;
+    float* const peak = rows + kPeakRow * stride;
+    float* const ceilingRow = rows + kCeilingRow * stride;
+    float* const index = rows + kIndexRow * stride;
+    float* const weight = rows + kWeightRow * stride;
+
+    float* audio[kMaxChannels];
+    for (int ch = 0; ch < kMaxChannels; ++ch)
+        audio[ch] = io[std::min (ch, numCh - 1)] + offset;
+
+    for (int ch = 0; ch < numCh; ++ch)
+        for (int i = 0; i < n; ++i)
+            audio[ch][i] = guarded (audio[ch][i]);
+
+    // ---- 1, 2, 3: punch, selector, split ---------------------------------------------------------
+    punch_.process (audio, n);
+    selector_.process (audio, n, index);
+    indexDelay_.process (index, index, n);
+
+    float* bandChannels[kNumBands][kMaxChannels];
+    float* const* bandArgs[kNumBands];
+    for (int b = 0; b < kNumBands; ++b)
+    {
+        for (int ch = 0; ch < kMaxChannels; ++ch)
+            bandChannels[b][ch] = bandRow (b, ch);
+
+        bandArgs[b] = bandChannels[b];
+    }
+
+    crossover_.process (audio, bandArgs, n);
+
+    // The weight is taken from the punched signal before the output overwrites it.
+    transient_.process (audio, numCh, n, weight);
+    weightDelay_.process (weight, weight, n);
+
+    // ---- 4, 5: ceiling and allocation, per channel -------------------------------------------------
+    const bool truePeak = truePeakOn_;
+
+    for (int ch = 0; ch < numCh; ++ch)
+    {
+        const float* const b0 = bandRow (0, ch);
+        const float* const b1 = bandRow (1, ch);
+        const float* const b2 = bandRow (2, ch);
+        const float* const b3 = bandRow (3, ch);
+        for (int i = 0; i < n; ++i)
+            sum[i] = b0[i] + b1[i] + b2[i] + b3[i];
+
+        truePeak_[ch].process (sum, peak, n);
+        sumAlign_[ch].process (sum, sum, n);
+
+        const float* bands[kNumBands];
+        float* demand[kNumBands];
+        for (int b = 0; b < kNumBands; ++b)
+        {
+            bandAlign_[b][ch].process (bandRow (b, ch), bandRow (b, ch), n);
+            bands[b] = bandRow (b, ch);
+            demand[b] = demandRow (b, ch);
+        }
+
+        const float* ceiling = nullptr;
+        if (truePeak)
+        {
+            // Bringing the sample s down to |s| / tp brings the waveform around it, peak tp, down
+            // to about the ceiling. The detector never reads below |s|, so this is at most 1. A
+            // sample of exactly zero has nothing to take down (the allocator leaves it alone).
+            for (int i = 0; i < n; ++i)
+            {
+                const float tp = peak[i];
+                const float s = std::abs (sum[i]);
+                ceilingRow[i] = tp > 1.0f && s > 0.0f ? std::min (1.0f, s / tp) : 1.0f;
+            }
+
+            ceiling = ceilingRow;
+        }
+
+        BandAllocator::process (bands, ceiling, demand, n, tuning_.allocator);
+    }
+
+    if (numCh > 1)
+    {
+        for (int b = 0; b < kNumBands; ++b)
+        {
+            float* demand[kMaxChannels];
+            for (int ch = 0; ch < kMaxChannels; ++ch)
+                demand[ch] = demandRow (b, ch);
+
+            StereoLinker::process (demand, numCh, n, sustainLink_, transientLink_, weight);
+        }
+    }
+
+    // ---- 6: envelopes and blend ----------------------------------------------------------------------
+    for (int b = 0; b < kNumBands; ++b)
+    {
+        float largest = bandGr_[b];
+
+        for (int ch = 0; ch < numCh; ++ch)
+        {
+            float* const row = demandRow (b, ch);
+            demandDelay_[b][ch].process (row, row, n);
+
+            EnvelopeBank& bank = banks_[static_cast<std::size_t> (b * numCh + ch)];
+            bank.process (row, n);
+            bank.blend (index, row, n);
+
+            // The row now holds the gain reduction; it becomes the linear gain. Exactly 0 dB is
+            // exactly 1, which leaves a band that needs nothing bit-exact.
+            for (int i = 0; i < n; ++i)
+            {
+                const float gr = row[i];
+                largest = std::max (largest, gr);
+                row[i] = gr > 0.0f ? dbToLin (-gr) : 1.0f;
+            }
+        }
+
+        bandGr_[b] = largest;
+    }
+
+    // ---- 7: delayed bands times their gains, summed --------------------------------------------------
+    for (int ch = 0; ch < numCh; ++ch)
+    {
+        for (int b = 0; b < kNumBands; ++b)
+            bandDelay_[b][ch].process (bandRow (b, ch), bandRow (b, ch), n);
+
+        const float* const b0 = bandRow (0, ch);
+        const float* const b1 = bandRow (1, ch);
+        const float* const b2 = bandRow (2, ch);
+        const float* const b3 = bandRow (3, ch);
+        const float* const g0 = demandRow (0, ch);
+        const float* const g1 = demandRow (1, ch);
+        const float* const g2 = demandRow (2, ch);
+        const float* const g3 = demandRow (3, ch);
+        float* const out = audio[ch];
+
+        for (int i = 0; i < n; ++i)
+            out[i] = b0[i] * g0[i] + b1[i] * g1[i] + b2[i] * g2[i] + b3[i] * g3[i];
+    }
+}
+
+} // namespace lufsmaxx

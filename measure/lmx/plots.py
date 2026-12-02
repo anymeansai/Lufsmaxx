@@ -269,11 +269,11 @@ def plot_bursts(runs: list, seg_name: str, path: str) -> str | None:
                 a2.plot(tt, fit, color=INK, lw=4.5, alpha=0.16, zorder=1.5, solid_capstyle="butt", label="fit")
                 if b["best_fit"] == 2:
                     f = b["fit2"]
-                    text = (f"hold {_ms(f['hold_ms'])}\ntau {_ms(f['tau_fast_ms'], 0)} ({100 * f['frac_fast']:.0f} %) "
+                    text = (f"hold {'<= ' if f.get('hold_upper_bound') else ''}{_ms(f['hold_ms'])}\ntau {_ms(f['tau_fast_ms'], 0)} ({100 * f['frac_fast']:.0f} %) "
                             f"+ {_ms(f['tau_slow_ms'], 0)}\n1 dB after {_ms(b['recover_1db_ms'], 0)}")
                 else:
                     f = b["fit1"]
-                    text = (f"hold {_ms(f['hold_ms'])}\ntau {_ms(f['tau_ms'], 0)}\n"
+                    text = (f"hold {'<= ' if f.get('hold_upper_bound') else ''}{_ms(f['hold_ms'])}\ntau {_ms(f['tau_ms'], 0)}\n"
                             f"1 dB after {_ms(b['recover_1db_ms'], 0)}")
                 _note(a2, text + "\n(grey band: fit)", "lower right")
     return _save(fig, path, runs, f"gain around the bursts, {seg_name}")

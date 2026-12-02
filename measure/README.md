@@ -34,7 +34,10 @@ build-tools/tools/lufsmaxx-render --in measurement-kit/LufsMaxx-test-48k.wav --o
 
 Latency does not matter. Every render is aligned to the dry file by
 cross-correlation before anything is measured. A plug-in delay of up to 2 s is
-found.
+found. A delay of a fraction of a sample is found too and shifted out. A
+channel with inverted polarity is turned back and reported.
+
+Renders must be stereo, like the test signal. A mono render is refused.
 
 Check a DAW export once per session. Export the test signal with no plug-in on
 the track and run:
@@ -86,6 +89,15 @@ What is measured, per segment kind (full definitions in the docstrings of
 
 Time resolution of the gain traces: about 1 ms at 1 kHz and 12 ms at 80 Hz.
 Read look-ahead from the 1 kHz segments.
+
+Nothing is seen for one carrier period after a burst (1 ms at 1 kHz, 12.5 ms
+at 80 Hz). A hold or a recovery that ends inside that time is reported as that
+time, and marked: `hold_upper_bound` in a fit, and the key names in a burst's
+`upper_bounds` list. Read those as "this long or shorter".
+
+When a measurement cannot be trusted, the render's `problems` list says so,
+prefixed with the segment name. For example, `stereo_link` reports
+`crosstalk_db` and gives no link values when the channels are swapped or mixed.
 
 Exit status: 0 when fine, 2 when a file has a problem (see the WARNING lines),
 1 on errors.
@@ -142,5 +154,6 @@ python3 -m pytest measure/tests -q
 The tests build synthetic renders in Python with known behaviour (a pure delay
 and gain, a clipper, a look-ahead limiter with known look-ahead, hold and
 release, a two-band limiter with a known split, linked and unlinked stereo)
-and check that the measurements recover it within stated tolerances. They take
-about 45 s.
+and check that the measurements recover it within stated tolerances.
+`test_robustness.py` covers broken exports and limiters at the edges of what
+the detectors can see. The tests take about 75 s.
