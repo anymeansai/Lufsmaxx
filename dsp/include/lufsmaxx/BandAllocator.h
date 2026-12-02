@@ -52,6 +52,7 @@ public:
 
 private:
     float aUp_ = 0, aDown_ = 0, aSlow_ = 0, lo_ = 1.5f, hi_ = 3.0f;
+    float scale_ = 1.0f / 1.5f;     ///< 1 / (hi_ - lo_), set in prepare()
     float fast_ = 0, slow_ = 0;
 };
 

@@ -75,9 +75,8 @@ void LookaheadEnvelope::prepare (double sampleRate, const EnvelopeShape& shape, 
     const int window = 2 * halfWindow + 1;
     const int ownLatency = 2 * halfWindow;
 
-    // The envelope cannot answer earlier than its own look-ahead. A shorter alignment is a mistake of
-    // the caller; in a release build the latency is the look-ahead rather than a broken guarantee.
-    assert (alignSamples < 0 || alignSamples >= ownLatency);
+    // The envelope cannot answer earlier than its own look-ahead, so a shorter alignment (or none,
+    // which is negative) gives the look-ahead itself rather than a broken guarantee.
     latency_ = std::max (alignSamples, ownLatency);
 
     hold_.prepare (window);
@@ -125,7 +124,11 @@ void LookaheadEnvelope::run (LookaheadEnvelope* envelopes, int count, const floa
     for (int i = 0; i < numSamples; ++i)
     {
         // Read before anything is written: a single envelope may work in place.
-        const float demand = demandDb[i];
+        // A demand that is infinite or not a number cannot be met. Inside the hold it would hide the
+        // real demands next to it for a whole window, and inside the release it would stay for good,
+        // so it counts as no demand before it gets anywhere.
+        const float raw = demandDb[i];
+        const float demand = (raw >= -largest && raw <= largest) ? raw : 0.0f;
 
         for (int k = 0; k < count; ++k)
         {
@@ -134,11 +137,7 @@ void LookaheadEnvelope::run (LookaheadEnvelope* envelopes, int count, const floa
             // Hold. Why the latency is 2W: the smoothed value at time n averages the held values of
             // times n-2W..n, and every one of those windows reaches back at least to n-2W. Each
             // averaged value is therefore at least d[n-2W], and so is their weighted mean.
-            float h = e.hold_.push (demand);
-
-            // A demand that is infinite or not a number cannot be met. Inside the recursion it would
-            // stay for good, so it counts as no demand.
-            h = h <= largest ? h : 0.0f;
+            const float h = e.hold_.push (demand);
 
             // Activity.
             const bool active = h > e.activityFloorDb_;

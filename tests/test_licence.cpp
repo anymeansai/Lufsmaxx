@@ -818,6 +818,13 @@ void testRfc8032()
                 CHECK_MSG (! verifySignature (message, v.signatureBase64, arrayFromHex<32> (other.publicKey)), "%s", v.name);
         CHECK_MSG (! verifySignature (message, v.signatureBase64, storePublicKey()), "%s", v.name);
 
+        // No shorter part of the signature will do. TEST 2 is the telling one: its signature ends
+        // in a zero byte, so a check that filled a short signature up with zeros would take the
+        // first 63 bytes for the whole.
+        for (std::size_t n = 0; n < signature.size(); ++n)
+            for (const bool padded : { true, false })
+                CHECK_MSG (! verifySignature (message, base64 (signature.data(), n, padded), publicKey), "%s, %d bytes", v.name, static_cast<int> (n));
+
         // The calls this file signs with are the same standard Ed25519: the RFC's seed gives the
         // RFC's public key and, signing being deterministic, the RFC's signature.
         const KeyPair pair = keyPairFromSeed (arrayFromHex<32> (v.seed));
@@ -1197,6 +1204,34 @@ void testSignatureSizes()
         CHECK_MSG (issued.status (issued.text, issued.signature.substr (0, n)) == (n == 86 || n == 88 ? Status::Valid : Status::BadSignature),
                    "%d signature characters", static_cast<int> (n));
 
+    // A signature that ends in a zero byte, with that byte left off, and one with a zero byte added.
+    // If a short signature were filled up with zeros, or a long one cut to size, these would be
+    // whole again. (About one signature in sixteen ends in a zero byte.)
+    {
+        bool found = false;
+        for (int n = 0; n < 1000 && ! found; ++n)
+        {
+            const std::string text = join ({ "AMLIC1", kProduct, kKey, kMachine, "2026-12-02T13:39:00." + std::to_string (n) + "Z" });
+            const Signature signature = signRaw (issued.store, text);
+            if (signature[63] != 0)
+                continue;
+
+            found = true;
+            Bytes longer (signature.begin(), signature.end());
+            longer.push_back (0);
+
+            CHECK_STATUS (issued.status (text, base64Of (signature)), Status::Valid);
+            for (const bool padded : { true, false })
+            {
+                CHECK_STATUS (issued.status (text, base64 (signature.data(), 63, padded)), Status::BadSignature);
+                CHECK_STATUS (issued.status (text, base64Of (longer, padded)), Status::BadSignature);
+                CHECK (! verifySignature (text, base64 (signature.data(), 63, padded), issued.store.pub));
+                CHECK (! verifySignature (text, base64Of (longer, padded), issued.store.pub));
+            }
+        }
+        CHECK (found);
+    }
+
     // Empty, or nothing but padding and white space.
     for (const std::string_view signature : { ""sv, std::string_view(), "="sv, "=="sv, "===="sv, " "sv, "\n"sv, "\0"sv, "A"sv, "AA=="sv })
         CHECK_MSG (issued.status (issued.text, signature) == Status::BadSignature, "\"%s\"", shown (signature).c_str());
@@ -1527,7 +1562,8 @@ void testRandomInput()
         const std::string b = randomText (alphabet, 120);
         if (i % 16 == 5)
         {
-            a = formatKey (randomText ("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcxyz", 20)) + randomText (" -x", 2);     // often a key
+            a = formatKey (randomText ("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcxyz", 20));      // often a key
+            a += randomText (" -x", 2);                 // a statement of its own: the same texts with every compiler
         }
         else if (i % 16 == 9)
         {

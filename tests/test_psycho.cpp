@@ -1764,28 +1764,22 @@ void reportSpeed()
     const auto frames = framesOf (testutil::noise (n + 15 * hop, 12, 0.5f), n, hop);    // loud: long upper skirts
     const int numFrames = static_cast<int> (frames.size());
     float sink = 0.0f;
+    double mask[2] = { 0.0, 0.0 };      // refinements off, on
 
-    for (bool refinements : { false, true })
+    for (int refinements = 0; refinements < 2; ++refinements)
     {
         PsychoModel m;
-        m.prepare (fs, n, hop, refinements ? refinedTuning() : PsychoTuning());
+        m.prepare (fs, n, hop, refinements != 0 ? refinedTuning() : PsychoTuning());
         Bands out (sz (m.numBands()));
 
-        const double mask = microsecondsPerCall (2000, [&] (int i)
+        mask[refinements] = microsecondsPerCall (2000, [&] (int i)
         {
             m.maskingThreshold (frames[sz (i % numFrames)].data(), out.data());
             sink += out[10];
         });
-        const double group = microsecondsPerCall (2000, [&] (int i)
-        {
-            m.groupToBands (frames[sz (i % numFrames)].data(), out.data());
-            sink += out[10];
-        });
-
-        std::printf ("  fs 48000, N 2048, %s: maskingThreshold %.2f us per frame, groupToBands %.2f us per frame\n",
-                     refinements ? "refinements on " : "refinements off", mask, group);
     }
 
+    std::printf ("  fs 48000, N 2048: maskingThreshold %.2f us per frame (%.2f us with the refinements on)\n", mask[0], mask[1]);
     CHECK (std::isfinite (sink));
 }
 

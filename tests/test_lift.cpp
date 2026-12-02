@@ -494,8 +494,10 @@ void testLatency()
             CHECK_MSG (onlyThere, "fs %g, %d ch: the impulse is not at %d + latency()", rate.fs, numCh, n0);
 
             // The impulse was seen when it entered the delay: by the time it leaves, the full lift that
-            // silence had built up has been pulled back for la + 1 samples at the attack rate.
-            const double expected = 10.0 * std::exp (-(la + 1) / (static_cast<double> (tuning.attackSec) * rate.fs));
+            // silence had built up has been pulled back for la + 1 samples at the attack rate. At 0.75
+            // (-2.5 dB) the impulse is still inside the taper, so the attack heads for a little more than 0 dB.
+            const double target = 10.0 * refTaper (20.0 * std::log10 (0.75), tuning);
+            const double expected = target + (10.0 - target) * std::exp (-(la + 1) / (static_cast<double> (tuning.attackSec) * rate.fs));
             for (int ch = 0; ch < numCh; ++ch)
                 CHECK_NEAR (appliedDb (in, out, ch, n0 + la, la), expected, 1e-3);
 
@@ -681,15 +683,11 @@ void testBounds()
         const float amount = 9.0f, probe = 1.0e-4f;
         Audio in = programme (toSamples (0.5, rate.fs), 2, rate.fs, 410u + static_cast<uint32_t> (rate.lookahead));
         std::fill (in[1].begin(), in[1].end(), probe);
+        // A quiet lead-in, so that the full lift is seen at the output whatever the programme starts with.
+        std::fill (in[0].begin(), in[0].begin() + toSamples (0.02, rate.fs), 0.0f);
 
         Lift lift = makeLift (rate.fs, 2, tuning, true, amount);
-        Audio out;
-        int wrongMeter = 0;
-        out = runRandom (lift, in, kMaxBlock, 411, [&] (int offset, int n)
-        {
-            // out is still being filled, so read the block through the reference captured below.
-            (void) offset; (void) n;
-        });
+        const Audio out = runRandom (lift, in, kMaxBlock, 411);
 
         const double maxGain = std::pow (10.0, static_cast<double> (amount) / 20.0);
         double lowestGain = 1e9, highestGain = 0.0, worstLink = 0.0;
@@ -706,9 +704,9 @@ void testBounds()
         }
         CHECK_MSG (lowestGain >= 1.0 - 1e-7, "fs %g: gain down to %.9g (the lift must never attenuate)", rate.fs, lowestGain);
         CHECK_MSG (highestGain <= maxGain * (1.0 + 2e-7), "fs %g: gain up to %.9g, limit %.9g", rate.fs, highestGain, maxGain);
-        CHECK_MSG (highestGain > 0.9 * maxGain && lowestGain < 1.05, "fs %g: the programme does not exercise the range", rate.fs);
+        CHECK_MSG (highestGain > 0.9 * maxGain && lowestGain < 1.05, "fs %g: the programme does not exercise the range (gain %.4f .. %.4f)",
+                   rate.fs, lowestGain, highestGain);
         CHECK_MSG (worstLink <= 4e-7, "fs %g: the channels' gains differ by %.3g", rate.fs, worstLink);
-        CHECK (wrongMeter == 0);
 
         // lastBoostDb() over blocks: the largest per-sample boost of the block, read from the probe.
         lift.reset();

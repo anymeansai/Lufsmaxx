@@ -63,7 +63,7 @@ constexpr double kMinFormulaHz = 20.0;
 constexpr float kBandFloor = 1.0e-12f;      // smallest band energy the masker path works with
 constexpr float kBinFloor = 1.0e-12f;       // same for single bins (tonality)
 constexpr float kEnergyCeiling = 1.0e25f;   // far above any real signal; keeps the state finite whatever comes in
-constexpr double kFlushBelow = 1.0e-30;     // bin weights smaller than this are exact zeros
+constexpr double kFlushBelow = 1.0e-30;     // bin weights and grouped energies smaller than this are exact zeros
 constexpr float kSettleRelative = 1.0e-6f;  // a follower this close to its target lands on it
 constexpr double kReachFloorDb = -100.0;    // a masker's upper skirt ends where it has fallen to this level
 constexpr double kSliverBands = 1.0e-9;     // a last band narrower than this is rounding, not a band
@@ -352,8 +352,15 @@ inline float PsychoModel::bandEnergy (const float* powerSpectrum, int band) cons
 
 void PsychoModel::groupToBands (const float* powerSpectrum, float* bandsOut) const noexcept
 {
+    // There is no floor here, so a signal that fades out would otherwise hand denormals to
+    // whoever compares these energies with the mask. Far below anything audible they are zero.
+    constexpr float flushBelow = static_cast<float> (kFlushBelow);
+
     for (int i = 0; i < numBands_; ++i)
-        bandsOut[i] = limited (bandEnergy (powerSpectrum, i), 0.0f, kEnergyCeiling);
+    {
+        const float energy = limited (bandEnergy (powerSpectrum, i), 0.0f, kEnergyCeiling);
+        bandsOut[i] = energy >= flushBelow ? energy : 0.0f;
+    }
 }
 
 void PsychoModel::maskingThreshold (const float* powerSpectrum, float* maskOut) noexcept
