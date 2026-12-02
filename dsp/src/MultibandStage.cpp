@@ -49,10 +49,12 @@ float unitRange (float v) noexcept
 // Rows of the scratch buffer, each maxBlock_ long.
 constexpr int kBandRows = kNumBands * kMaxChannels;     // [band][channel]: band samples
 constexpr int kDemandRows = kNumBands * kMaxChannels;   // [band][channel]: demand, then gain reduction
-constexpr int kSumRow = kBandRows + kDemandRows;        // band sum of one channel
+constexpr int kLinkedRows = kNumBands;                 // [band]: one channel's bands after the linked gains
+constexpr int kExtraRows = kNumBands;                  // [band]: demand the repair after linking adds
+constexpr int kSumRow = kBandRows + kDemandRows + kLinkedRows + kExtraRows;   // band sum of one channel
 constexpr int kPeakRow = kSumRow + 1;                   // its true peak
-constexpr int kCeilingRow = kPeakRow + 1;               // the ceiling handed to the allocator
-constexpr int kIndexRow = kCeilingRow + 1;              // selector index, aligned
+constexpr int kCeilingRows = kPeakRow + 1;              // [channel]: the ceiling handed to the allocator
+constexpr int kIndexRow = kCeilingRows + kMaxChannels;  // selector index, aligned
 constexpr int kWeightRow = kIndexRow + 1;               // transient weight, aligned
 constexpr int kNumRows = kWeightRow + 1;
 
@@ -229,9 +231,12 @@ void MultibandStage::processChunk (float* const* io, int offset, int numSamples)
 
     const auto bandRow = [&] (int b, int ch) { return rows + (b * kMaxChannels + ch) * stride; };
     const auto demandRow = [&] (int b, int ch) { return rows + (kBandRows + b * kMaxChannels + ch) * stride; };
+    const auto linkedRow = [&] (int b) { return rows + (kBandRows + kDemandRows + b) * stride; };
+    const auto extraRow = [&] (int b) { return rows + (kBandRows + kDemandRows + kLinkedRows + b) * stride; };
     float* const sum = rows + kSumRow * stride;
     float* const peak = rows + kPeakRow * stride;
-    float* const ceilingRow = rows + kCeilingRow * stride;
+    const auto ceilingRow = [&] (int ch) { return rows + (kCeilingRows + ch) * stride; };
+    const float* ceiling[kMaxChannels] = {};
     float* const index = rows + kIndexRow * stride;
     float* const weight = rows + kWeightRow * stride;
 
