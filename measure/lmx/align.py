@@ -189,10 +189,31 @@ def check_dry(dry: np.ndarray, render: np.ndarray, manifest: Manifest) -> dict:
                                  export is below -120, a 24-bit export about -140)
       side_match                 +1 normal stereo, -1 channels swapped, 0 summed to mono
       ok / problems
+
+    Each fault is undone before the next one is measured, so one cause gives one
+    complaint: a fraction-of-a-sample delay is shifted out and swapped channels
+    are swapped back before the level is checked, and the level is not judged at
+    all when the timing is broken (stretched or wrong file).
     """
     info = find_delay(dry, render, manifest)
     y = apply_alignment(render, info["delay_samples"], len(dry), info["polarity"], dry.shape[1])
     problems = list(info["problems"])
+    timing_ok = bool(info["ok"])
+    if timing_ok and abs(info["subsample"]) > 0.02:
+        problems.append(f"delayed by a fraction of a sample ({info['subsample']:+.3f}): the file was resampled or warped")
+        y = dsp.fractional_shift(y, -info["subsample"])
+    side_match = 1.0
+    if dry.shape[1] == 2:
+        sx = dry[:, 0] - dry[:, 1]
+        sy = y[:, 0] - y[:, 1]
+        es, e_y = float(np.dot(sx, sx)), float(np.sum(dry * y))
+        g0 = e_y / max(float(np.sum(dry * dry)), 1e-30)
+        side_match = float(np.dot(sx, sy) / es / max(abs(g0), 1e-12)) if es > 0.0 else 1.0
+        if side_match < -0.5:
+            problems.append("left and right are swapped")
+            y = y[:, ::-1]
+        elif side_match < 0.5:
+            problems.append("the render is (partly) summed to mono")
     gains = []
     for ch in range(dry.shape[1]):
         e = float(np.dot(dry[:, ch], dry[:, ch]))
@@ -201,23 +222,11 @@ def check_dry(dry: np.ndarray, render: np.ndarray, manifest: Manifest) -> dict:
     g_all = float(np.sum(dry * y) / e_all) if e_all > 0.0 else 1.0
     res = y - g_all * dry
     residual_db = float(dsp.db10(np.sum(res * res) / max(e_all * g_all * g_all, 1e-30)))
-    side_match = 1.0
-    if dry.shape[1] == 2:
-        sx = dry[:, 0] - dry[:, 1]
-        sy = y[:, 0] - y[:, 1]
-        es = float(np.dot(sx, sx))
-        side_match = float(np.dot(sx, sy) / es / max(abs(g_all), 1e-12)) if es > 0.0 else 1.0
     gain_db = float(dsp.db(g_all))
     if info["polarity"] < 0:
         problems.append("polarity is inverted")
-    if abs(gain_db) > 0.01:
+    if timing_ok and abs(gain_db) > 0.01:
         problems.append(f"level is off by {gain_db:+.3f} dB: set clip gain, track volume and pan law to unity")
-    if side_match < -0.5:
-        problems.append("left and right are swapped")
-    elif side_match < 0.5:
-        problems.append("the render is (partly) summed to mono")
-    if abs(info["subsample"]) > 0.02 and info["ok"]:
-        problems.append(f"delayed by a fraction of a sample ({info['subsample']:+.3f}): the file was resampled or warped")
     if residual_db > -80.0 and not problems:
         problems.append(f"content differs from the test signal (residual {residual_db:.1f} dB): something on the track is processing the audio")
     out = dict(info)

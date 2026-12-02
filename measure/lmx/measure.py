@@ -518,6 +518,9 @@ def measure_bursts(x: np.ndarray, y: np.ndarray, fs: float, seg: dict) -> dict:
                           the bed if that is more), counted back from the burst start. Only
                           readings that the burst itself cannot touch are used (up to blind_ms
                           before the burst), so 0 means "no fall earlier than blind_ms".
+                          A fall that starts less than about 2 * blind_ms before the burst is
+                          smeared by the detector and reads early (at 80 Hz a 9 ms look-ahead
+                          reads about 12.5 ms): take look-ahead from the 1 kHz segments.
       prefall_db          how far the gain has fallen from gain_top_db, blind_ms before the burst
       fall_t10/50/90_ms   time before the burst start at which 10/50/90 % of the way from
                           gain_top_db to the gain in the burst is reached (negative: after the start)

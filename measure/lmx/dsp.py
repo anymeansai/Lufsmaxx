@@ -6,6 +6,7 @@ Both stop at -200 dB so results are always finite.
 from __future__ import annotations
 
 import numpy as np
+from scipy import fft as sfft
 from scipy import signal
 
 DB_FLOOR = -200.0
@@ -218,6 +219,22 @@ def fraction_octave_centres(f_lo: float, f_hi: float, per_octave: int) -> np.nda
     k_lo = int(np.ceil(per_octave * np.log2(f_lo / 1000.0) - 1e-9))
     k_hi = int(np.floor(per_octave * np.log2(f_hi / 1000.0) + 1e-9))
     return 1000.0 * 2.0 ** (np.arange(k_lo, k_hi + 1) / per_octave)
+
+
+def fractional_shift(x: np.ndarray, samples: float) -> np.ndarray:
+    """x (frames x channels) delayed by any number of samples (negative: earlier), by a phase ramp on its spectrum.
+
+    The file is zero-padded by 8192 frames first, so a shift of up to that many
+    samples does not wrap around.
+    """
+    x = np.asarray(x, dtype=np.float64)
+    x2 = x if x.ndim == 2 else x[:, None]
+    n = len(x2)
+    m = sfft.next_fast_len(n + 8192, real=True)
+    f = np.fft.rfftfreq(m)
+    spec = sfft.rfft(x2, m, axis=0) * np.exp(-2j * np.pi * f * samples)[:, None]
+    out = sfft.irfft(spec, m, axis=0)[:n]
+    return out if x.ndim == 2 else out[:, 0]
 
 
 def short_time_gain(x: np.ndarray, y: np.ndarray, fs: float, frame_s: float = 0.010, hop_s: float = 0.005):

@@ -4,12 +4,13 @@
 
 #include "lufsmaxx/Envelope.h"
 #include "lufsmaxx/Settings.h"
+#include "lufsmaxx/util/DelayLine.h"
 
 namespace lufsmaxx {
 
 struct TruePeakTuning
 {
-    int oversample = 4;         ///< interpolation factor (4 or 8)
+    int oversample = 4;         ///< interpolation factor (2, 4 or 8)
     int tapsPerPhase = 12;      ///< polyphase FIR length per phase (even)
     float kaiserBeta = 8.0f;
 
@@ -27,7 +28,15 @@ public:
     void process (const float* x, float* peakOut, int numSamples) noexcept;
 
 private:
-    std::vector<float> state_;      // implementer: replace with real members
+    // Polyphase interpolation. Phase p (1 .. oversample-1) is the point p/oversample of the way from
+    // input sample n-L-1 to n-L; its taps are stored in row p-1, ordered to meet the history from the
+    // oldest sample to the newest, so each point is one contiguous dot product.
+    std::vector<float> coeffs_;
+    std::vector<float> history_;    ///< the last span_ inputs, stored twice so every window is contiguous
+    int phases_ = 0;                ///< interpolated points per input sample: oversample - 1
+    int taps_ = 0;                  ///< taps per phase
+    int span_ = 0;                  ///< inputs kept: taps_ + 1 (the window and the newest sample)
+    int pos_ = 0;                   ///< where the next input goes
     int latency_ = 0;
 };
 
@@ -59,7 +68,23 @@ public:
     float lastReductionDb() const noexcept;
 
 private:
-    std::vector<float> state_;      // implementer: replace with real members
+    /** One chunk of at most maxBlock_ samples, starting at `offset`. Returns its largest gain reduction. */
+    float processChunk (float* const* io, int offset, int numSamples) noexcept;
+
+    struct Channel
+    {
+        TruePeakDetector truePeak;  ///< always runs, so the latency does not depend on the switch
+        DelayLine peakAlign;        ///< the input delayed by the detector's latency: sample peak and audio
+        DelayLine audio;            ///< the rest of the audio delay: the envelope's look-ahead
+    };
+
+    Channel channels_[kMaxChannels];
+    LookaheadEnvelope envelope_;
+    std::vector<float> scratch_;    ///< per channel a true-peak row and an aligned-audio row, then the demand row
+    int numChannels_ = 0;
+    int maxBlock_ = 0;
+    float marginDb_ = 0;
+    bool truePeakOn_ = false;
     int latency_ = 0;
     float lastGr_ = 0;
 };

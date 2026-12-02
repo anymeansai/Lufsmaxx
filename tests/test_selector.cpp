@@ -1,0 +1,339 @@
+// Tests for SpeedSelector (docs/DESIGN.md, "SpeedSelector").
+//
+// Frame sizes, bank latencies and the selector latency are worked out by hand from the default
+// tunings. The audibility tests compare materials with each other (a tone against noise, one
+// Character against another), not against stored outputs of the module.
+
+#include "TestUtil.h"
+
+#include "lufsmaxx/SpeedSelector.h"
+
+#include <algorithm>
+#include <chrono>
+#include <limits>
+
+using namespace lufsmaxx;
+
+namespace {
+
+constexpr int kMaxBlock = 512;
+constexpr int kTop = 7;                 // K-1 of the default family (8 candidates)
+
+/** Sample rates under test. frame = nextPow2 (round (0.04 * fs)); bankLatency = 2 * round (0.004 * fs). */
+struct Rate { double fs; int frame; int bankLatency; };
+constexpr Rate kRates[] = { { 44100.0, 2048, 352 }, { 48000.0, 2048, 384 }, { 96000.0, 4096, 768 } };
+
+using Signal = std::vector<std::vector<float>>;     // [channel][sample]
+
+int toSamples (double seconds, double fs) { return static_cast<int> (std::lround (seconds * fs)); }
+int length (const Signal& x) { return static_cast<int> (x[0].size()); }
+
+/** Hop H = N/4 and latency Le + N/2 + H, by hand from the table. */
+int hopOf (const Rate& r) { return r.frame / 4; }
+int latencyOf (const Rate& r) { return r.bankLatency + r.frame / 2 + hopOf (r); }
+
+Signal sineSignal (double fs, int numCh, double seconds, double freq, float amp)
+{
+    Signal x;
+    for (int c = 0; c < numCh; ++c)
+        x.push_back (testutil::sine (toSamples (seconds, fs), freq, fs, amp, 0.3 * c));
+    return x;
+}
+
+Signal noiseSignal (double fs, int numCh, double seconds, float amp, uint32_t seed)
+{
+    Signal x;
+    for (int c = 0; c < numCh; ++c)
+        x.push_back (testutil::noise (toSamples (seconds, fs), seed + static_cast<uint32_t> (c), amp));
+    return x;
+}
+
+/** A tone with noise on top: peaks reach 2 (6 dB over), audibility somewhere between the two. */
+Signal mixSignal (double fs, int numCh, double seconds)
+{
+    Signal x = sineSignal (fs, numCh, seconds, 100.0, 1.2f);
+    const Signal n = noiseSignal (fs, numCh, seconds, 0.8f, 11);
+    for (int c = 0; c < numCh; ++c)
+        for (size_t i = 0; i < x[0].size(); ++i)
+            x[static_cast<size_t> (c)][i] += n[static_cast<size_t> (c)][i];
+    return x;
+}
+
+/** Programme-like material: 0.1 s sections of tones and noise at levels from well under to well
+    over the ceiling, with some silent sections. */
+Signal programme (double fs, int numCh, double seconds, uint32_t seed)
+{
+    const int total = toSamples (seconds, fs);
+    const int section = toSamples (0.1, fs);
+    const Signal low = sineSignal (fs, numCh, seconds, 110.0, 0.6f);
+    const Signal high = sineSignal (fs, numCh, seconds, 1700.0, 0.3f);
+    const Signal hiss = noiseSignal (fs, numCh, seconds, 0.4f, seed);
+
+    std::mt19937 rng (seed);
+    Signal x (static_cast<size_t> (numCh), std::vector<float> (static_cast<size_t> (total), 0.0f));
+
+    for (int start = 0; start < total; start += section)
+    {
+        const auto pick = rng() % 6;
+        const float level = pick == 0 ? 0.0f : 0.5f * static_cast<float> (pick);     // 0, 0.5 .. 2.5
+
+        for (int c = 0; c < numCh; ++c)
+            for (int i = start; i < std::min (total, start + section); ++i)
+            {
+                const auto ci = static_cast<size_t> (c);
+                const auto ii = static_cast<size_t> (i);
+                x[ci][ii] = level * (low[ci][ii] + high[ci][ii] + hiss[ci][ii]);
+            }
+    }
+
+    return x;
+}
+
+/** Runs x[begin, end) through the selector: one call for the whole range when blockSeed is 0
+    (more than maxBlockSize samples, so the selector has to split it), else random blocks. */
+void processRange (SpeedSelector& sel, const Signal& x, std::vector<float>& out, int begin, int end, uint32_t blockSeed,
+                   long* allocations = nullptr)
+{
+    const auto call = [&] (int offset, int n)
+    {
+        const float* ptr[2] = { x.front().data() + offset, x.back().data() + offset };
+        testutil::AllocGuard guard;
+        sel.process (ptr, n, out.data() + offset);
+        if (allocations != nullptr) *allocations += guard.count();
+    };
+
+    if (blockSeed == 0)
+        call (begin, end - begin);
+    else
+        testutil::forRandomBlocks (end - begin, kMaxBlock, blockSeed, [&] (int offset, int n) { call (begin + offset, n); });
+}
+
+std::vector<float> run (const Rate& r, const Signal& x, float character, int style,
+                        const SelectorTuning& tuning = SelectorTuning {}, bool linked = true)
+{
+    SpeedSelector sel;
+    sel.prepare (r.fs, static_cast<int> (x.size()), kMaxBlock, SpeedFamilyTuning {}, tuning, PsychoTuning {});
+    sel.setControls (character, style, linked);
+
+    std::vector<float> out (x[0].size(), -1.0f);
+    processRange (sel, x, out, 0, length (x), 0);
+    return out;
+}
+
+/** Mean index over [from, to) seconds. */
+double meanIndex (const std::vector<float>& out, double fs, double from, double to)
+{
+    double sum = 0.0;
+    const int a = toSamples (from, fs), b = toSamples (to, fs);
+    for (int i = a; i < b; ++i)
+        sum += out[static_cast<size_t> (i)];
+    return sum / (b - a);
+}
+
+/** A step in the decision reaches the output where latency() says, counted from the centre of the
+    frame that made it. Tuned so that every decision is K-1 under style Open and 0 under Hard. */
+void testLatency (const Rate& r, int numCh)
+{
+    SelectorTuning t;
+    t.toleranceDbAtZero = -1.0e9f;          // nothing is ever clean enough ...
+    t.toleranceDbPerUnit = 0.0f;
+    t.slowPenaltyDbPerStep = -1.0e6f;       // ... and the slowest always scores best
+    t.capBase[3] = 0.0f;                    // Hard: cap 0, nothing above it
+    t.capPerCharacter[3] = 0.0f;
+    t.capSlope = 0.0f;
+
+    SpeedSelector sel;
+    sel.prepare (r.fs, numCh, kMaxBlock, SpeedFamilyTuning {}, t, PsychoTuning {});
+    CHECK_MSG (sel.latency() == latencyOf (r), "fs %.0f: latency %d, expected %d", r.fs, sel.latency(), latencyOf (r));
+
+    const Signal x = noiseSignal (r.fs, numCh, 1.0, 2.0f, 5);
+    const int total = length (x);
+    const int hop = hopOf (r);
+    const int switchAt = toSamples (0.5, r.fs) + 37;
+
+    std::vector<float> out (static_cast<size_t> (total), -1.0f);
+    sel.setControls (0.0f, 0, true);
+    processRange (sel, x, out, 0, switchAt, 3);
+    sel.setControls (0.0f, 3, true);
+    processRange (sel, x, out, switchAt, total, 4);
+
+    // The first decision after the switch is taken after sample n0 - 1 and held from n0. Its frame
+    // centre is input sample n0 - N/2 - Le.
+    const int n0 = (switchAt / hop + 1) * hop;
+    const int centre = n0 - r.frame / 2 - r.bankLatency;
+    const int at = centre + latencyOf (r);
+    const float mid = 0.5f * kTop;
+
+    bool before = true, after = true;
+    for (int i = 3 * hop; i < n0; ++i) before = before && out[static_cast<size_t> (i)] == static_cast<float> (kTop);
+    for (int i = n0 + 2 * hop; i < total; ++i) after = after && out[static_cast<size_t> (i)] == 0.0f;
+
+    CHECK (before);
+    CHECK (after);
+    CHECK_MSG (out[static_cast<size_t> (at - 1)] > mid && out[static_cast<size_t> (at)] < mid,
+               "fs %.0f: index %.4f, %.4f around sample %d", r.fs, static_cast<double> (out[static_cast<size_t> (at - 1)]),
+               static_cast<double> (out[static_cast<size_t> (at)]), at);
+}
+
+/** Random block sizes and a call far larger than maxBlockSize give bit-identical output, also across
+    a change of controls and after reset(); no allocation in process(); the index stays finite and in
+    [floor, K-1], including for huge and zero input. */
+void testBlocksAndBounds (const Rate& r, int numCh, bool linked)
+{
+    SelectorTuning t;
+    t.indexFloor = 0.5f;
+
+    Signal x = programme (r.fs, numCh, 2.0, 21);
+    const int total = length (x);
+    const int switchAt = toSamples (0.9, r.fs) + 101;
+
+    // Extremes at the end: huge values, the largest float, then silence.
+    for (auto& ch : x)
+        for (int i = toSamples (1.5, r.fs); i < toSamples (1.8, r.fs); ++i)
+            ch[static_cast<size_t> (i)] = i < toSamples (1.65, r.fs) ? 1.0e30f * ch[static_cast<size_t> (i - toSamples (1.0, r.fs))]
+                                        : (i % 3 == 0 ? std::numeric_limits<float>::max() : (i % 3 == 1 ? -std::numeric_limits<float>::max() : 0.0f));
+    for (auto& ch : x)
+        std::fill (ch.begin() + toSamples (1.8, r.fs), ch.end(), 0.0f);
+
+    SpeedSelector sel;
+    sel.prepare (r.fs, numCh, kMaxBlock, SpeedFamilyTuning {}, t, PsychoTuning {});
+
+    const auto pass = [&] (uint32_t seedA, uint32_t seedB, long* allocations)
+    {
+        std::vector<float> out (static_cast<size_t> (total), -1.0f);
+        sel.reset();
+        sel.setControls (3.0f, 1, linked);
+        processRange (sel, x, out, 0, switchAt, seedA, allocations);
+        sel.setControls (8.0f, 2, linked);
+        processRange (sel, x, out, switchAt, total, seedB, allocations);
+        return out;
+    };
+
+    long allocations = 0;
+    const std::vector<float> whole = pass (0, 0, nullptr);
+    const std::vector<float> blocks = pass (7, 8, &allocations);
+    const std::vector<float> again = pass (0, 0, nullptr);
+
+    CHECK_MSG (testutil::identical (whole, blocks), "fs %.0f, %d ch, linked %d", r.fs, numCh, static_cast<int> (linked));
+    CHECK (testutil::identical (whole, again));
+    CHECK (allocations == 0);
+
+    bool inRange = true;
+    for (float v : whole) inRange = inRange && std::isfinite (v) && v >= 0.5f && v <= static_cast<float> (kTop);
+    CHECK (inRange);
+
+    // The index must actually have moved, or the checks above prove little.
+    CHECK (*std::max_element (whole.begin(), whole.end()) > 2.0f);
+}
+
+/** With nothing over the ceiling no decision is ever taken: the index stays exactly at the floor. */
+void testNoLimiting (const Rate& r, int numCh)
+{
+    Signal x = programme (r.fs, numCh, 1.0, 31);
+    for (auto& ch : x)
+        for (auto& v : ch) v *= 0.99f / 2.6f;     // the loudest section peaks just under 1
+
+    for (float floor : { 0.0f, 1.5f })
+    {
+        SelectorTuning t;
+        t.indexFloor = floor;
+        const std::vector<float> out = run (r, x, 10.0f, 0, t);
+
+        bool constant = true;
+        for (float v : out) constant = constant && v == floor;
+        CHECK_MSG (constant, "fs %.0f, %d ch, floor %.1f", r.fs, numCh, static_cast<double> (floor));
+    }
+}
+
+/** The same 6 dB overshoot on a 100 Hz tone and on white noise: distortion of the tone is far
+    more audible, so it settles on a clearly slower index. */
+void testToneVersusNoise (const Rate& r, int numCh)
+{
+    const std::vector<float> tone = run (r, sineSignal (r.fs, numCh, 1.5, 100.0, 2.0f), 2.0f, 1);
+    const std::vector<float> noise = run (r, noiseSignal (r.fs, numCh, 1.5, 2.0f, 41), 2.0f, 1);
+
+    const double toneIndex = meanIndex (tone, r.fs, 1.0, 1.5);
+    const double noiseIndex = meanIndex (noise, r.fs, 1.0, 1.5);
+    CHECK_MSG (toneIndex > noiseIndex + 2.0, "fs %.0f, %d ch: tone %.2f, noise %.2f", r.fs, numCh, toneIndex, noiseIndex);
+}
+
+/** Higher Character never gives a lower index on the same material (0, 5, 10). */
+void testCharacter (const Rate& r, int numCh)
+{
+    const Signal x = mixSignal (r.fs, numCh, 1.5);
+    const std::vector<float> c0 = run (r, x, 0.0f, 1);
+    const std::vector<float> c5 = run (r, x, 5.0f, 1);
+    const std::vector<float> c10 = run (r, x, 10.0f, 1);
+
+    const double m0 = meanIndex (c0, r.fs, 1.0, 1.5);
+    const double m5 = meanIndex (c5, r.fs, 1.0, 1.5);
+    const double m10 = meanIndex (c10, r.fs, 1.0, 1.5);
+    CHECK_MSG (m0 <= m5 && m5 <= m10 && m10 > m0 + 0.5, "fs %.0f, %d ch: %.2f, %.2f, %.2f", r.fs, numCh, m0, m5, m10);
+
+    // Per sample too: the scores do not depend on the controls, so the decisions are ordered frame
+    // by frame. The tolerance only allows for the smoother's rounding.
+    bool ordered = true;
+    for (size_t i = 0; i < c0.size(); ++i)
+        ordered = ordered && c5[i] >= c0[i] - 1.0e-5f && c10[i] >= c5[i] - 1.0e-5f;
+    CHECK (ordered);
+}
+
+/** Style Hard at Character 0 keeps the index at or below cap + capSlope * (K-1 - cap), on material
+    that goes above it under style Open. */
+void testStyleCap (const Rate& r, int numCh)
+{
+    const SelectorTuning t;
+    const double cap = kTop * (t.capBase[3] + t.capPerCharacter[3] * 0.0);
+    const double bound = cap + t.capSlope * (kTop - cap);
+
+    const Signal x = sineSignal (r.fs, numCh, 1.5, 100.0, 2.0f);
+    const std::vector<float> hard = run (r, x, 0.0f, 3);
+    const std::vector<float> open = run (r, x, 0.0f, 0);
+
+    const double hardMax = *std::max_element (hard.begin(), hard.end());
+    const double openMax = *std::max_element (open.begin(), open.end());
+    CHECK_MSG (hardMax <= bound + 1.0e-5, "fs %.0f, %d ch: max %.4f, bound %.4f", r.fs, numCh, hardMax, bound);
+    CHECK_MSG (openMax > bound, "fs %.0f, %d ch: open max %.4f", r.fs, numCh, openMax);
+}
+
+/** One line: cost per second of stereo audio at 48 kHz, limiting all the time. */
+void printTiming()
+{
+    const Rate& r = kRates[1];
+    const Signal x = mixSignal (r.fs, 2, 10.0);
+    SpeedSelector sel;
+    sel.prepare (r.fs, 2, kMaxBlock, SpeedFamilyTuning {}, SelectorTuning {}, PsychoTuning {});
+
+    std::vector<float> out (x[0].size());
+    const auto start = std::chrono::steady_clock::now();
+    for (int offset = 0; offset < length (x); offset += kMaxBlock)
+    {
+        const float* ptr[2] = { x[0].data() + offset, x[1].data() + offset };
+        sel.process (ptr, std::min (kMaxBlock, length (x) - offset), out.data() + offset);
+    }
+    const double seconds = std::chrono::duration<double> (std::chrono::steady_clock::now() - start).count();
+
+    std::printf ("timing: stereo 48 kHz, %.0f us per second of audio, %.0fx real time (mean index %.2f)\n",
+                 1.0e6 * seconds / 10.0, 10.0 / seconds, meanIndex (out, r.fs, 1.0, 10.0));
+}
+
+} // namespace
+
+int main()
+{
+    for (const Rate& r : kRates)
+        for (int numCh : { 1, 2 })
+        {
+            testLatency (r, numCh);
+            testBlocksAndBounds (r, numCh, true);
+            if (numCh == 2)
+                testBlocksAndBounds (r, numCh, false);
+            testNoLimiting (r, numCh);
+            testToneVersusNoise (r, numCh);
+            testCharacter (r, numCh);
+            testStyleCap (r, numCh);
+        }
+
+    printTiming();
+    return testutil::finish ("test_selector");
+}

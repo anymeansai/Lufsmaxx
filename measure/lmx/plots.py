@@ -245,7 +245,7 @@ def plot_bursts(runs: list, seg_name: str, path: str) -> str | None:
         a1 = fig.add_subplot(gs[1, c])
         a1.axvspan(0.0, min(b0["length_ms"], post), color=SHADE, linewidth=0)
         a2 = fig.add_subplot(gs[2, c])
-        a2.axvspan(-0.06 * win, 0.0, color=SHADE, linewidth=0)
+        a2.axvspan(-min(0.06 * win, b0["length_ms"]), 0.0, color=SHADE, linewidth=0)
         for i, (name, s, t, y) in enumerate(traces):
             sel = (t >= st - pre) & (t <= st + post)
             a1.plot(t[sel] - st, y[sel], color=_color(i), lw=1.6, label=name)

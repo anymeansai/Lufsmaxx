@@ -49,7 +49,6 @@ import math
 import re
 
 import numpy as np
-from scipy import fft as sfft
 
 from . import dsp
 from .io import Manifest
@@ -188,13 +187,7 @@ def null_error(null_db: float | None) -> float | None:
     return float(20.0 * math.log10(1.0 + 10.0 ** (min(null_db, 20.0) / 20.0)))
 
 
-def fractional_shift(x: np.ndarray, samples: float) -> np.ndarray:
-    """x delayed by any number of samples (negative: earlier), by a phase ramp on its spectrum."""
-    n = len(x)
-    m = sfft.next_fast_len(n + 8192, real=True)
-    f = np.fft.rfftfreq(m)
-    spec = sfft.rfft(x, m, axis=0) * np.exp(-2j * np.pi * f * samples)[:, None]
-    return sfft.irfft(spec, m, axis=0)[:n]
+fractional_shift = dsp.fractional_shift
 
 
 def compare_segment(res_a: dict, res_b: dict) -> dict:
