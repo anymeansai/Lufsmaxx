@@ -28,8 +28,12 @@ constexpr double kTwoPi = 6.283185307179586;
     44.1k: 176 + max (767 + 6 + 352, 352 + 1024 + 512) = 176 + 1888 = 2064
     48k:   192 + max (767 + 6 + 384, 384 + 1024 + 512) = 192 + 1920 = 2112
     96k:   384 + max (1535 + 6 + 768, 768 + 2048 + 1024) = 384 + 3840 = 4224 */
-struct Rate { double fs; int latency; };
-constexpr Rate kRates[] = { { 44100.0, 2064 }, { 48000.0, 2112 }, { 96000.0, 4224 } };
+struct Rate { double fs; int latency; int lp; int lx; int le; };
+constexpr Rate kRates[] = { { 44100.0, 2064, 176, 767, 352 }, { 48000.0, 2112, 192, 767, 384 }, { 96000.0, 4224, 384, 1535, 768 } };
+constexpr int kTruePeakLatency = 6;
+
+/** A selector frame short enough that the band path is the longer one (the index waits instead). */
+constexpr float kShortFrameSec = 0.005f;
 
 using Signal = std::vector<std::vector<float>>;     // [channel][sample]
 
@@ -258,27 +262,94 @@ void measure (const Rate& r, const Signal& out, Overshoot& o)
         }
 }
 
-/** With the index held at 0 the gain is the demand itself, so the output must sit inside the
-    ceiling exactly, linked or not: this pins the bands to their gains sample for sample. */
-void testFastestIsExact (const Rate& r, int numCh)
+/** Selector tuning for the alignment tests: style Hard pins the index to 0 (the fastest candidate,
+    which is the demand itself), and style Open, which nothing ever scores clean enough for, to K-1. */
+MultibandTuning pinnedTuning (float frameSec)
 {
     MultibandTuning t;
+    t.selector.frameSec = frameSec;
+    t.selector.toleranceDbAtZero = -1.0e9f;
+    t.selector.toleranceDbPerUnit = 0.0f;
+    t.selector.slowPenaltyDbPerStep = -1.0e6f;
     t.selector.capBase[3] = 0.0f;
     t.selector.capPerCharacter[3] = 0.0f;
     t.selector.capSlope = 0.0f;
+    return t;
+}
+
+/** With the index held at 0 the gain is the demand itself, so the output must sit inside the
+    ceiling exactly, linked or not: this pins the bands to their gains sample for sample. Run with
+    the demand waiting for the index (default frame) and the index waiting for the demand. */
+void testFastestIsExact (const Rate& r, int numCh, float frameSec)
+{
     MultibandStage::Controls hard;
     hard.style = 3;
 
     MultibandStage st;
-    st.prepare (r.fs, numCh, kMaxBlock, t);
+    st.prepare (r.fs, numCh, kMaxBlock, pinnedTuning (frameSec));
     st.setControls (hard);
     Signal x = noiseSignal (r.fs, numCh, 1.0, 2.0f, 23);
     processRange (st, x, 0, length (x), 0);
 
     Overshoot o;
     measure (r, x, o);
-    CHECK_MSG (o.worst <= 1.0 + kRounding && st.speed() == 0.0f, "fs %.0f, %d ch: peak %.7f, speed %.3f",
-               r.fs, numCh, o.worst, static_cast<double> (st.speed()));
+    CHECK_MSG (o.worst <= 1.0 + kRounding && st.speed() == 0.0f, "fs %.0f, %d ch, frame %.3f s: peak %.7f, speed %.3f",
+               r.fs, numCh, static_cast<double> (frameSec), o.worst, static_cast<double> (st.speed()));
+}
+
+/** The index that blends a gain describes the same input sample as the gain. The style switches from
+    Open (index K-1) to Hard (index 0) mid-way; the first Hard decision comes from the frame centred
+    on input sample vc, so the index change must be centred on the output sample that carries vc.
+    Before it the output is bit for bit the all-slow output, after it the all-fast output. */
+void testIndexAlignment (const Rate& r, int numCh, float frameSec)
+{
+    const int frame = nextPow2 (toSamples (frameSec, r.fs));
+    const int hop = frame / 4;
+    const int ls = r.le + frame / 2 + hop;
+    const int latency = r.lp + std::max (ls, r.lx + kTruePeakLatency + r.le);
+
+    const Signal in = noiseSignal (r.fs, numCh, 1.0, 2.0f, 71);
+    const int switchAt = toSamples (0.5, r.fs) + 37;
+    MultibandStage::Controls open, hard;
+    open.style = 0;
+    hard.style = 3;
+
+    const auto render = [&] (const MultibandStage::Controls& first, const MultibandStage::Controls& second)
+    {
+        MultibandStage st;
+        st.prepare (r.fs, numCh, kMaxBlock, pinnedTuning (frameSec));
+        CHECK_MSG (st.latency() == latency, "fs %.0f, frame %d: latency %d, expected %d", r.fs, frame, st.latency(), latency);
+        Signal x = in;
+        st.setControls (first);
+        processRange (st, x, 0, switchAt, 3);
+        st.setControls (second);
+        processRange (st, x, switchAt, length (x), 4);
+        return x;
+    };
+
+    const Signal slow = render (open, open);
+    const Signal fast = render (hard, hard);
+    const Signal switched = render (open, hard);
+
+    const int n0 = (switchAt / hop + 1) * hop;          // the first Hard decision is held from here
+    const int vc = n0 - frame / 2 - r.le - r.lp;        // its frame centre, as an input sample
+    const int mid = vc + latency;
+
+    for (size_t c = 0; c < in.size(); ++c)
+    {
+        bool before = true, after = true;
+        int differ = 0;
+        for (int i = switchAt; i < mid - hop; ++i) before = before && switched[c][static_cast<size_t> (i)] == slow[c][static_cast<size_t> (i)];
+        for (int i = mid + hop + 1; i < length (in); ++i) after = after && switched[c][static_cast<size_t> (i)] == fast[c][static_cast<size_t> (i)];
+
+        // Slow and fast must differ right at both edges, or a misplaced switch would go unseen.
+        for (int i = 1; i <= 32; ++i)
+            differ += (slow[c][static_cast<size_t> (mid - hop - i)] != fast[c][static_cast<size_t> (mid - hop - i)] ? 1 : 0)
+                    + (slow[c][static_cast<size_t> (mid + hop + i)] != fast[c][static_cast<size_t> (mid + hop + i)] ? 1 : 0);
+
+        CHECK_MSG (before && after && differ > 48, "fs %.0f, %d ch, frame %d: before %d, after %d, differ %d",
+                   r.fs, numCh, frame, static_cast<int> (before), static_cast<int> (after), differ);
+    }
 }
 
 /** Hot material: at the default controls the stage leaves the catch limiter almost nothing; at the
@@ -478,7 +549,11 @@ int main()
             testTransparent (r, numCh);
             testNoBoost (r, numCh);
             testSeparation (r, numCh);
-            testFastestIsExact (r, numCh);
+            for (float frameSec : { MultibandTuning {}.selector.frameSec, kShortFrameSec })
+            {
+                testFastestIsExact (r, numCh, frameSec);
+                testIndexAlignment (r, numCh, frameSec);
+            }
             testBlocks (r, numCh);
             testSilenceAndExtremes (r, numCh);
         }
