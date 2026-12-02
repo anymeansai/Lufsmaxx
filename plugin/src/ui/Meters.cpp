@@ -281,6 +281,7 @@ BandMeters::BandMeters()
 {
     setTitle ("Band reduction");
     setDescription ("Gain reduction in the Low, Low-Mid, High-Mid and High bands");
+    setOpaque (true);
 }
 
 void BandMeters::update (const float* bandReductionDb, float secondsElapsed)
@@ -310,6 +311,8 @@ juce::String BandMeters::getStatusText() const
 void BandMeters::paint (juce::Graphics& g)
 {
     static const juce::StringArray names { "Lo", "LM", "HM", "Hi" };
+
+    g.fillAll (Style::panel);
 
     auto area = getLocalBounds().toFloat();
     const auto labels = area.removeFromBottom (14.0f);
@@ -357,6 +360,7 @@ SpeedIndicator::SpeedIndicator()
 {
     setTitle ("Smoothing");
     setDescription ("How fast the limiter is currently allowed to move: fast at the left, slow at the right");
+    setOpaque (true);
 }
 
 juce::Rectangle<float> SpeedIndicator::trackArea() const
@@ -388,6 +392,8 @@ juce::String SpeedIndicator::getStatusText() const
 
 void SpeedIndicator::paint (juce::Graphics& g)
 {
+    g.fillAll (Style::panel);
+
     auto area = getLocalBounds().toFloat();
     const auto track = trackArea();
 
@@ -440,6 +446,7 @@ LevelMeters::LevelMeters()
 {
     setTitle ("Peak levels");
     setDescription ("Input and output peak meters with peak hold. Click to clear the peak readings.");
+    setOpaque (true);
     refreshReadouts();
 }
 
@@ -570,6 +577,8 @@ void LevelMeters::paintGroup (juce::Graphics& g, juce::Rectangle<float> area, in
 
 void LevelMeters::paint (juce::Graphics& g)
 {
+    g.fillAll (Style::panel);
+
     const auto bounds = getLocalBounds().toFloat();
     const auto bars0 = barsArea();
     const auto inArea = bounds.withWidth (groupWidth);
@@ -615,6 +624,7 @@ LoudnessPanel::LoudnessPanel()
 {
     setTitle ("Loudness");
     setDescription ("Integrated, short-term and momentary loudness of the output, and its maximum true peak");
+    setOpaque (true);
 
     addAndMakeVisible (resetButton);
     resetButton.onClick = [this]
@@ -661,6 +671,8 @@ void LoudnessPanel::resized()
 
 void LoudnessPanel::paint (juce::Graphics& g)
 {
+    g.fillAll (Style::panel);
+
     auto area = getLocalBounds().toFloat();
 
     auto caption = [&] (const char* text, juce::Rectangle<float> r)

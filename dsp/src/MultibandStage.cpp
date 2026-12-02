@@ -7,6 +7,7 @@
 //   5. BandAllocator per channel: how far each band must come down so the band sum fits the
 //      ceiling. StereoLinker per band pulls the channels' demands together, the link blended
 //      between the sustain and transient amounts by a TransientDetector on the punched signal.
+//      A second allocation on the linked bands adds whatever linking took outside the ceiling.
 //   6. One EnvelopeBank per band and channel turns its demand into candidate gain reductions;
 //      the selector index blends them.
 //   7. The delayed bands times their gains, summed.
@@ -293,23 +294,23 @@ void MultibandStage::processChunk (float* const* io, int offset, int numSamples)
             demand[b] = demandRow (b, ch);
         }
 
-        const float* ceiling = nullptr;
         if (truePeak)
         {
             // Bringing the sample s down to |s| / tp brings the waveform around it, peak tp, down
             // to about the ceiling. The detector never reads below |s|, so this is at most 1. A
             // sample of exactly zero has nothing to take down (the allocator leaves it alone).
+            float* const c = ceilingRow (ch);
             for (int i = 0; i < n; ++i)
             {
                 const float tp = peak[i];
                 const float s = std::abs (sum[i]);
-                ceilingRow[i] = tp > 1.0f && s > 0.0f ? std::min (1.0f, s / tp) : 1.0f;
+                c[i] = tp > 1.0f && s > 0.0f ? std::min (1.0f, s / tp) : 1.0f;
             }
 
-            ceiling = ceilingRow;
+            ceiling[ch] = c;
         }
 
-        BandAllocator::process (bands, ceiling, demand, n, tuning_.allocator);
+        BandAllocator::process (bands, ceiling[ch], demand, n, tuning_.allocator);
     }
 
     if (numCh > 1)
@@ -321,6 +322,38 @@ void MultibandStage::processChunk (float* const* io, int offset, int numSamples)
                 demand[ch] = demandRow (b, ch);
 
             StereoLinker::process (demand, numCh, n, sustainLink_, transientLink_, weight);
+        }
+
+        // Linking lowers a band by the other channel's demand. In this channel that band may be one
+        // that pulled the sum back (the allocator leaves those alone), so the sum can now land
+        // outside the ceiling. A second allocation on the bands as the linked gains leave them
+        // adds what is missing, on this channel only. Where linking broke nothing it adds nothing,
+        // so the channels keep the linked gains wherever they can.
+        for (int ch = 0; ch < numCh; ++ch)
+        {
+            const float* linked[kNumBands];
+            float* extra[kNumBands];
+            for (int b = 0; b < kNumBands; ++b)
+            {
+                const float* const band = bandRow (b, ch);
+                const float* const d = demandRow (b, ch);
+                float* const out = linkedRow (b);
+                for (int i = 0; i < n; ++i)
+                    out[i] = d[i] > 0.0f ? band[i] * dbToLin (-d[i]) : band[i];
+
+                linked[b] = out;
+                extra[b] = extraRow (b);
+            }
+
+            BandAllocator::process (linked, ceiling[ch], extra, n, tuning_.allocator);
+
+            for (int b = 0; b < kNumBands; ++b)
+            {
+                float* const d = demandRow (b, ch);
+                const float* const e = extra[b];
+                for (int i = 0; i < n; ++i)
+                    d[i] += e[i];
+            }
         }
     }
 

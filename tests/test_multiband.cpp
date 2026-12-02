@@ -241,31 +241,55 @@ void testNoBoost (const Rate& r, int numCh)
         }
 }
 
-/** Overshoot of the stage on hot material, for the report. The catch limiter takes care of it. */
+/** Overshoot of the stage on hot material. A sample counts as over when it passes the ceiling by
+    more than float rounding (the allocator lands the sum exactly on the ceiling). */
+constexpr double kRounding = 1.0e-5;
 struct Overshoot { double worst = 1.0; long over = 0; long total = 0; };
 
-void measureHot (const Rate& r, int numCh, const Signal& in, Overshoot& o)
+void measure (const Rate& r, const Signal& out, Overshoot& o)
 {
-    const Signal out = run (r, in, allOff());
     for (const auto& ch : out)
         for (int i = r.latency; i < length (out); ++i)
         {
             const double v = std::abs (ch[static_cast<size_t> (i)]);
             o.worst = std::max (o.worst, v);
-            o.over += v > 1.0 ? 1 : 0;
+            o.over += v > 1.0 + kRounding ? 1 : 0;
             ++o.total;
         }
-    static_cast<void> (numCh);
 }
 
+/** With the index held at 0 the gain is the demand itself, so the output must sit inside the
+    ceiling exactly, linked or not: this pins the bands to their gains sample for sample. */
+void testFastestIsExact (const Rate& r, int numCh)
+{
+    MultibandTuning t;
+    t.selector.capBase[3] = 0.0f;
+    t.selector.capPerCharacter[3] = 0.0f;
+    t.selector.capSlope = 0.0f;
+    MultibandStage::Controls hard;
+    hard.style = 3;
+
+    MultibandStage st;
+    st.prepare (r.fs, numCh, kMaxBlock, t);
+    st.setControls (hard);
+    Signal x = noiseSignal (r.fs, numCh, 1.0, 2.0f, 23);
+    processRange (st, x, 0, length (x), 0);
+
+    Overshoot o;
+    measure (r, x, o);
+    CHECK_MSG (o.worst <= 1.0 + kRounding && st.speed() == 0.0f, "fs %.0f, %d ch: peak %.7f, speed %.3f",
+               r.fs, numCh, o.worst, static_cast<double> (st.speed()));
+}
+
+/** Hot material at the default controls: the stage leaves the catch limiter little to do. */
 void testHot()
 {
     Overshoot noise, drums;
     for (const Rate& r : kRates)
         for (int numCh : { 1, 2 })
         {
-            measureHot (r, numCh, noiseSignal (r.fs, numCh, 2.0, 2.0f, 21), noise);
-            measureHot (r, numCh, drumLoop (r.fs, numCh, 2.0, 10.0, 31), drums);
+            measure (r, run (r, noiseSignal (r.fs, numCh, 2.0, 2.0f, 21), allOff()), noise);
+            measure (r, run (r, drumLoop (r.fs, numCh, 2.0, 10.0, 31), allOff()), drums);
         }
 
     for (const auto* o : { &noise, &drums })
@@ -444,6 +468,7 @@ int main()
             testTransparent (r, numCh);
             testNoBoost (r, numCh);
             testSeparation (r, numCh);
+            testFastestIsExact (r, numCh);
             testBlocks (r, numCh);
             testSilenceAndExtremes (r, numCh);
         }
