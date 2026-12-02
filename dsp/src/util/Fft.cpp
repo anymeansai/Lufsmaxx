@@ -305,3 +305,5 @@ void RealFft::inverse (const float* re, const float* im, float* time) noexcept
 }
 
 } // namespace lufsmaxx
+
+#undef LUFSMAXX_RESTRICT

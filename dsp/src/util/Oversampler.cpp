@@ -54,17 +54,21 @@ int oddAtLeast (int taps) noexcept { return std::max (kMinTaps, taps | 1); }
 } // namespace
 
 //==============================================================================
-void Oversampler4x::History::prepare (int size)
+void Oversampler4x::History::prepare (int past, int maxAppend)
 {
-    size_ = std::max (1, size);
-    buffer_.assign (static_cast<size_t> (2 * size_), 0.0f);
-    pos_ = 0;
+    past_ = std::max (0, past);
+    // Room for the past, one full block, and the length of the past once more. With that
+    // spare room, moving the past back to the front costs less than one sample copied per
+    // sample appended, however small the blocks are.
+    capacity_ = 2 * past_ + std::max (1, maxAppend);
+    buffer_.assign (static_cast<size_t> (capacity_), 0.0f);
+    end_ = past_;
 }
 
 void Oversampler4x::History::reset() noexcept
 {
     std::fill (buffer_.begin(), buffer_.end(), 0.0f);
-    pos_ = 0;
+    end_ = past_;
 }
 
 //==============================================================================
@@ -104,7 +108,7 @@ double Oversampler4x::Halfband::amplitude (double theta) const noexcept
 }
 
 //==============================================================================
-void Oversampler4x::Interpolator::prepare (const Halfband& filter)
+void Oversampler4x::Interpolator::prepare (const Halfband& filter, int maxInput)
 {
     side = filter.side;
     for (float& v : side)
@@ -117,28 +121,37 @@ void Oversampler4x::Interpolator::prepare (const Halfband& filter)
     sideSlot = (filter.delay % 2 != 0) ? 0 : 1;
     centreDelay = filter.delay / 2;
 
-    input.prepare (std::max (span, centreDelay + 1));
+    // Before the newest input sample, the side taps read span - 1 more and the centre tap
+    // reads the one centreDelay back.
+    input.prepare (std::max (span - 1, centreDelay), maxInput);
 }
 
 void Oversampler4x::Interpolator::reset() noexcept { input.reset(); }
 
 void Oversampler4x::Interpolator::process (const float* in, float* out, int n) noexcept
 {
+    float* x = input.append (n);
+    std::copy (in, in + n, x);
+
+    // Copies of the members: the loop then keeps them in registers instead of reading them
+    // again after every write to `out`, which the compiler must assume could change them.
     const float* taps = side.data();
     const int pairs = span / 2;
-    const int centreSlot = 1 - sideSlot;
+    const int back = span - 1;
+    const float centreGain = centre;
+    const float* delayed = x - centreDelay;
+    float* sideOut = out + sideSlot;
+    float* centreOut = out + (1 - sideSlot);
 
     for (int m = 0; m < n; ++m)
     {
-        input.push (in[m]);
-        const float* newest = input.newest();
-        out[2 * m + sideSlot] = symmetricDot (taps, newest - (span - 1), newest, pairs);
-        out[2 * m + centreSlot] = centre * newest[-centreDelay];
+        sideOut[2 * m] = symmetricDot (taps, x + m - back, x + m, pairs);
+        centreOut[2 * m] = centreGain * delayed[m];
     }
 }
 
 //==============================================================================
-void Oversampler4x::Decimator::prepare (const Halfband& filter, int extraDelay)
+void Oversampler4x::Decimator::prepare (const Halfband& filter, int extraDelay, int maxOutput)
 {
     side = filter.side;
     centre = filter.centre;
@@ -153,9 +166,11 @@ void Oversampler4x::Decimator::prepare (const Halfband& filter, int extraDelay)
     sideDelay = (sideLag + 1) / 2;
     centreDelay = (centreLag + 1) / 2;
 
-    const int size = std::max (span + sideDelay, centreDelay + 1);
-    even.prepare (size);
-    odd.prepare (size);
+    // Before the newest sample of a stream, the side taps read back to span - 1 + sideDelay
+    // and the centre tap reads the one centreDelay back.
+    const int past = std::max (span - 1 + sideDelay, centreDelay);
+    even.prepare (past, maxOutput);
+    odd.prepare (past, maxOutput);
 }
 
 void Oversampler4x::Decimator::reset() noexcept
@@ -166,19 +181,24 @@ void Oversampler4x::Decimator::reset() noexcept
 
 void Oversampler4x::Decimator::process (const float* in, float* out, int n) noexcept
 {
-    const float* taps = side.data();
-    const int pairs = span / 2;
-    const History& sideStream = sideUsesOdd ? odd : even;
-    const History& centreStream = sideUsesOdd ? even : odd;
-
+    float* e = even.append (n);
+    float* o = odd.append (n);
     for (int m = 0; m < n; ++m)
     {
-        even.push (in[2 * m]);
-        odd.push (in[2 * m + 1]);
-        const float* newest = sideStream.newest() - sideDelay;
-        out[m] = centre * centreStream.newest()[-centreDelay]
-               + symmetricDot (taps, newest - (span - 1), newest, pairs);
+        e[m] = in[2 * m];
+        o[m] = in[2 * m + 1];
     }
+
+    // Copies of the members, for the same reason as in the interpolator.
+    const float* taps = side.data();
+    const int pairs = span / 2;
+    const int back = span - 1;
+    const float centreGain = centre;
+    const float* sideNewest = (sideUsesOdd ? o : e) - sideDelay;
+    const float* delayed = (sideUsesOdd ? e : o) - centreDelay;
+
+    for (int m = 0; m < n; ++m)
+        out[m] = centreGain * delayed[m] + symmetricDot (taps, sideNewest + m - back, sideNewest + m, pairs);
 }
 
 //==============================================================================
@@ -193,14 +213,15 @@ void Oversampler4x::prepare (int taps1, int taps2, double attenuationDb, int max
     // odd, the outer decimator reads its input one 2x-rate sample late.
     const int extraDelay2x = stage2_.delay % 2;
 
-    up1_.prepare (stage1_);
-    up2_.prepare (stage2_);
-    down2_.prepare (stage2_, 0);
-    down1_.prepare (stage1_, extraDelay2x);
+    // The inner stages run at the 2x rate on both sides, so they see blocks twice as long.
+    maxBlock_ = std::max (1, maxBlockSize);
+    up1_.prepare (stage1_, maxBlock_);
+    up2_.prepare (stage2_, 2 * maxBlock_);
+    down2_.prepare (stage2_, 0, 2 * maxBlock_);
+    down1_.prepare (stage1_, extraDelay2x, maxBlock_);
 
     latency_ = stage1_.delay + (stage2_.delay + extraDelay2x) / 2;
 
-    maxBlock_ = std::max (1, maxBlockSize);
     between_.assign (static_cast<size_t> (2 * maxBlock_), 0.0f);
 }
 

@@ -1,8 +1,12 @@
 #pragma once
 
+#include <cstddef>
 #include <vector>
 
+#include "lufsmaxx/util/DelayLine.h"
+#include "lufsmaxx/util/HannSmoother.h"
 #include "lufsmaxx/util/Math.h"
+#include "lufsmaxx/util/SlidingMax.h"
 
 namespace lufsmaxx {
 
@@ -38,8 +42,29 @@ public:
     void process (const float* demandDb, float* grDb, int numSamples) noexcept;
 
 private:
-    struct Impl;                    // implementer: replace with real members (no heap use in process)
-    std::vector<float> state_;
+    friend class EnvelopeBank;
+
+    /** The one place where samples are processed, for a single envelope and for a bank alike.
+        Runs `count` envelopes on the same demand; envelope k writes to rows + k * stride. */
+    static void run (LookaheadEnvelope* envelopes, int count, const float* demandDb,
+                     float* rows, std::ptrdiff_t stride, int numSamples) noexcept;
+
+    SlidingMax hold_;               ///< step 1: largest demand of the last 2W+1 samples
+    HannSmoother attack_;           ///< step 4: Hann-weighted mean of the last 2W+1 released values
+    DelayLine align_;               ///< step 5: pads the latency from 2W up to the requested alignment
+
+    // The activity follower and the release run in double precision. The slow release only applies
+    // while the activity is within about 1e-4 of 1, and the release factor itself is that close to 1.
+    // Single precision resolves neither: the follower stalls short of 1 and the release comes out
+    // several times faster than the tuned time at high sample rates.
+    double riseCoeff_ = 1.0;        ///< activity follower, step towards 1 per sample
+    double fallCoeff_ = 1.0;        ///< activity follower, step towards 0 per sample
+    double releaseFast_ = 0.0;      ///< cFast: factor per sample at activity 0
+    double releaseSpan_ = 0.0;      ///< cSlow - cFast
+    float activityFloorDb_ = 0.0f;
+
+    double activity_ = 0.0;         ///< a[n-1]
+    double released_ = 0.0;         ///< y[n-1]
     int latency_ = 0;
 };
 
@@ -85,7 +110,8 @@ public:
 
 private:
     std::vector<LookaheadEnvelope> env_;
-    std::vector<std::vector<float>> out_;
+    std::vector<float> out_;        ///< one row of maxBlock_ samples per candidate; candidate k starts at k * maxBlock_
+    int maxBlock_ = 0;
     int latency_ = 0;
 };
 

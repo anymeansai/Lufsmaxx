@@ -77,8 +77,7 @@ bool render (const AudioBuffer& in, const RenderOptions& options, AudioBuffer& o
     }
 
     Limiter limiter;
-    limiter.setTuning (options.tuning);
-    return renderThrough (limiter, options.settings, in, options.blocks, options.compensate, out, facts, error);
+    return renderWith (limiter, in, options, out, facts, error);
 }
 
 //==============================================================================
@@ -113,7 +112,8 @@ const char* const kUsage =
     "\n"
     "The output is latency-compensated unless --no-compensate is given: the engine gets extra\n"
     "silence at the end and its first `latency` output samples are dropped, so out.wav lines up\n"
-    "with the input sample for sample.\n"
+    "with the input sample for sample. The engine runs as it does in the plug-in: one prepare,\n"
+    "then block after block, with denormal numbers flushed to zero.\n"
     "\n"
     "After a render, stdout holds one line of JSON: sample_rate, channels, frames, latency\n"
     "(samples), compensated, block, random_blocks, peak_in_dbfs, peak_out_dbfs (sample peak;\n"

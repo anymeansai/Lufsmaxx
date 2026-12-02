@@ -597,34 +597,71 @@ void testKaiserFormulas()
 void testKaiserDesignsMeetTheirSpec()
 {
     // What the two formulas are for: a filter designed with the estimated length and beta
-    // really has the requested stopband attenuation over the requested transition width.
-    // Kaiser's fits are good to a fraction of a dB; 1.5 dB is allowed here.
-    const double slackDb = 1.5;
-    double worstShortfall = -1e9;
-    static const struct { double attenDb, widthOverPi; } specs[] = {
-        { 40.0, 0.2 }, { 60.0, 0.1 }, { 60.0, 0.2 }, { 80.0, 0.1 }, { 80.0, 0.3 }, { 100.0, 0.2 } };
+    // really has the requested ripple over the requested transition width.
+    //
+    // Kaiser's promise is about the windowed ideal response itself: it stays within delta of 1
+    // in the pass band and within delta of 0 in the stop band, A = -20 log10 (delta). The
+    // length estimate is good to a tap or two, which for the short filters here is worth up to
+    // about 2 dB, so that much slack is allowed.
+    //
+    // designLowpassKaiser() then rescales the taps to add up to exactly 1. That moves the
+    // whole pass band by the ripple the windowed response had at DC, so the delivered filter
+    // can be off by up to twice delta there (exactly: 2 delta / (1 - delta)). Both statements
+    // are checked: the first with the rescaling undone, using the sum of the defining formula
+    // worked out here, the second on the taps as delivered.
+    const double slackDb = 2.0;
+    double worstStop = -1e9, worstPass = -1e9, worstDelivered = -1e9;
+    // Half-band cutoffs (where pass and stop band mirror each other) and others (where they do not).
+    static const struct { double attenDb, widthOverPi, cutoff; } specs[] = {
+        { 40.0, 0.2, 0.25 }, { 60.0, 0.1, 0.25 }, { 60.0, 0.2, 0.25 }, { 80.0, 0.1, 0.25 }, { 80.0, 0.3, 0.25 }, { 100.0, 0.2, 0.25 },
+        { 40.0, 0.2, 0.15 }, { 60.0, 0.1, 0.10 }, { 60.0, 0.2, 0.30 }, { 80.0, 0.1, 0.35 }, { 80.0, 0.3, 0.20 }, { 100.0, 0.2, 0.18 },
+        { 70.0, 0.25, 0.20 }, { 90.0, 0.12, 0.12 } };
     for (const auto& spec : specs)
     {
         const double width = spec.widthOverPi * kPiRef;
         const int taps = kaiserLengthEstimate (spec.attenDb, width) | 1;
+        const int centre = (taps - 1) / 2;
         std::vector<float> h (static_cast<size_t> (taps));
-        designLowpassKaiser (h.data(), taps, 0.25, kaiserBetaForAttenuation (spec.attenDb));
+        designLowpassKaiser (h.data(), taps, spec.cutoff, kaiserBetaForAttenuation (spec.attenDb));
         const auto hd = toDouble (h);
 
-        const double passEdge = 0.5 * kPiRef - 0.5 * width, stopEdge = 0.5 * kPiRef + 0.5 * width;
-        double stopPeak = 0.0, passError = 0.0;
+        // Sum of the windowed ideal response before any rescaling, from the defining formula.
+        const double beta = refKaiserBeta (spec.attenDb);
+        double idealSum = 0.0;
+        for (int n = 0; n < taps; ++n)
+        {
+            const int d = n - centre;
+            const double ideal = (d == 0) ? 2.0 * spec.cutoff : std::sin (kTwoPi * spec.cutoff * d) / (kPiRef * d);
+            idealSum += ideal * refKaiser (static_cast<double> (d) / centre, beta);
+        }
+
+        const double passEdge = kTwoPi * spec.cutoff - 0.5 * width, stopEdge = kTwoPi * spec.cutoff + 0.5 * width;
+        double stopPeak = 0.0, passError = 0.0, deliveredPassError = 0.0;
         const int grid = 1500;
         for (int i = 0; i <= grid; ++i)
         {
-            stopPeak = std::max (stopPeak, std::abs (dtft (hd, stopEdge + (kPiRef - stopEdge) * i / grid)));
-            passError = std::max (passError, std::abs (std::abs (dtft (hd, passEdge * i / grid)) - 1.0));
+            stopPeak = std::max (stopPeak, idealSum * std::abs (dtft (hd, stopEdge + (kPiRef - stopEdge) * i / grid)));
+            const double pass = std::abs (dtft (hd, passEdge * i / grid));
+            passError = std::max (passError, std::abs (idealSum * pass - 1.0));
+            deliveredPassError = std::max (deliveredPassError, std::abs (pass - 1.0));
         }
         const double limit = dbToGain (-(spec.attenDb - slackDb));
-        CHECK_MSG (stopPeak <= limit, "%.0f dB over %.2f pi with %d taps: stopband only %.2f dB", spec.attenDb, spec.widthOverPi, taps, -testutil::toDb (stopPeak));
-        CHECK_MSG (passError <= limit, "%.0f dB over %.2f pi with %d taps: passband error %.2f dB", spec.attenDb, spec.widthOverPi, taps, -testutil::toDb (passError));
-        worstShortfall = std::max (worstShortfall, spec.attenDb + testutil::toDb (stopPeak));
+        CHECK_MSG (stopPeak <= limit, "%.0f dB over %.2f pi at %.2f with %d taps: stopband only %.2f dB",
+                   spec.attenDb, spec.widthOverPi, spec.cutoff, taps, -testutil::toDb (stopPeak));
+        CHECK_MSG (passError <= limit, "%.0f dB over %.2f pi at %.2f with %d taps: passband ripple %.2f dB",
+                   spec.attenDb, spec.widthOverPi, spec.cutoff, taps, -testutil::toDb (passError));
+        CHECK_MSG (deliveredPassError <= 2.0 * limit / (1.0 - limit), "%.0f dB over %.2f pi at %.2f with %d taps: passband error of the unity-gain taps %.2f dB",
+                   spec.attenDb, spec.widthOverPi, spec.cutoff, taps, -testutil::toDb (deliveredPassError));
+        // Unity gain at DC is what the rescaling is for.
+        CHECK_NEAR (std::abs (dtft (hd, 0.0)), 1.0, 1e-6);
+
+        worstStop = std::max (worstStop, spec.attenDb + testutil::toDb (stopPeak));
+        worstPass = std::max (worstPass, spec.attenDb + testutil::toDb (passError));
+        worstDelivered = std::max (worstDelivered, spec.attenDb + testutil::toDb (deliveredPassError));
     }
-    std::printf ("  Kaiser designs: worst stopband shortfall against the requested attenuation %.2f dB (allowed %.1f)\n", worstShortfall, slackDb);
+    std::printf ("  Kaiser designs: worst shortfall against the requested attenuation: stopband %.2f dB, passband %.2f dB (allowed %.1f);"
+                 " passband of the unity-gain taps %.2f dB (allowed %.1f)\n",
+                 worstStop, worstPass, slackDb, worstDelivered, slackDb + 6.02);
 }
 
 void testKaiserWindow()
@@ -1352,6 +1389,25 @@ void testOversamplerBlockInvariance()
         }
         CHECK (testutil::identical (up, upWhole));
         CHECK (testutil::identical (down, downWhole));
+
+        // The block size given to prepare() only sizes buffers: it must not show in the output,
+        // whether the calls are smaller than it, equal to it or larger.
+        for (int prepared : { 3, 17, 100, 4096 })
+        {
+            for (int call : { 1, prepared, 2 * prepared + 1 })
+            {
+                auto os = makeOversampler (c, prepared);
+                std::vector<float> upOther (static_cast<size_t> (4 * total)), downOther (static_cast<size_t> (total));
+                for (int pos = 0; pos < total; pos += call)
+                {
+                    const int n = std::min (call, total - pos);
+                    os.upsample (x.data() + pos, upOther.data() + 4 * pos, n);
+                    os.downsample (x4.data() + 4 * pos, downOther.data() + pos, n);
+                }
+                CHECK_MSG (testutil::identical (upOther, upWhole) && testutil::identical (downOther, downWhole),
+                           "taps %d/%d: output depends on maxBlockSize %d (calls of %d)", c.taps1, c.taps2, prepared, call);
+            }
+        }
     }
 }
 

@@ -36,6 +36,15 @@ namespace
 
     constexpr int maxEditorDimension = 0xffff;
 
+    // The engine is prepared for a block size inside these limits, whatever the host announces;
+    // processAudio() splits what actually arrives into pieces of that size. The lower limit keeps
+    // a host that announces a tiny block and then delivers more from driving the engine a few
+    // samples at a time; the upper limit keeps a huge announcement from reserving memory for it.
+    constexpr int minEngineBlock = 256;
+    constexpr int maxEngineBlock = 4096;
+
+    constexpr double fallbackSampleRate = 44100.0;   // for a host that announces none
+
     /** Reads a saved number. Values come back from XML as text; anything that is not a plain
         finite number is rejected. */
     bool readNumber (const juce::var& saved, float& result)
@@ -94,16 +103,21 @@ bool LufsMaxxProcessor::isBusesLayoutSupported (const BusesLayout& layouts) cons
 
 void LufsMaxxProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
-    engineChannels = juce::jlimit (1, lufsmaxx::kMaxChannels, getTotalNumOutputChannels());
-    engineMaxBlock = juce::jmax (1, samplesPerBlock);
+    const double rate = sampleRate > 0.0 ? sampleRate : fallbackSampleRate;
 
-    engine.prepare (sampleRate, engineChannels, engineMaxBlock);
+    engineChannels = juce::jlimit (1, lufsmaxx::kMaxChannels, getTotalNumOutputChannels());
+    engineMaxBlock = juce::jlimit (minEngineBlock, maxEngineBlock, samplesPerBlock);
+
+    engine.prepare (rate, engineChannels, engineMaxBlock);
+
+    // The engine's delay is fixed for a sample rate and does not depend on the settings, so the
+    // host is told once here and bypass, Delta and a disabled engine all stay in time.
     setLatencySamples (engine.latencySamples());
 
     spareChannel.setSize (1, engineMaxBlock, false, false, true);
     spareChannel.clear();
 
-    meters.prepare (sampleRate, engineChannels);
+    meters.prepare (rate, engineChannels);
 }
 
 void LufsMaxxProcessor::releaseResources()
@@ -159,8 +173,9 @@ void LufsMaxxProcessor::processAudio (juce::AudioBuffer<float>& buffer, bool hos
     if (hostBypass || ! processingEnabled.load (std::memory_order_relaxed))
         settings.bypass = true;
 
-    // The engine takes at most the block size it was prepared with; hosts sometimes deliver more
-    // than they announced, so larger blocks are processed in pieces.
+    // The engine takes at most the block size it was prepared with. Hosts sometimes deliver more
+    // than they announced, so larger blocks are processed in pieces (the engine gives the same
+    // output however the audio is split).
     float* io[lufsmaxx::kMaxChannels] = {};
 
     for (int offset = 0; offset < numSamples;)

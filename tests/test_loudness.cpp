@@ -14,6 +14,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
 #include <vector>
 
@@ -48,6 +49,25 @@ struct LoudnessMeterTestAccess
     static std::vector<double> phaseTaps (const LoudnessMeter& m, int p)
     {
         return std::vector<double> (m.interpolator_[p], m.interpolator_[p] + LoudnessMeter::kTruePeakTaps);
+    }
+
+    /** Everything the meter carries from one call to the next, for bit-exact comparisons. */
+    static std::vector<double> state (const LoudnessMeter& m)
+    {
+        std::vector<double> s;
+        for (const auto& c : m.channels_)
+        {
+            s.insert (s.end(), { c.shelfS1, c.shelfS2, c.highPassS1, c.highPassS2, c.sumSquares });
+            for (float h : c.history) s.push_back (static_cast<double> (h));
+        }
+        s.insert (s.end(), m.subBlocks_.begin(), m.subBlocks_.end());
+        s.insert (s.end(), m.binEnergy_.begin(), m.binEnergy_.end());
+        for (std::uint64_t n : m.binCount_) s.push_back (static_cast<double> (n));
+        s.insert (s.end(), { static_cast<double> (m.subBlockFill_), static_cast<double> (m.subBlockPos_), static_cast<double> (m.subBlockCount_),
+                             m.gatedEnergy_, static_cast<double> (m.gatedCount_), static_cast<double> (m.highestBin_),
+                             static_cast<double> (m.historyPos_), static_cast<double> (m.peak_),
+                             static_cast<double> (m.momentary_), static_cast<double> (m.shortTerm_), static_cast<double> (m.integrated_) });
+        return s;
     }
 };
 
@@ -1147,10 +1167,784 @@ void testResetAndPrepare()
     CHECK (readings (five) == before);
 }
 
+
+// ================================================================================================
+// Review tests
+// ================================================================================================
+// Written to break the meter rather than to confirm it: long runs against the standard written out
+// for a stream, gating right at the relative gate, signals the earlier tests leave out (DC,
+// Nyquist, levels far above full scale) and the complete internal state under block splits.
+
+/** Mean square of every gating block of the signal, in order (400 ms, one every 100 ms). */
+std::vector<double> gatingBlocks (const std::vector<double>& sq, double fs)
+{
+    const int step = stepSamples (fs);
+    const int block = 4 * step;
+    std::vector<double> blocks;
+    for (int start = 0; start + block <= static_cast<int> (sq.size()); start += step)
+    {
+        long double sum = 0;
+        for (int i = start; i < start + block; ++i) sum += sq[static_cast<size_t> (i)];
+        blocks.push_back (static_cast<double> (sum / block));
+    }
+    return blocks;
+}
+
+/** The first pass of the standard's gating over the first `count` blocks. */
+std::vector<double> aboveAbsoluteGate (const std::vector<double>& blocks, size_t count)
+{
+    std::vector<double> kept;
+    for (size_t i = 0; i < std::min (count, blocks.size()); ++i)
+        if (blocks[i] > 0.0 && kOffset + 10.0 * std::log10 (blocks[i]) > kAbsoluteGate)
+            kept.push_back (blocks[i]);
+    return kept;
+}
+
+/** The second pass, with the relative gate moved by shiftLu. */
+double gatedLoudness (const std::vector<double>& blocks, double shiftLu = 0.0)
+{
+    if (blocks.empty())
+        return kFloor;
+
+    long double sum = 0;
+    for (double z : blocks) sum += z;
+    const double gate = static_cast<double> (sum / blocks.size()) * std::pow (10.0, (kRelativeGate + shiftLu) / 10.0);     // as a mean square
+
+    long double gatedSum = 0;
+    size_t gatedCount = 0;
+    for (double z : blocks)
+        if (z > gate) { gatedSum += z; ++gatedCount; }
+    return gatedCount > 0 ? lufsOf (static_cast<double> (gatedSum / gatedCount)) : kFloor;
+}
+
+struct GateBounds { double low, exact, high; };
+
+/** What a meter that bins its gating blocks 0.1 LU wide may show. It cannot split the one bin the
+    relative gate falls into, so it keeps or drops that bin whole: the standard's gating with the
+    gate moved by less than one bin. The gated mean only rises with the gate, so the reading must
+    lie between the exact results for a gate 0.1 LU lower and 0.1 LU higher. Where no block is that
+    close to the gate the three numbers are the same and the reading must be exact. */
+GateBounds gateBounds (const std::vector<double>& blocksAboveGate)
+{
+    const double bin = 0.1 + 1e-9;
+    return { gatedLoudness (blocksAboveGate, -bin), gatedLoudness (blocksAboveGate), gatedLoudness (blocksAboveGate, bin) };
+}
+
+bool withinGateBounds (float reading, const GateBounds& b)
+{
+    return static_cast<double> (reading) >= b.low - 1e-3 && static_cast<double> (reading) <= b.high + 1e-3;
+}
+
+/** The allocation proofs are only worth something if the guard does see an allocation. */
+void testAllocGuardCounts()
+{
+    volatile size_t size = 64;
+    testutil::AllocGuard g;
+    std::vector<double> v (size);
+    volatile double sink = v[size / 2];
+    (void) sink;
+    CHECK (g.count() >= 1);
+}
+
+// ------------------------------------------------------------------------------------------------
+// The loudness cases of EBU Tech 3341: stereo sines at stated levels, expected readings stated by
+// the document, tolerance 0.1 LU.
+// ------------------------------------------------------------------------------------------------
+
+void testEbuProgrammes()
+{
+    const auto dbfs = [] (double level) { return std::pow (10.0, level / 20.0); };
+
+    for (double fs : kRates)
+    {
+        // Cases 1 and 2: 20 s at -23 dBFS and at -33 dBFS read -23.0 and -33.0 on all three scales.
+        for (double level : { -23.0, -33.0 })
+        {
+            LoudnessMeter m;
+            m.prepare (fs, 2);
+            feedAll (m, tone (static_cast<int> (20.0 * fs), 1000.0, fs, dbfs (level), 2));
+            CHECK_NEAR (m.momentaryLufs(), level, 0.1);
+            CHECK_NEAR (m.shortTermLufs(), level, 0.1);
+            CHECK_NEAR (m.integratedLufs(), level, 0.1);
+        }
+    }
+
+    // The gating tests so far ran at 48 kHz; these run at the other two families' base rates.
+    for (double fs : { 44100.0, 96000.0 })
+    {
+        // Case 3: -36, -23, -36 dBFS for 10, 60, 10 s.
+        CHECK_NEAR (integratedOf ({ { 10.0, dbfs (-36.0) }, { 60.0, dbfs (-23.0) }, { 10.0, dbfs (-36.0) } }, fs, 2), -23.0, 0.1);
+
+        // Case 4: the same between two 10 s stretches at -72 dBFS, which the absolute gate removes.
+        CHECK_NEAR (integratedOf ({ { 10.0, dbfs (-72.0) }, { 10.0, dbfs (-36.0) }, { 60.0, dbfs (-23.0) }, { 10.0, dbfs (-36.0) }, { 10.0, dbfs (-72.0) } }, fs, 2), -23.0, 0.1);
+
+        // Case 5: -26, -20, -26 dBFS for 20, 20.1, 20 s. Nothing is gated; the energy mean is -23.0.
+        CHECK_NEAR (10.0 * std::log10 ((40.0 * std::pow (10.0, -2.6) + 20.1 * std::pow (10.0, -2.0)) / 60.1), -23.0, 0.01);
+        CHECK_NEAR (integratedOf ({ { 20.0, dbfs (-26.0) }, { 20.1, dbfs (-20.0) }, { 20.0, dbfs (-26.0) } }, fs, 2), -23.0, 0.1);
+    }
+
+    // Cases 9 and 12: level patterns that put the same energy into every 3 s (0.4 s) window
+    // wherever it starts, so the sliding readings must stand still at -23.0 once a window is full.
+    for (double fs : { 44100.0, 48000.0, 192000.0 })
+    {
+        const int step = stepSamples (fs);
+
+        // Short-term: 1.34 s at -20 dBFS, 1.66 s at -30 dBFS, five times.
+        CHECK_NEAR (10.0 * std::log10 ((1.34 * 0.01 + 1.66 * 0.001) / 3.0), -23.0, 0.02);
+        {
+            std::vector<std::pair<double, double>> segments;
+            for (int i = 0; i < 5; ++i) { segments.push_back ({ 1.34, dbfs (-20.0) }); segments.push_back ({ 1.66, dbfs (-30.0) }); }
+            const Audio a = steppedTone (segments, 1000.0, fs, 2);
+            LoudnessMeter m;
+            m.prepare (fs, 2);
+            int readingsTaken = 0;
+            for (int pos = 0; pos + step <= length (a); pos += step)
+            {
+                feed (m, a, pos, step, 333);
+                if (pos + step >= 30 * step) { CHECK_NEAR (m.shortTermLufs(), -23.0, 0.1); ++readingsTaken; }
+                else CHECK (m.shortTermLufs() == -100.0f);
+            }
+            CHECK (readingsTaken == 121);
+        }
+
+        // Momentary: 0.18 s at -20 dBFS, 0.22 s at -30 dBFS, 25 times.
+        CHECK_NEAR (10.0 * std::log10 ((0.18 * 0.01 + 0.22 * 0.001) / 0.4), -23.0, 0.05);
+        {
+            std::vector<std::pair<double, double>> segments;
+            for (int i = 0; i < 25; ++i) { segments.push_back ({ 0.18, dbfs (-20.0) }); segments.push_back ({ 0.22, dbfs (-30.0) }); }
+            const Audio a = steppedTone (segments, 1000.0, fs, 2);
+            LoudnessMeter m;
+            m.prepare (fs, 2);
+            int readingsTaken = 0;
+            for (int pos = 0; pos + step <= length (a); pos += step)
+            {
+                feed (m, a, pos, step, 333);
+                if (pos + step >= 4 * step) { CHECK_NEAR (m.momentaryLufs(), -23.0, 0.1); ++readingsTaken; }
+                else CHECK (m.momentaryLufs() == -100.0f);
+            }
+            CHECK (readingsTaken == 97);
+        }
+    }
+
+    // Case 19 of the true-peak set: fs/4 at 45 degrees, 1.41 times full scale, reads +3.0 dBTP
+    // (+0.2 / -0.4). Readings above 0 dBTP are not clipped.
+    for (double fs : { 44100.0, 48000.0, 88200.0, 96000.0 })
+    {
+        const float tp = truePeakOf (faded (tone (static_cast<int> (0.5 * fs), fs / 4.0, fs, 1.41, 2, kPi / 4.0), fs), fs);
+        CHECK_MSG (tp <= 3.2f && tp >= 2.6f, "%.3f dBTP at %.0f Hz", static_cast<double> (tp), fs);
+    }
+}
+
+// ------------------------------------------------------------------------------------------------
+// Gating right at the relative gate
+// ------------------------------------------------------------------------------------------------
+
+void testGateAtTheHistogramEdge()
+{
+    // 1 kHz has whole cycles in 100 ms, so every block of a steady stretch has the same energy.
+    const double fs = 48000.0, f = 1000.0, loud = 0.1;
+    const double loudLufs = toneLufs (loud, 1, f, fs);
+
+    // A short loud stretch and a long quiet one: a fraction p of the blocks is quiet, with an
+    // energy q relative to the loud ones. The relative gate then sits at (p q + 1 - p) / 10, and
+    // the quiet level that lies r times above the gate is q = r (1 - p) / (10 - r p).
+    const double loudSec = 5.0, quietSec = 45.0;
+    const double p = quietSec / (loudSec + quietSec);
+    const auto quietEnergy = [p] (double luAboveGate)
+    {
+        const double r = std::pow (10.0, luAboveGate / 10.0);
+        return r * (1.0 - p) / (10.0 - r * p);
+    };
+
+    // The quiet stretch a little above or below the gate. Whether nine tenths of the programme
+    // count or not moves the result by 9.6 LU, so an error of one bin anywhere in the meter's
+    // bookkeeping cannot hide. The blocks that straddle the level change shift the gate by about
+    // 0.1 LU, which is why the nearest case is 0.25 LU away; the reference knows the real gate.
+    for (double luAboveGate : { -0.6, -0.25, 0.25, 0.6 })
+    {
+        const double q = quietEnergy (luAboveGate);
+        const Audio a = steppedTone ({ { loudSec, loud }, { quietSec, loud * std::sqrt (q) } }, f, fs, 1);
+        const auto blocks = aboveAbsoluteGate (gatingBlocks (weightedSquares (a, fs), fs), static_cast<size_t> (-1));
+        const GateBounds b = gateBounds (blocks);
+
+        LoudnessMeter m;
+        m.prepare (fs, 1);
+        feedAll (m, a);
+
+        // By the standard: all of it (the energy mean), or the loud stretch alone.
+        if (luAboveGate > 0.0) CHECK_NEAR (b.exact, loudLufs + 10.0 * std::log10 (p * q + 1.0 - p), 0.1);
+        else                   CHECK_NEAR (b.exact, loudLufs, 0.1);
+
+        CHECK_MSG (b.high - b.low < 1e-6, "test signal has blocks within 0.1 LU of the gate (%.4f .. %.4f)", b.low, b.high);
+        CHECK_NEAR (m.integratedLufs(), b.exact, 1e-3);
+        CHECK (Access::gatedBlocks (m) == blocks.size());
+    }
+
+    // The worst case for a histogram: after the loud stretch the level glides slowly through
+    // the gate, so the gate's bin holds dozens of blocks on either side of it. The reading is
+    // checked after every 100 ms against the bounds a 0.1 LU histogram allows.
+    {
+        const int loudSamples = static_cast<int> (loudSec * fs), glideSamples = static_cast<int> (60.0 * fs);
+        const double startDb = 10.0 * std::log10 (quietEnergy (0.0)) + 0.8, endDb = startDb - 1.6;
+        Audio a (1, std::vector<float> (static_cast<size_t> (loudSamples + glideSamples)));
+        for (int i = 0; i < length (a); ++i)
+        {
+            const double levelDb = i < loudSamples ? 0.0 : startDb + (endDb - startDb) * (i - loudSamples) / glideSamples;
+            a[0][static_cast<size_t> (i)] = static_cast<float> (loud * std::pow (10.0, levelDb / 20.0) * std::sin (2.0 * kPi * f * i / fs));
+        }
+        const auto all = gatingBlocks (weightedSquares (a, fs), fs);
+
+        LoudnessMeter m;
+        m.prepare (fs, 1);
+        const int step = stepSamples (fs);
+        int outside = 0, stepsWithBlocksAtTheGate = 0;
+        double widest = 0.0;
+        for (int k = 1; k * step <= length (a); ++k)
+        {
+            feed (m, a, (k - 1) * step, step, 1777);
+            if (k < 4) continue;
+
+            const auto blocks = aboveAbsoluteGate (all, static_cast<size_t> (k - 3));
+            const GateBounds b = gateBounds (blocks);
+            if (! withinGateBounds (m.integratedLufs(), b)) ++outside;
+            if (b.high - b.low > 0.05) ++stepsWithBlocksAtTheGate;
+            widest = std::max (widest, b.high - b.low);
+            if (Access::gatedBlocks (m) != blocks.size()) ++outside;
+        }
+        CHECK_MSG (outside == 0, "%d readings outside what a 0.1 LU histogram allows", outside);
+        // The signal did what it was built for: the gate sat among the blocks for many steps.
+        CHECK_MSG (stepsWithBlocksAtTheGate > 100, "only %d steps had blocks at the gate (widest bounds %.3f LU)", stepsWithBlocksAtTheGate, widest);
+    }
+}
+
+/** The contract covers inputs up to +-1e6, 120 dB over full scale. Gating must not stop working
+    up there: quiet, loud and quiet again, 20 LU apart, integrates to the loud level (the gate sits
+    14.7 LU under it), whatever the absolute level. */
+void testGatingAtAnyLevel()
+{
+    const double fs = 48000.0;
+    for (double loud : { 0.05, 50.0, 5e5 })
+    {
+        const double measured = integratedOf ({ { 20.0, 0.1 * loud }, { 20.0, loud }, { 20.0, 0.1 * loud } }, fs, 2);
+        // 197 whole loud blocks and the six that straddle the level changes (3/4, 1/2, 1/4 each).
+        const double expected = toneLufs (loud, 2, 997.0, fs) + 10.0 * std::log10 (200.0 / 203.0);
+        CHECK_MSG (std::abs (measured - expected) < 0.05, "loud part at %.1f LUFS: integrated %.3f, expected %.3f", toneLufs (loud, 2, 997.0, fs), measured, expected);
+    }
+}
+
+// ------------------------------------------------------------------------------------------------
+// DC and Nyquist
+// ------------------------------------------------------------------------------------------------
+
+void testDcAndNyquist()
+{
+    // What the published 48 kHz filters do to the highest frequency (z = -1): the full shelf gain
+    // and the high-pass's pass-band gain. The same holds at every rate, since the pre-warped
+    // transform maps the analogue filters' infinite frequency onto Nyquist.
+    const double shelfAtNyquist = (kTableShelf.b0 - kTableShelf.b1 + kTableShelf.b2) / (1.0 - kTableShelf.a1 + kTableShelf.a2);
+    const double highPassAtNyquist = (kTableHighPass.b0 - kTableHighPass.b1 + kTableHighPass.b2) / (1.0 - kTableHighPass.a1 + kTableHighPass.a2);
+    CHECK_NEAR (db (shelfAtNyquist), 3.9998, 1e-3);
+    CHECK_NEAR (db (highPassAtNyquist), 0.0433, 1e-3);
+
+    for (double fs : kRates)
+    {
+        const int factor = expectedOversampling (fs);
+        const int second = static_cast<int> (fs);
+
+        for (int channels : { 1, 2 })
+        {
+            // A constant: no loudness once the high-pass has settled, and the level as true peak.
+            {
+                const Audio a (static_cast<size_t> (channels), std::vector<float> (static_cast<size_t> (6 * second), 0.5f));
+                LoudnessMeter m;
+                m.prepare (fs, channels);
+                feedAll (m, a);
+                CHECK (allFinite (m));
+                CHECK (m.momentaryLufs() == -100.0f);
+                CHECK (m.shortTermLufs() == -100.0f);
+                // Switching it on is a thump, which the first blocks do measure.
+                const auto blocks = aboveAbsoluteGate (gatingBlocks (weightedSquares (a, fs), fs), static_cast<size_t> (-1));
+                CHECK (! blocks.empty());
+                CHECK (Access::gatedBlocks (m) == blocks.size());
+                CHECK (withinGateBounds (m.integratedLufs(), gateBounds (blocks)));
+                // -6.02 dBTP, plus the inter-sample overshoot of the switch-on step where the meter oversamples.
+                if (factor > 1) CHECK (m.maxTruePeakDb() > -6.03f && m.maxTruePeakDb() < -6.02f + 1.17f);
+                else            CHECK_NEAR (m.maxTruePeakDb(), -6.0206, 1e-3);
+            }
+
+            // A tone riding on a constant reads as the tone alone.
+            {
+                const Audio clean = tone (4 * second, 997.0, fs, 0.2, channels);
+                Audio offset = clean;
+                for (auto& x : offset) for (auto& v : x) v += 0.25f;
+                LoudnessMeter a, b;
+                a.prepare (fs, channels);
+                b.prepare (fs, channels);
+                feedAll (a, clean);
+                feedAll (b, offset);
+                CHECK_NEAR (b.momentaryLufs(), a.momentaryLufs(), 1e-3);
+                CHECK_NEAR (b.shortTermLufs(), a.shortTermLufs(), 1e-3);
+                CHECK_NEAR (b.momentaryLufs(), toneLufs (0.2, channels, 997.0, fs), 0.005);
+            }
+
+            // Alternating +1, -1: a full-scale tone at Nyquist. Also 120 dB hotter.
+            for (double amp : { 1.0, 1e6 })
+            {
+                Audio a (static_cast<size_t> (channels), std::vector<float> (static_cast<size_t> (4 * second)));
+                for (auto& x : a)
+                    for (size_t i = 0; i < x.size(); ++i) x[i] = static_cast<float> (i % 2 == 0 ? amp : -amp);
+
+                LoudnessMeter m;
+                m.prepare (fs, channels);
+                feedAll (m, a);
+                CHECK (allFinite (m));
+                const double expected = kOffset + 10.0 * std::log10 (channels * amp * amp) + db (shelfAtNyquist * highPassAtNyquist);
+                CHECK_NEAR (m.momentaryLufs(), expected, 0.01);
+                CHECK_NEAR (m.shortTermLufs(), expected, 0.01);
+                CHECK_NEAR (m.integratedLufs(), expected, 0.01);
+
+                // At least the samples, and no more than the interpolation filter can make of
+                // samples of that size: the largest sum of tap magnitudes of any phase.
+                double largestTapSum = 1.0;
+                for (int ph = 0; ph < factor - 1; ++ph)
+                {
+                    double sum = 0.0;
+                    for (double v : Access::phaseTaps (m, ph)) sum += std::abs (v);
+                    largestTapSum = std::max (largestTapSum, sum);
+                }
+                CHECK (m.maxTruePeakDb() >= static_cast<float> (db (amp)) - 1e-4f);
+                CHECK (m.maxTruePeakDb() <= static_cast<float> (db (amp * largestTapSum)) + 1e-4f);
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------------------
+// True peak against the definition
+// ------------------------------------------------------------------------------------------------
+
+/** Every interpolated point summed directly from the whole signal (zero outside it), with the
+    meter's own filter. The filter's quality is tested elsewhere; this is about the streaming:
+    the right samples under the right taps, at every position of the meter's history buffer. */
+double literalTruePeakDb (const LoudnessMeter& m, const Audio& a)
+{
+    const int taps = Access::tapsPerPhase(), phases = Access::interpolatedPhases (m);
+    std::vector<std::vector<double>> h;
+    for (int p = 0; p < phases; ++p) h.push_back (Access::phaseTaps (m, p));
+
+    double peak = 0.0;
+    for (const auto& x : a)
+    {
+        const int n = static_cast<int> (x.size());
+        for (int i = 0; i < n; ++i)
+            peak = std::max (peak, static_cast<double> (std::abs (x[static_cast<size_t> (i)])));
+
+        // The point a fraction of a sample after sample `at`: tap j lies on sample at + j - (taps/2 - 1).
+        for (int at = -taps; at < n + taps; ++at)
+        {
+            for (const auto& phase : h)
+            {
+                double acc = 0.0;
+                for (int j = 0; j < taps; ++j)
+                {
+                    const int k = at + j - (taps / 2 - 1);
+                    if (k >= 0 && k < n) acc += phase[static_cast<size_t> (j)] * static_cast<double> (x[static_cast<size_t> (k)]);
+                }
+                peak = std::max (peak, std::abs (acc));
+            }
+        }
+    }
+    return db (peak);
+}
+
+void testTruePeakAgainstDefinition()
+{
+    for (double fs : kRates)
+    {
+        for (int channels : { 1, 2 })
+        {
+            // Noise bursts and single samples in silence, different in each channel, ending in
+            // silence so that the last interpolated points are complete when the stream stops.
+            const int n = static_cast<int> (0.6 * fs) + 37;
+            Audio a;
+            for (int ch = 0; ch < channels; ++ch)
+            {
+                auto x = testutil::noise (n, static_cast<uint32_t> (90 + ch), ch == 0 ? 0.6f : 0.9f);
+                for (int i = 0; i < n; ++i)
+                {
+                    const int section = i / (n / 10);
+                    if ((section + ch) % 3 == 1 || i >= n - 40) x[static_cast<size_t> (i)] = 0.0f;
+                }
+                x[static_cast<size_t> (n / 10 + n / 20 + 7 * ch)] = ch == 0 ? 0.3f : -0.2f;
+                a.push_back (std::move (x));
+            }
+
+            LoudnessMeter m;
+            m.prepare (fs, channels);
+            const double expected = literalTruePeakDb (m, a);
+
+            for (int maxBlock : { 1, 5, 13, 4096 })
+            {
+                m.reset();
+                testutil::forRandomBlocks (n, maxBlock, static_cast<uint32_t> (maxBlock + channels), [&] (int pos, int count) { feed (m, a, pos, count, count); });
+                CHECK_MSG (std::abs (m.maxTruePeakDb() - expected) < 1e-4, "%.0f Hz, %d ch, blocks up to %d: %.6f dBTP, by the definition %.6f",
+                           fs, channels, maxBlock, static_cast<double> (m.maxTruePeakDb()), expected);
+            }
+
+            // The right channel alone must give the same reading through a mono meter:
+            // nothing of the left channel's history leaks into it.
+            if (channels == 2)
+            {
+                const Audio right { a[1] };
+                LoudnessMeter mono;
+                mono.prepare (fs, 1);
+                feedAll (mono, right);
+                CHECK_NEAR (mono.maxTruePeakDb(), literalTruePeakDb (mono, right), 1e-4);
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------------------
+// The whole state under block splits
+// ------------------------------------------------------------------------------------------------
+
+/** The readings only change every 100 ms, so equal readings could hide a difference in what the
+    meter carries between calls. Here every member is compared, bit for bit, at many positions,
+    between a meter fed one sample at a time and meters fed in random blocks. */
+void testStateIsSplitInvariant()
+{
+    for (double fs : kRates)
+    {
+        for (int channels : { 1, 2 })
+        {
+            const int step = stepSamples (fs);
+            const int n = 34 * step + 4321;
+
+            // Noise, 1.2 s of digital silence (the filter states are flushed inside it), then
+            // quieter noise with a tone.
+            Audio a;
+            for (int ch = 0; ch < channels; ++ch)
+            {
+                auto x = testutil::noise (n, static_cast<uint32_t> (120 + ch), 0.5f);
+                const auto t = testutil::sine (n, 180.0 + 2000.0 * ch, fs, 0.2f);
+                for (int i = 0; i < n; ++i)
+                {
+                    auto& v = x[static_cast<size_t> (i)];
+                    if (i >= 8 * step + 11 && i < 20 * step + 11) v = 0.0f;
+                    else if (i >= 20 * step + 11) v = 0.05f * v + t[static_cast<size_t> (i)];
+                }
+                a.push_back (std::move (x));
+            }
+
+            LoudnessMeter single, small, large;
+            single.prepare (fs, channels);
+            small.prepare (fs, channels);
+            large.prepare (fs, channels);
+
+            std::mt19937 rng (static_cast<uint32_t> (fs) + static_cast<uint32_t> (channels));
+            int mismatches = 0, comparisons = 0;
+            bool sawFlushedStates = false;
+            for (int pos = 0; pos < n;)
+            {
+                const int count = std::min (n - pos, 1 + static_cast<int> (rng() % static_cast<uint32_t> (2 * step)));
+                feed (single, a, pos, count, 1);
+                testutil::forRandomBlocks (count, 9, static_cast<uint32_t> (rng()), [&] (int offset, int c) { feed (small, a, pos + offset, c, c); });
+                testutil::forRandomBlocks (count, 3 * step, static_cast<uint32_t> (rng()), [&] (int offset, int c) { feed (large, a, pos + offset, c, c); });
+                pos += count;
+
+                const auto expected = Access::state (single);
+                if (Access::state (small) != expected) ++mismatches;
+                if (Access::state (large) != expected) ++mismatches;
+                ++comparisons;
+                if (pos > 19 * step && pos < 20 * step && Access::largestFilterState (single) == 0.0) sawFlushedStates = true;
+            }
+            CHECK_MSG (mismatches == 0, "%d of %d state comparisons differ at %.0f Hz, %d ch", mismatches, 2 * comparisons, fs, channels);
+            CHECK (comparisons > 20);
+            CHECK (sawFlushedStates || n < 20 * step);
+            CHECK (single.integratedLufs() > -100.0f && single.shortTermLufs() > -100.0f && single.maxTruePeakDb() > -100.0f);
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------------------
+// Ten minutes
+// ------------------------------------------------------------------------------------------------
+
+/** BS.1770-4 for a stream, as literally as a stream allows: every window is summed afresh, sample
+    by sample, from the weighted squares of its own samples, and every gating block is kept. */
+class StreamReference
+{
+public:
+    StreamReference (double fs, int channels)
+        : step_ (stepSamples (fs)), shelf_ (referenceShelf (fs)), highPass_ (referenceHighPass (fs)),
+          filters_ (static_cast<size_t> (channels)), ring_ (static_cast<size_t> (30 * step_), 0.0) {}
+
+    /** One sample per channel. Returns true when this sample completed a 100 ms step. */
+    bool push (const float* frame)
+    {
+        long double sum = 0;
+        for (size_t ch = 0; ch < filters_.size(); ++ch)
+        {
+            Filter& f = filters_[ch];
+            const long double in = frame[ch];
+            const long double v = shelf_.b0 * in + shelf_.b1 * f.x1 + shelf_.b2 * f.x2 - shelf_.a1 * f.v1 - shelf_.a2 * f.v2;
+            const long double y = highPass_.b0 * v + highPass_.b1 * f.v1 + highPass_.b2 * f.v2 - highPass_.a1 * f.y1 - highPass_.a2 * f.y2;
+            f.x2 = f.x1; f.x1 = in;
+            f.v2 = f.v1; f.v1 = v;
+            f.y2 = f.y1; f.y1 = y;
+            sum += y * y;
+            samplePeak = std::max (samplePeak, static_cast<double> (std::abs (frame[ch])));
+        }
+        ring_[pos_] = static_cast<double> (sum);
+        pos_ = pos_ + 1 == ring_.size() ? 0 : pos_ + 1;
+
+        if (++fill_ < step_)
+            return false;
+
+        fill_ = 0;
+        ++steps;
+        if (steps >= 4)
+        {
+            const double z = meanOfNewest (4 * step_);
+            momentary = lufsOf (z);
+            if (z > 0.0 && kOffset + 10.0 * std::log10 (z) > kAbsoluteGate)
+                blocks.push_back (z);
+        }
+        // The 3 s sum is the expensive one; every third step is plenty.
+        shortTermIsCurrent = steps >= 30 && steps % 3 == 0;
+        if (shortTermIsCurrent)
+            shortTerm = lufsOf (meanOfNewest (30 * step_));
+        return true;
+    }
+
+    long steps = 0;
+    double momentary = kFloor, shortTerm = kFloor, samplePeak = 0.0;
+    bool shortTermIsCurrent = false;
+    std::vector<double> blocks;         // every gating block above the absolute gate
+
+private:
+    struct Filter { long double x1 = 0, x2 = 0, v1 = 0, v2 = 0, y1 = 0, y2 = 0; };
+
+    double meanOfNewest (int count) const
+    {
+        long double sum = 0;
+        size_t i = (pos_ + ring_.size() - static_cast<size_t> (count)) % ring_.size();
+        for (int k = 0; k < count; ++k)
+        {
+            sum += ring_[i];
+            i = i + 1 == ring_.size() ? 0 : i + 1;
+        }
+        return static_cast<double> (sum / count);
+    }
+
+    int step_, fill_ = 0;
+    Coefs shelf_, highPass_;
+    std::vector<Filter> filters_;
+    std::vector<double> ring_;          // weighted squares of the last 3 s, summed over channels
+    size_t pos_ = 0;
+};
+
+/** Programme-like stereo material made on the fly, so that ten minutes need no ten-minute buffer:
+    stretches of noise, tones, level glides, silence, material around the absolute gate, some with
+    a DC offset, and an occasional full-scale click. */
+class Programme
+{
+public:
+    Programme (double fs, uint32_t seed) : fs_ (fs), rng_ (seed), noise_ (seed * 2654435761u + 1u) {}
+
+    void next (float* frame)
+    {
+        if (left_ == 0)
+            newStretch();
+        --left_;
+
+        const double progress = 1.0 - static_cast<double> (left_) / static_cast<double> (length_);
+        const double gain = std::pow (10.0, (startDb_ + (endDb_ - startDb_) * progress) / 20.0);
+        phase_ += 2.0 * kPi * hz_ / fs_;
+        if (phase_ > 2.0 * kPi) phase_ -= 2.0 * kPi;
+
+        double l = 0.0, r = 0.0;
+        switch (kind_)
+        {
+            case 0: l = gain * white(); r = gain * white(); break;                              // independent noise
+            case 1: l = gain * std::sin (phase_); r = 0.6 * gain * std::sin (phase_ + 1.0); break; // tone
+            case 2: l = gain * white(); r = l; break;                                              // the same noise both sides
+            default: break;                                                                         // silence
+        }
+        if (kind_ != 3)
+        {
+            l += dc_;
+            r -= dc_;
+        }
+        if (left_ == click_)
+            l = 1.0;
+
+        frame[0] = static_cast<float> (l);
+        frame[1] = static_cast<float> (r);
+    }
+
+private:
+    double white()
+    {
+        noise_ ^= noise_ << 13;
+        noise_ ^= noise_ >> 17;
+        noise_ ^= noise_ << 5;
+        return static_cast<double> (noise_) / 2147483648.0 - 1.0;
+    }
+
+    void newStretch()
+    {
+        std::uniform_real_distribution<double> seconds (0.15, 7.0), level (-50.0, -8.0), nearGate (-74.0, -64.0), hz (40.0, 12000.0);
+        length_ = left_ = std::max<long> (1, static_cast<long> (seconds (rng_) * fs_));
+        kind_ = static_cast<int> (rng_() % 4u);
+        hz_ = hz (rng_);
+
+        const uint32_t pick = static_cast<uint32_t> (rng_() % 10u);
+        startDb_ = pick < 2 ? nearGate (rng_) : level (rng_);
+        endDb_ = pick >= 7 ? level (rng_) : startDb_;       // three in ten glide to another level
+        dc_ = rng_() % 5u == 0 ? 0.05 : 0.0;
+        click_ = rng_() % 8u == 0 ? length_ / 2 : -1;
+        if (kind_ == 3 && length_ > static_cast<long> (4.0 * fs_))
+            length_ = left_ = static_cast<long> (4.0 * fs_);
+    }
+
+    double fs_;
+    std::mt19937 rng_;
+    uint32_t noise_;
+    long length_ = 1, left_ = 0, click_ = -1;
+    int kind_ = 3;
+    double hz_ = 1000.0, phase_ = 0.0, startDb_ = -20.0, endDb_ = -20.0, dc_ = 0.0;
+};
+
+/** Ten minutes of programme in random blocks, every reading checked against the literal reference
+    as it goes: nothing may drift, the histogram must gate like the full list of blocks, and
+    nothing may allocate. */
+void testTenMinutes()
+{
+    const double fs = 48000.0;
+    const int step = stepSamples (fs);
+    const long total = static_cast<long> (612.0 * fs) + 1234;
+
+    LoudnessMeter m;
+    m.prepare (fs, 2);
+    StreamReference ref (fs, 2);
+    Programme programme (fs, 2024);
+    std::mt19937 rng (5);
+
+    const int maxBlock = 4096;      // below one step, so no reading is skipped between comparisons
+    std::vector<float> left (maxBlock), right (maxBlock);
+    long allocs = 0, done = 0;
+    int momentaryOff = 0, shortTermOff = 0, integratedOff = 0, countOff = 0, comparisons = 0, gatedComparisons = 0;
+    int stepsWithBlocksAtTheGate = 0, stepsWhereTheGateRemovesBlocks = 0;
+    double worstMomentary = 0.0, worstShortTerm = 0.0, worstIntegrated = 0.0;
+    float lastPeak = -100.0f;
+    bool peakFell = false;
+
+    while (done < total)
+    {
+        int n = 1 + static_cast<int> (rng() % static_cast<uint32_t> (maxBlock));
+        if (rng() % 7u == 0) n = 1;
+        n = static_cast<int> (std::min<long> (n, total - done));
+
+        bool stepped = false;
+        for (int i = 0; i < n; ++i)
+        {
+            float frame[2];
+            programme.next (frame);
+            left[static_cast<size_t> (i)] = frame[0];
+            right[static_cast<size_t> (i)] = frame[1];
+            stepped = ref.push (frame) || stepped;
+        }
+
+        const float* ptr[2] = { left.data(), right.data() };
+        {
+            testutil::AllocGuard g;
+            m.process (ptr, n);
+            allocs += g.count();
+        }
+        done += n;
+
+        if (m.maxTruePeakDb() < lastPeak) peakFell = true;
+        lastPeak = m.maxTruePeakDb();
+
+        if (! stepped)
+            continue;
+
+        ++comparisons;
+        const double dm = std::abs (m.momentaryLufs() - ref.momentary);
+        worstMomentary = std::max (worstMomentary, dm);
+        if (! (dm <= 1e-4)) ++momentaryOff;
+
+        if (ref.shortTermIsCurrent)
+        {
+            const double ds = std::abs (m.shortTermLufs() - ref.shortTerm);
+            worstShortTerm = std::max (worstShortTerm, ds);
+            if (! (ds <= 1e-4)) ++shortTermOff;
+        }
+
+        if (ref.steps % 5 == 0 || done == total)
+        {
+            ++gatedComparisons;
+            const GateBounds b = gateBounds (ref.blocks);
+            if (! withinGateBounds (m.integratedLufs(), b)) ++integratedOff;
+            if (Access::gatedBlocks (m) != ref.blocks.size()) ++countOff;
+            worstIntegrated = std::max (worstIntegrated, std::abs (m.integratedLufs() - b.exact));
+            if (std::abs (m.integratedLufs() - b.exact) > 0.02) std::printf ("DIAG step %ld blocks %zu meter %.4f exact %.4f low %.4f high %.4f\n", ref.steps, ref.blocks.size(), (double) m.integratedLufs(), b.exact, b.low, b.high);
+            if (b.high - b.low > 1e-6) ++stepsWithBlocksAtTheGate;
+            if (b.exact - gatedLoudness (ref.blocks, -100.0) > 0.5) ++stepsWhereTheGateRemovesBlocks;
+        }
+    }
+
+    CHECK (ref.steps == total / step);
+    CHECK (comparisons == static_cast<int> (ref.steps));
+    CHECK_MSG (allocs == 0, "%ld allocations in ten minutes of process()", allocs);
+    CHECK_MSG (momentaryOff == 0, "%d momentary readings off, worst by %.6f LU", momentaryOff, worstMomentary);
+    CHECK_MSG (shortTermOff == 0, "%d short-term readings off, worst by %.6f LU", shortTermOff, worstShortTerm);
+    CHECK_MSG (integratedOff == 0, "%d of %d integrated readings outside what a 0.1 LU histogram allows", integratedOff, gatedComparisons);
+    CHECK_MSG (countOff == 0, "%d gating block counts differ", countOff);
+
+    // The run was a real test of the gating: thousands of blocks, the relative gate removing a
+    // good part of them, and blocks close to the gate at times.
+    CHECK (ref.blocks.size() > 3000);
+    CHECK (stepsWhereTheGateRemovesBlocks > gatedComparisons / 2);
+    CHECK (stepsWithBlocksAtTheGate > 0);
+    // Away from those moments the histogram is exact; over the whole run it stays within a few
+    // hundredths of the full list.
+    CHECK_MSG (worstIntegrated < 0.1, "integrated up to %.4f LU from the exact gating", worstIntegrated);
+    const GateBounds end = gateBounds (ref.blocks);
+    CHECK (withinGateBounds (m.integratedLufs(), end));
+    CHECK (end.exact > -40.0 && end.exact < -8.0);
+
+    // True peak: the largest reading so far, never falling; the clicks reach full scale.
+    CHECK (! peakFell);
+    CHECK_NEAR (ref.samplePeak, 1.05, 0.0501);
+    CHECK (m.maxTruePeakDb() >= static_cast<float> (db (ref.samplePeak)) - 1e-4f);
+    CHECK (m.maxTruePeakDb() < static_cast<float> (db (ref.samplePeak)) + 3.0f);
+
+    // And then a minute of silence: the integrated reading stands, the windows empty.
+    const float beforeSilence = m.integratedLufs();
+    std::fill (left.begin(), left.end(), 0.0f);
+    std::fill (right.begin(), right.end(), 0.0f);
+    for (long fed = 0; fed < static_cast<long> (60.0 * fs); fed += maxBlock)
+    {
+        float frame[2] = { 0.0f, 0.0f };
+        for (int i = 0; i < maxBlock; ++i) ref.push (frame);
+        const float* ptr[2] = { left.data(), right.data() };
+        m.process (ptr, maxBlock);
+    }
+    CHECK (withinGateBounds (m.integratedLufs(), gateBounds (ref.blocks)));
+    CHECK_NEAR (m.integratedLufs(), beforeSilence, 0.05);
+    CHECK (Access::gatedBlocks (m) == ref.blocks.size());
+    CHECK (m.momentaryLufs() == -100.0f && m.shortTermLufs() == -100.0f);
+    CHECK (Access::largestFilterState (m) == 0.0 && Access::largestStoredEnergy (m) == 0.0);
+}
+
 } // namespace
 
 int main()
 {
+    if (std::getenv ("LM_ONLY_TEN")) { testTenMinutes(); return testutil::finish ("ten"); }
     testCoefficients();
     testKWeightingMagnitude();
     testTone997();
@@ -1163,5 +1957,14 @@ int main()
     testSilenceAndDecay();
     testExtremeInput();
     testResetAndPrepare();
+
+    testAllocGuardCounts();
+    testEbuProgrammes();
+    testGateAtTheHistogramEdge();
+    testGatingAtAnyLevel();
+    testDcAndNyquist();
+    testTruePeakAgainstDefinition();
+    testStateIsSplitInvariant();
+    testTenMinutes();
     return testutil::finish ("test_loudness");
 }

@@ -37,6 +37,15 @@ bool has (const std::string& text, const char* part) { return text.find (part) !
 bool sameBits (float a, float b) { return std::memcmp (&a, &b, sizeof (a)) == 0; }
 bool sameBits (double a, double b) { return std::memcmp (&a, &b, sizeof (a)) == 0; }
 
+/** True if the processor currently flushes denormal results to zero. */
+bool denormalsAreFlushed()
+{
+    volatile float smallestNormal = FLT_MIN;
+    volatile float half = 0.5f;
+    const float product = smallestNormal * half;    // a denormal, unless it is flushed
+    return product == 0.0f;
+}
+
 /** A file in the working directory that is removed again at the end of the scope. */
 struct TempFile
 {
@@ -948,6 +957,10 @@ void testJsonWrite()
     CHECK (parsed (R"({"a": 1})") != parsed (R"({"b": 1})"));
     CHECK (parsed ("1") != parsed ("true") && parsed ("null") == Json() && parsed ("\"1\"") != parsed ("1"));
     CHECK (Json (0.5f) == Json (0.5));
+    // Numbers compare by value. 0.1f is 0.100000001490116..., not the double 0.1, although both are
+    // written "0.1": a struct's JSON and the same JSON read back from text are equal only as text.
+    CHECK (Json (0.1f) != Json (0.1) && Json (0.1f).dump() == Json (0.1).dump());
+    CHECK (Json (0.1f) == Json (static_cast<double> (0.1f)));
 }
 
 void testJsonNumbers()
@@ -1613,6 +1626,13 @@ struct FakeEngine
         pos = 0;
     }
 
+    void setTuning (const Tuning& tuningToUse)
+    {
+        ++setTuningCalls;
+        tuningCameFirst = prepareCalls == 0;
+        tuning = tuningToUse;
+    }
+
     void reset() { ++resetCalls; }
     int latencySamples() const { return latency; }
 
@@ -1621,6 +1641,8 @@ struct FakeEngine
         blockSizes.push_back (n);
         if (n < 1 || n > preparedMaxBlock)
             badBlock = true;
+        if (denormalsAreFlushed())
+            ++flushedBlocks;
         lastGainDb = settings.gainDb;
 
         for (int i = 0; i < n; ++i)
@@ -1649,7 +1671,10 @@ struct FakeEngine
     long long poisonAt = -1;            ///< emit a NaN at this output frame ...
     int poisonChannel = 0;              ///< ... in this channel
 
-    int prepareCalls = 0, resetCalls = 0, preparedChannels = 0, preparedMaxBlock = 0;
+    int prepareCalls = 0, resetCalls = 0, setTuningCalls = 0, preparedChannels = 0, preparedMaxBlock = 0;
+    bool tuningCameFirst = false;       ///< setTuning() was called before prepare()
+    Tuning tuning;
+    std::size_t flushedBlocks = 0;      ///< process() calls that ran with denormals flushed to zero
     double preparedRate = 0.0;
     float lastGainDb = -1.0f;
     long long fed = 0;
@@ -1768,6 +1793,11 @@ void testRenderDriver()
                 CHECK (engine.preparedRate == 48000.0 && engine.preparedChannels == 2 && engine.preparedMaxBlock == p.blockSize);
                 CHECK (! engine.badBlock && ! engine.nonSilentPadding);
                 CHECK (engine.fed == frames + (compensate ? latency : 0));
+
+                // process() ran in the plug-in's floating-point mode, every time, and the mode is
+                // back to normal afterwards.
+                CHECK (engine.flushedBlocks == (ScopedFlushDenormals::supported ? engine.blockSizes.size() : 0));
+                CHECK (! denormalsAreFlushed());
                 if (! p.random)
                 {
                     bool allFull = true;
@@ -1809,6 +1839,30 @@ void testRenderDriver()
         CHECK (renderThrough (again, s, nothing, plan (64), true, out, facts, error));
         CHECK (out.numChannels() == 2 && out.numFrames() == 0 && again.fed == 100);
         CHECK (facts.frames == 0 && facts.peakInDb == kSilenceDb && facts.peakOutDb == kSilenceDb);
+    }
+
+    // With a tuning: the engine gets it once, before prepare(), value for value, and the rest of
+    // the options arrive as well.
+    {
+        FakeEngine engine (4800);
+        RenderOptions options;
+        scramble (options.tuning, 11);
+        options.settings.gainDb = 4.0f;
+        options.blocks = plan (100, true, 9);
+        options.compensate = false;
+        AudioBuffer mono = testSignal (96000.0, 1, 6000, 5, 1.0f);
+        AudioBuffer out;
+        RenderFacts facts;
+        std::string error;
+        CHECK (renderWith (engine, mono, options, out, facts, error));
+        CHECK (engine.setTuningCalls == 1 && engine.tuningCameFirst && engine.prepareCalls == 1);
+        CHECK_MSG (firstDifference (engine.tuning, options.tuning).empty(), "%s differs", firstDifference (engine.tuning, options.tuning).c_str());
+        Tuning defaults;
+        CHECK (! firstDifference (engine.tuning, defaults).empty());
+        CHECK (engine.lastGainDb == 4.0f && engine.preparedMaxBlock == 100 && engine.preparedRate == 96000.0);
+        CHECK (! facts.compensated && facts.blocks.random && facts.blocks.seed == 9 && facts.latency == 4800);
+        CHECK (engine.fed == 6000 && out.numFrames() == 6000);
+        CHECK (out.channels[0][4799] == 0.0f && sameBits (out.channels[0][4800], mono.channels[0][0] * 0.5f));
     }
 
     // What cannot be rendered says why, and the engine is not touched.
@@ -2044,7 +2098,8 @@ void testCli()
 
         const CliResult tuning = cli ({ "--print-tuning" });
         CHECK (tuning.status == 0 && tuning.err.empty());
-        CHECK (parsed (tuning.out) == toJson (Tuning()));
+        CHECK (tuning.out == toJson (Tuning()).dump (2) + "\n");     // pretty, one value per line, newline at the end
+        CHECK (parsed (tuning.out).isObject() && parsed (tuning.out).keyAt (0) == "dc");
         Tuning fromCli, defaults;
         scramble (fromCli, 3);
         std::vector<std::string> errors;
@@ -2052,8 +2107,13 @@ void testCli()
         CHECK (firstDifference (fromCli, defaults).empty());       // what it prints is exactly the default tuning
 
         const CliResult settings = cli ({ "--print-settings" });
-        CHECK (settings.status == 0 && parsed (settings.out) == toJson (Settings()));
+        CHECK (settings.status == 0 && settings.err.empty());
+        CHECK (settings.out == toJson (Settings()).dump (2) + "\n");
         CHECK (has (settings.out, "\"outputDb\": -0.1"));
+        Settings settingsFromCli, defaultSettings;
+        scramble (settingsFromCli, 4);
+        CHECK (fromJson (parsed (settings.out), settingsFromCli, errors));
+        CHECK (firstDifference (settingsFromCli, defaultSettings).empty());
 
         const CliResult list = cli ({ "--list-tunables" });
         CHECK (list.status == 0 && parsed (list.out).size() == listTunables (Tuning()).size());
@@ -2066,7 +2126,10 @@ void testCli()
         Tuning expected;
         expected.multiband.crossover.freqHz[1] = 900.0f;
         expected.softClip.kneePoly[2] = 0.5f;
-        CHECK (parsed (changed.out) == toJson (expected));
+        CHECK (changed.out == toJson (expected).dump (2) + "\n");
+        Tuning changedFromCli;
+        CHECK (fromJson (parsed (changed.out), changedFromCli, errors));
+        CHECK_MSG (firstDifference (changedFromCli, expected).empty(), "%s differs", firstDifference (changedFromCli, expected).c_str());
 
         const CliResult changedSettings = cli ({ "--set", "settings.gainDb=6", "--set", "settings.truePeak=true", "--set", "settings.style=3",
                                                 "--print-settings" });
@@ -2074,7 +2137,7 @@ void testCli()
         expectedSettings.gainDb = 6.0f;
         expectedSettings.truePeak = true;
         expectedSettings.style = 3;
-        CHECK (changedSettings.status == 0 && parsed (changedSettings.out) == toJson (expectedSettings));
+        CHECK (changedSettings.status == 0 && changedSettings.out == toJson (expectedSettings).dump (2) + "\n");
     }
 
     // A full render through files.

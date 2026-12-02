@@ -2,9 +2,10 @@
 // Offline rendering through the LufsMaxx engine, and the lufsmaxx-render command line.
 //
 // The engine is driven the way a host drives the plug-in: prepare once, then process block after
-// block. With latency compensation (the default) the engine is fed latencySamples() of extra
-// silence at the end and the first latencySamples() of output are dropped, so the result lines up
-// with the input sample for sample and has the same length.
+// block, with denormal numbers flushed to zero during process. With latency compensation (the
+// default) the engine is fed latencySamples() of extra silence at the end and the first
+// latencySamples() of output are dropped, so the result lines up with the input sample for sample
+// and has the same length.
 
 #include <algorithm>
 #include <chrono>
@@ -160,13 +161,16 @@ bool renderThrough (Engine& engine, const Settings& settings, const AudioBuffer&
     BlockSequence blocks (plan);
     float* io[kMaxChannels] = {};
     const auto started = std::chrono::steady_clock::now();
-    for (std::size_t pos = 0; pos < total;)
     {
-        const int n = blocks.next (total - pos);
-        for (std::size_t ch = 0; ch < work.size(); ++ch)
-            io[ch] = work[ch].data() + pos;
-        engine.process (io, n, settings);
-        pos += static_cast<std::size_t> (n);
+        const ScopedFlushDenormals likeThePlugin;   // the plug-in's process call runs in this mode
+        for (std::size_t pos = 0; pos < total;)
+        {
+            const int n = blocks.next (total - pos);
+            for (std::size_t ch = 0; ch < work.size(); ++ch)
+                io[ch] = work[ch].data() + pos;
+            engine.process (io, n, settings);
+            pos += static_cast<std::size_t> (n);
+        }
     }
     const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - started;
 
@@ -197,6 +201,17 @@ struct RenderOptions
     BlockPlan blocks;
     bool compensate = true;
 };
+
+/** renderThrough() for an engine that also takes a tuning, as lufsmaxx::Limiter does:
+        void setTuning (const Tuning&);
+    The tuning is handed over first, because the engine reads it in prepare(). */
+template <class Engine>
+bool renderWith (Engine& engine, const AudioBuffer& in, const RenderOptions& options, AudioBuffer& out, RenderFacts& facts,
+                 std::string& error)
+{
+    engine.setTuning (options.tuning);
+    return renderThrough (engine, options.settings, in, options.blocks, options.compensate, out, facts, error);
+}
 
 /** Sample rates the engine is specified for. */
 inline constexpr double kMinSampleRate = 44100.0;

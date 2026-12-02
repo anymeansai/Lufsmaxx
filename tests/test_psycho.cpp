@@ -251,6 +251,7 @@ public:
         tonality.assign (sz (nb), 0.0);
         slow.assign (sz (nb), 1.0e-12);
         onsetLeft.assign (sz (nb), 0.0);
+        inDoubt.assign (sz (nb), 0);
     }
 
     int numBands() const { return nb; }
@@ -380,15 +381,27 @@ public:
         {
             const double ratio = std::pow (10.0, t.onsetThresholdDb / 10.0);
             const double keep = std::exp (-hop / (fs * t.onsetAverageSec));
+            const double step = hop / (fs * t.onsetSec);
+            // A bonus that was or was not started shows for this many frames, one to spare.
+            const int bonusFrames = static_cast<int> (std::ceil (1.0 / step)) + 1;
 
             for (int i = 0; i < nb; ++i)
             {
                 const double energy = band[sz (i)];
-                closestOnsetCall = std::min (closestOnsetCall, std::abs (std::log10 (energy / (slow[sz (i)] * ratio))));
-                if (energy > slow[sz (i)] * ratio)
+                const bool onset = energy > slow[sz (i)] * ratio;
+
+                if (inDoubt[sz (i)] > 0)
+                    --inDoubt[sz (i)];
+
+                if (std::abs (std::log10 (energy / (slow[sz (i)] * ratio))) < kOnsetGuardDecades)
+                    inDoubt[sz (i)] = bonusFrames;      // too close to call
+                else if (onset)
+                    inDoubt[sz (i)] = 0;                // a clear onset starts the bonus afresh either way
+
+                if (onset)
                     onsetLeft[sz (i)] = 1.0;
                 out[sz (i)] *= std::pow (10.0, t.onsetBonusDb * onsetLeft[sz (i)] / 10.0);
-                onsetLeft[sz (i)] = std::max (0.0, onsetLeft[sz (i)] - hop / (fs * t.onsetSec));
+                onsetLeft[sz (i)] = std::max (0.0, onsetLeft[sz (i)] - step);
                 slow[sz (i)] = energy + keep * (slow[sz (i)] - energy);
             }
         }
@@ -396,9 +409,17 @@ public:
         return out;
     }
 
-    /** How close (in decades) any onset decision so far came to its threshold. Single precision
-        and double precision can only disagree on a decision when this is tiny. */
-    double closestOnsetCall = 1.0e9;
+    /** False while the last mask() of this band rests on an onset decision that was too close to
+        call. An onset is a yes-or-no decision on a threshold, and the model works in single
+        precision: when the band energy comes within kOnsetGuardDecades of the threshold, the model
+        may rightly decide the other way, and its mask then differs by the whole bonus until that
+        bonus has run out. With thousands of decisions on noise a few such ties are certain to
+        happen, so the comparison leaves those bands out instead of calling them errors. */
+    bool trusted (int band) const { return inDoubt[sz (band)] == 0; }
+
+    /** A relative difference of 2.3e-4 in energy: some fifty times what single-precision sums of a
+        few hundred bins can be off by. */
+    static constexpr double kOnsetGuardDecades = 1.0e-4;
 
 private:
     double fs;
@@ -408,6 +429,7 @@ private:
     int nb = 0;
     std::vector<double> lowHz, highHz, centre, binWeight, unitSpread;
     std::vector<double> forward, tonality, slow, onsetLeft;
+    std::vector<int> inDoubt;       // frames for which a band's onset bonus is still in doubt
 };
 
 //----------------------------------------------------------------------------------------------
@@ -728,11 +750,38 @@ void testGrouping()
 
 //----------------------------------------------------------------------------------------------
 
-double worstErrorOverFrames (PsychoModel& m, Reference& ref, const std::vector<Spectrum>& frames)
+/** Largest difference in dB between the model and the reference over a run of frames. Bands the
+    reference cannot vouch for (Reference::trusted) are left out and counted in leftOut. */
+double worstErrorOverFrames (PsychoModel& m, Reference& ref, const std::vector<Spectrum>& frames, int* leftOut = nullptr)
 {
     double worst = 0.0;
+
     for (const auto& f : frames)
-        worst = std::max (worst, worstDbError (maskOf (m, f), ref.mask (f)));
+    {
+        const Bands got = maskOf (m, f);
+        const auto want = ref.mask (f);
+        if (got.size() != want.size())
+            return 1.0e9;
+
+        Bands gotKept;
+        std::vector<double> wantKept;
+
+        for (size_t i = 0; i < got.size(); ++i)
+        {
+            if (ref.trusted (static_cast<int> (i)))
+            {
+                gotKept.push_back (got[i]);
+                wantKept.push_back (want[i]);
+            }
+            else if (leftOut != nullptr)
+            {
+                ++*leftOut;
+            }
+        }
+
+        worst = std::max (worst, worstDbError (gotKept, wantKept));
+    }
+
     return worst;
 }
 
@@ -870,8 +919,27 @@ void testSineMask()
         const int top = static_cast<int> (std::max_element (mask.begin(), mask.end()) - mask.begin());
         CHECK_MSG (top == peakBand, "mask peaks in band %d, 1 kHz is in band %d", top, peakBand);
 
-        // About 92 dB SPL in, weighted by -1.9 dB, spread a little, lowered by the 3 dB offset.
-        CHECK_NEAR (toDb10 (mask[sz (peakBand)]), 92.0 - 1.9 - 3.0, 3.0);
+        // The level at the peak, worked out by hand from the formulas.
+        //  - A Hann window puts 1.5 times the power of the peak bin into the main lobe, so the
+        //    sine's ear-weighted energy is 92 + 1.76 - 1.91 (the weighting at 1 kHz) = 91.85 dB.
+        //    It falls into bands 32, 33 and 34: 86.76, 90.13 and 74.01 dB.
+        //  - A spreading function sums to 1 over the bands, so a band keeps 1 / area of its own
+        //    energy. Band 33: upper slope 24 + 230 / 1013.5 - 0.2 * 90.13 = 6.20 dB per Bark or
+        //    1.55 dB per band, area = 0.27 (lower skirt) + 1 / (1 - 10^-0.155) = 3.60 or 5.56 dB,
+        //    which leaves 84.56 dB. Band 32 (slope 6.88, area 5.22 dB) sends 86.76 - 5.22 - 1.72
+        //    = 79.83 dB one band up; band 34 (area 4.25 dB) sends 74.01 - 4.25 - 6.75 = 63.01 dB
+        //    one band down.
+        //  - Added with the 0.4 power law: 25 * log10 (10^3.382 + 10^3.193 + 10^2.520) = 90.85 dB.
+        //    Under that law weak maskers count for more than their energy: what the window leaks
+        //    into the bands further out (band 31 holds 58.8 dB) adds another 0.3 dB, 91.17 dB.
+        //  - Divided by the same sum for a flat unit spectrum. With the per-band ratios of the
+        //    two skirts at 0 dB, l = 10^-0.675 and u = 10^-0.606, that is
+        //    (1 + l^0.4 / (1 - l^0.4) + u^0.4 / (1 - u^0.4))^2.5 / (1 + l / (1 - l) + u / (1 - u))
+        //    = 3.498^2.5 / 1.597 = 14.3 or 11.55 dB.
+        //  - Lowered by the 3 dB masking offset: 91.17 - 11.55 - 3 = 76.6 dB.
+        // The peak of the mask therefore lies some 15 dB under the level of the sine: the two
+        // normalisations of the published model take 12 dB of that, the offset only 3 dB.
+        CHECK_NEAR (toDb10 (mask[sz (peakBand)]), 76.6, 0.3);
     }
 
     // The slopes are read from a sine that sits exactly on bin 43 (1007.8 Hz, same band), so that
@@ -938,12 +1006,19 @@ void testForwardMasking()
             const double tau = 0.008 + (100.0 / layout.centreHz (band)) * (0.030 - 0.008);
             const double a = std::exp (-hop / (fs * tau));
 
-            // Hand check of the time constants: the 100 Hz band is centred on 97.9 Hz and gets
-            // 30.5 ms, the 4 kHz band on 4092 Hz and gets 8.54 ms.
+            // Hand check of the time constants. 100 Hz is z = 1.0727, band (1.0727 - 0.2154) * 4
+            // = 3.4 -> 3, centred on z = 1.0904 or 101.66 Hz: 8 + 22 * 100 / 101.66 = 29.64 ms.
+            // 4 kHz is z = 17.617, band 69, centred on z = 17.590 or 3984.4 Hz: 8.552 ms.
             if (hz == 100.0)
-                CHECK_NEAR (tau, 0.0305, 0.0005);
+            {
+                CHECK (band == 3);
+                CHECK_NEAR (tau, 0.02964, 0.00002);
+            }
             else
-                CHECK_NEAR (tau, 0.00854, 0.00005);
+            {
+                CHECK (band == 69);
+                CHECK_NEAR (tau, 0.008552, 0.000005);
+            }
 
             // One loud frame after reset, then silence. The state starts at 0, so after the loud
             // frame it holds (1 - a) of the loud energy and the first silent frame shows a (1 - a).
@@ -988,39 +1063,119 @@ void testForwardMasking()
 
 void testLevelScaling()
 {
+    // What "20 dB more in, 20 dB more mask" can mean in this model. The spreading depends on the
+    // level by design: for every dB of masker level the upper skirt gets 0.2 dB per Bark flatter.
+    // A louder masker keeps a smaller share of its energy in its own band and reaches further up.
+    // So the mask follows the level dB for dB only in bands whose own energy sets their mask, and
+    // there to within a dB or so. A band in the upper skirt of a louder neighbour gains more than
+    // 20 dB, and the more the further up it lies. Both are checked here.
     const double fs = 48000.0;
     const int n = 2048, hop = 512;
     const PsychoTuning t;
     Reference layout (fs, n, hop, t);
-
-    const auto x = testutil::noise (n, 9, 0.02f);
-    const Spectrum low = hannPowerSpectrum (x.data(), n);
-    Spectrum high = low;
-    for (auto& v : high)
-        v *= 100.0f;    // +20 dB
+    const int nb = layout.numBands();
 
     PsychoModel m;
     m.prepare (fs, n, hop, t);
-    const Bands lowMask = maskOf (m, low);
-    m.reset();
-    const Bands highMask = maskOf (m, high);
+    CHECK (m.numBands() == nb);
+    if (m.numBands() != nb)
+        return;
 
-    const auto bandEnergy = layout.group (low);
-    int counted = 0;
-    double worst = 0.0;
-
-    for (int i = 0; i < m.numBands(); ++i)
+    // Rise of the mask per band, in dB, when the spectrum gets 20 dB louder.
+    const auto riseOf = [&] (const Spectrum& low)
     {
-        // "The signal dominates": the band's own energy is well above its internal noise.
-        if (bandEnergy[sz (i)] < 100.0 * internalNoiseOf (layout.centreHz (i)))
-            continue;
-        ++counted;
-        worst = std::max (worst, std::abs (toDb10 (static_cast<double> (highMask[sz (i)]) / lowMask[sz (i)]) - 20.0));
+        Spectrum high = low;
+        for (auto& v : high)
+            v *= 100.0f;
+
+        m.reset();
+        const Bands lowMask = maskOf (m, low);
+        m.reset();
+        const Bands highMask = maskOf (m, high);
+
+        std::vector<double> rise (sz (nb));
+        for (int i = 0; i < nb; ++i)
+            rise[sz (i)] = toDb10 (static_cast<double> (highMask[sz (i)]) / lowMask[sz (i)]);
+        return rise;
+    };
+
+    // ---- A tone: the signal dominates in the band that holds it ---------------------------------
+    // 1 kHz at -60, -40 and -20 dBFS, each against the same sine 20 dB louder. The band's mask
+    // rises by 20 dB less what the wider spreading function of the louder sine takes out of it.
+    const int toneBand = layout.bandContaining (1000.0);
+    const double fc = layout.centreHz (toneBand);
+    const double lowerRatio = std::pow (10.0, -27.0 / (10.0 * t.bandsPerBark));
+
+    // Sum of one masker's spreading function over the bands, in dB (the sums run out long before
+    // the band range ends, so they are taken as infinite).
+    const auto areaDb = [&] (double levelDb)
+    {
+        const double upperRatio = std::pow (10.0, -(24.0 + 230.0 / fc - 0.2 * levelDb) / (10.0 * t.bandsPerBark));
+        return toDb10 (lowerRatio / (1.0 - lowerRatio) + 1.0 / (1.0 - upperRatio));
+    };
+
+    for (float amplitude : { 0.001f, 0.01f, 0.1f })
+    {
+        const auto x = testutil::sine (n, 1000.0, fs, amplitude);
+        const Spectrum ps = hannPowerSpectrum (x.data(), n);
+        const auto rise = riseOf (ps);
+        const double level = toDb10 (layout.group (ps)[sz (toneBand)]);
+        CHECK (level > 20.0 + toDb10 (internalNoiseOf (fc)));     // the sine dominates its band
+
+        CHECK_MSG (std::abs (rise[sz (toneBand)] - 20.0) < 1.5, "tone at %.0f dB: its band rose by %.2f dB", level, rise[sz (toneBand)]);
+        CHECK_MSG (rise[sz (toneBand)] < 20.0, "tone at %.0f dB: its band rose by %.2f dB", level, rise[sz (toneBand)]);
+
+        // Three Bark above the loudest pair nothing but the sine's upper skirt is left at both
+        // levels. A skirt that is 0.2 * 20 dB per Bark flatter rises by 20 + 12 dB there, less what
+        // the sine loses in its own band: the growth of the spreading function's sum.
+        if (amplitude == 0.1f)
+        {
+            const int above = toneBand + 3 * static_cast<int> (t.bandsPerBark);
+            const double expected = 20.0 + 0.2 * 20.0 * 3.0 - (areaDb (level + 20.0) - areaDb (level));
+            CHECK_NEAR (rise[sz (above)], expected, 1.0);
+            CHECK (rise[sz (above)] > 28.0);
+        }
     }
 
-    std::printf ("  +20 dB: %d bands counted, worst deviation %.2f dB\n", counted, worst);
-    CHECK (counted > 60);
-    CHECK_MSG (worst < 1.5, "mask rose by 20 dB +- %.2f dB", worst);
+    // ---- Broadband: white noise at moderate level ----------------------------------------------
+    // The flat power spectrum of white noise, every bin 70 dB under the peak of a full-scale sine
+    // (-45 dBFS RMS), against the same 20 dB louder. A band carries the signal when its own energy
+    // is 20 dB above its internal noise and no band within one Bark below it is louder (it would
+    // sit in that band's skirt). There the mask rises by 20 dB and a little more: the flatter
+    // skirts of all the maskers below add up to more under the 0.4 power law.
+    //
+    // The excess grows with the level (it passes 1.5 dB when this noise is another 10 dB louder)
+    // and on the steep fall of the ear weighting above 13 kHz. That is the level-dependent
+    // spreading at work, so the check stays at a moderate level and with the bands defined above.
+    {
+        const float binPower = static_cast<float> (0.25 * n * 0.25 * n * 1.0e-7);
+        const Spectrum low (sz (n / 2 + 1), binPower);
+        const auto rise = riseOf (low);
+        const auto energy = layout.group (low);
+        const int oneBark = static_cast<int> (t.bandsPerBark);
+
+        int counted = 0;
+        double smallest = 1.0e9, largest = -1.0e9;
+
+        for (int i = 0; i < nb; ++i)
+        {
+            bool carries = energy[sz (i)] >= 100.0 * internalNoiseOf (layout.centreHz (i));
+            for (int j = std::max (0, i - oneBark); j < i; ++j)
+                carries = carries && energy[sz (i)] >= energy[sz (j)];
+
+            if (! carries)
+                continue;
+
+            ++counted;
+            smallest = std::min (smallest, rise[sz (i)]);
+            largest = std::max (largest, rise[sz (i)]);
+        }
+
+        std::printf ("  +20 dB on white noise: %d bands counted, mask rose by %.2f .. %.2f dB\n", counted, smallest, largest);
+        CHECK (counted > 30);
+        CHECK_MSG (largest < 21.5, "mask rose by up to %.2f dB", largest);
+        CHECK_MSG (smallest > 20.0, "mask rose by as little as %.2f dB", smallest);
+    }
 }
 
 //----------------------------------------------------------------------------------------------
@@ -1239,9 +1394,9 @@ void testOnsets()
     bonusOf (steady, lo, hi);
     CHECK (lo == 0.0 && hi == 0.0);
 
-    // Frame by frame against the reference with every refinement on, at every rate. The reference
-    // reports how close any onset decision came to its threshold: single and double precision
-    // can only disagree when that is tiny, and then the comparison would mean nothing.
+    // Frame by frame against the reference with every refinement on, at every rate. Bands whose
+    // onset decision was too close to call are left out (see Reference::trusted); that may only
+    // ever be a handful, or the comparison would mean nothing.
     for (double rate : kRates)
     {
         const int size = frameSizeFor (rate);
@@ -1249,8 +1404,11 @@ void testOnsets()
         PsychoModel m;
         m.prepare (rate, size, size / 4, t);
         Reference ref (rate, size, size / 4, t);
-        const double worst = worstErrorOverFrames (m, ref, framesOf (programme (rate, size, size / 4, 42, 60), size, size / 4));
-        CHECK_MSG (ref.closestOnsetCall > 1.0e-4, "an onset decision is too close to call (%.3g decades)", ref.closestOnsetCall);
+        const auto frames = framesOf (programme (rate, size, size / 4, 42, 60), size, size / 4);
+        int leftOut = 0;
+        const double worst = worstErrorOverFrames (m, ref, frames, &leftOut);
+        const int compared = static_cast<int> (frames.size()) * m.numBands();
+        CHECK_MSG (leftOut * 100 < compared, "%d of %d comparisons left out at %.0f Hz", leftOut, compared, rate);
         CHECK_MSG (worst < kModelToleranceDb, "mask with all refinements off by %.4f dB at %.0f Hz", worst, rate);
     }
 
@@ -1263,8 +1421,10 @@ void testOnsets()
         PsychoModel m;
         m.prepare (fs, n, hop, t);
         Reference ref (fs, n, hop, t);
-        const double worst = worstErrorOverFrames (m, ref, framesOf (programme (fs, n, hop, 42, 61), n, hop));
-        CHECK (ref.closestOnsetCall > 1.0e-4);
+        const auto frames = framesOf (programme (fs, n, hop, 42, 61), n, hop);
+        int leftOut = 0;
+        const double worst = worstErrorOverFrames (m, ref, frames, &leftOut);
+        CHECK (leftOut * 100 < static_cast<int> (frames.size()) * m.numBands());
         CHECK_MSG (worst < kModelToleranceDb, "mask with changed onset settings off by %.4f dB", worst);
     }
 }
@@ -1366,6 +1526,52 @@ void testStreamingAndDeterminism()
 
 //----------------------------------------------------------------------------------------------
 
+/** One instance per channel. Two models that take turns on different signals must each give what
+    a model on its own gives: nothing is shared between instances. */
+void testIndependentInstances()
+{
+    const double fs = 48000.0;
+    const int n = 2048, hop = 512;
+
+    for (bool refinements : { false, true })
+    {
+        const PsychoTuning t = refinements ? refinedTuning() : PsychoTuning();
+        const auto left = framesOf (programme (fs, n, hop, 30, 11), n, hop);
+        const std::vector<Spectrum> right (left.rbegin(), left.rend());    // the same frames, back to front
+
+        PsychoModel aloneLeft, aloneRight, l, r;
+        for (PsychoModel* m : { &aloneLeft, &aloneRight, &l, &r })
+            m->prepare (fs, n, hop, t);
+
+        const auto wantLeft = masksOf (aloneLeft, left);
+        const auto wantRight = masksOf (aloneRight, right);
+
+        std::vector<Bands> gotLeft, gotRight;
+        for (size_t f = 0; f < left.size(); ++f)
+        {
+            gotLeft.push_back (maskOf (l, left[f]));
+            gotRight.push_back (maskOf (r, right[f]));
+        }
+
+        CHECK (sameMasks (gotLeft, wantLeft));
+        CHECK (sameMasks (gotRight, wantRight));
+        CHECK (! sameMasks (gotLeft, gotRight));
+
+        // A copy carries the state with it and goes on exactly like the original.
+        PsychoModel original;
+        original.prepare (fs, n, hop, t);
+        for (size_t f = 0; f < left.size() / 2; ++f)
+            maskOf (original, left[f]);
+        PsychoModel copy = original;
+        bool same = true;
+        for (size_t f = left.size() / 2; f < left.size(); ++f)
+            same = same && testutil::identical (maskOf (original, left[f]), maskOf (copy, left[f]));
+        CHECK (same);
+    }
+}
+
+//----------------------------------------------------------------------------------------------
+
 /** The model works frame by frame and adds no delay of its own: the mask of frame f answers to
     frame f. A step in the frame sequence shows where it happens, not before and not after. */
 void testNoDelay()
@@ -1449,6 +1655,20 @@ void testRobustness()
             const Bands brokenBands = bandsOf (m, broken);
             CHECK (std::all_of (brokenBands.begin(), brokenBands.end(), [] (float v) { return std::isfinite (v) && v >= 0.0f; }));
             CHECK (allFiniteAndPositive (maskOf (m, silence)));
+
+            // The same in every bin at once, so that every band is at its limit and all the
+            // skirts add up: the largest float, infinity, NaN.
+            for (float bad : { std::numeric_limits<float>::max(), std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN() })
+            {
+                const Spectrum allBad (sz (n / 2 + 1), bad);
+                bool usable = true;
+                for (int f = 0; f < 3; ++f)
+                    usable = usable && allFiniteAndPositive (maskOf (m, allBad));
+                const Bands badBands = bandsOf (m, allBad);
+                usable = usable && std::all_of (badBands.begin(), badBands.end(), [] (float v) { return std::isfinite (v) && v >= 0.0f; });
+                usable = usable && allFiniteAndPositive (maskOf (m, silence));
+                CHECK_MSG (usable, "NaN, Inf or a non-positive mask when every bin is %g (%.0f Hz)", static_cast<double> (bad), fs);
+            }
 
             // Coming to rest: after all of that, silence brings the mask back to exactly the mask a
             // fresh model gives for silence, and the model then answers a new signal exactly as a
@@ -1585,6 +1805,7 @@ int main()
     testTonality();
     testOnsets();
     testStreamingAndDeterminism();
+    testIndependentInstances();
     testNoDelay();
     testRobustness();
     testNoAllocation();

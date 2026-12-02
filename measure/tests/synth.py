@@ -96,21 +96,62 @@ def reduction_db(demand_db: np.ndarray, fs: float, lookahead_s: float, hold_s: f
     return gr
 
 
+def _demand_db(x: np.ndarray) -> np.ndarray:
+    """dB by which each sample is over the threshold (0 when it is under)."""
+    with np.errstate(divide="ignore"):
+        return np.maximum(20.0 * np.log10(np.abs(x)), 0.0)
+
+
 def lookahead_limiter(x: np.ndarray, fs: float, lookahead_s: float = 0.005, hold_s: float = 0.020,
                       release_s: float = 0.100, linked: bool = True, latency: int = 0,
-                      ceiling_db: float = CEILING_DB) -> np.ndarray:
+                      ceiling_db: float = CEILING_DB, link: float | None = None) -> np.ndarray:
     """Wideband peak limiter with known look-ahead, hold and release (see `reduction_db`).
 
     linked: one gain for both channels, from the louder one. Otherwise each
-    channel has its own.
+    channel has its own. `link` (0..1) overrides it with anything in between:
+    each channel's reduction in dB is moved that share of the way toward the
+    larger of the two.
     """
-    with np.errstate(divide="ignore"):
-        demand = np.maximum(20.0 * np.log10(np.abs(x)), 0.0)
-    if linked:
+    demand = _demand_db(x)
+    amount = (1.0 if linked else 0.0) if link is None else float(link)
+    if amount >= 1.0:
         gr = reduction_db(np.max(demand, axis=1), fs, lookahead_s, hold_s, release_s)[:, None]
     else:
         gr = np.stack([reduction_db(demand[:, c], fs, lookahead_s, hold_s, release_s)
                        for c in range(x.shape[1])], axis=1)
+        gr = gr + amount * (np.max(gr, axis=1, keepdims=True) - gr)
+    return delayed(x * 10.0 ** (-gr / 20.0) * _lin(ceiling_db), latency)
+
+
+def two_stage_limiter(x: np.ndarray, fs: float, hold_s: float, release_fast_s: float, release_slow_s: float,
+                      share_fast: float = 0.5, latency: int = 0, ceiling_db: float = CEILING_DB) -> np.ndarray:
+    """Linked limiter whose release is the sum of two exponentials.
+
+    The reduction is share_fast times a fast-release curve plus the rest times a
+    slow-release curve. Both hold for `hold_s`, so after a burst of depth D the
+    reduction is D * (share_fast * exp(-t / fast) + (1 - share_fast) * exp(-t / slow)).
+    """
+    demand = np.max(_demand_db(x), axis=1)
+    gr = (share_fast * reduction_db(demand, fs, 0.0, hold_s, release_fast_s)
+          + (1.0 - share_fast) * reduction_db(demand, fs, 0.0, hold_s, release_slow_s))[:, None]
+    return delayed(x * 10.0 ** (-gr / 20.0) * _lin(ceiling_db), latency)
+
+
+def programme_limiter(x: np.ndarray, fs: float, hold_s: float = 0.030, release_fast_s: float = 0.040,
+                      release_slow_s: float = 0.200, activity_s: float = 0.150, latency: int = 0,
+                      ceiling_db: float = CEILING_DB) -> np.ndarray:
+    """Linked limiter that releases slowly after dense limiting and fast after an isolated peak.
+
+    `activity` follows "is the limiter holding?" with a one-pole of time constant
+    `activity_s` (0 at rest, toward 1 while peaks keep coming). The reduction is
+    a blend of a fast-release and a slow-release curve by that activity.
+    """
+    demand = np.max(_demand_db(x), axis=1)
+    held = (_trailing_max(demand, int(round(hold_s * fs))) > 0.0).astype(np.float64)
+    a = 1.0 - np.exp(-1.0 / (activity_s * fs))
+    activity = signal.lfilter([a], [1.0, a - 1.0], held)
+    gr = ((1.0 - activity) * reduction_db(demand, fs, 0.0, hold_s, release_fast_s)
+          + activity * reduction_db(demand, fs, 0.0, hold_s, release_slow_s))[:, None]
     return delayed(x * 10.0 ** (-gr / 20.0) * _lin(ceiling_db), latency)
 
 
@@ -124,10 +165,15 @@ def two_band_limiter(x: np.ndarray, fs: float, split_hz: float, taps: int, hold_
     h = signal.firwin(taps | 1, split_hz, fs=fs)
     low = np.stack([signal.fftconvolve(x[:, c], h, mode="same") for c in range(x.shape[1])], axis=1)
     high = x - low
-    with np.errstate(divide="ignore"):
-        demand = np.maximum(20.0 * np.log10(np.max(np.abs(low), axis=1)), 0.0)
-    gr = reduction_db(demand, fs, 0.0, hold_s, release_s)[:, None]
+    gr = reduction_db(np.max(_demand_db(low), axis=1), fs, 0.0, hold_s, release_s)[:, None]
     return delayed((low * 10.0 ** (-gr / 20.0) + high) * _lin(ceiling_db), latency)
+
+
+def low_band_response(fs: float, split_hz: float, taps: int, freqs) -> np.ndarray:
+    """Magnitude of the low-band filter of `two_band_limiter` at the given frequencies."""
+    h = signal.firwin(taps | 1, split_hz, fs=fs)
+    _w, resp = signal.freqz(h, worN=np.asarray(freqs, dtype=np.float64), fs=fs)
+    return np.abs(resp)
 
 
 def clipped_sine_fundamental(amplitude: float) -> float:

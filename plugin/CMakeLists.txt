@@ -37,27 +37,15 @@ file(GLOB_RECURSE LUFSMAXX_PLUGIN_SOURCES CONFIGURE_DEPENDS
 target_sources(LufsMaxx PRIVATE ${LUFSMAXX_PLUGIN_SOURCES})
 target_include_directories(LufsMaxx PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
-# Loudness meter switch. lufsmaxx::LoudnessMeter is declared in the DSP library before it is
-# implemented, so the plug-in only uses it once its source file is part of lufsmaxx_dsp.
-#   AUTO  on when the DSP library has a Loudness*.cpp source (the default)
-#   ON    always (use this if the implementation lives in a file with another name)
-#   OFF   never; the loudness readings then report silence
-set(LUFSMAXX_LOUDNESS_METER "AUTO" CACHE STRING "Use lufsmaxx::LoudnessMeter in the plug-in: AUTO, ON or OFF")
-set_property(CACHE LUFSMAXX_LOUDNESS_METER PROPERTY STRINGS AUTO ON OFF)
-
-if(LUFSMAXX_LOUDNESS_METER STREQUAL "AUTO")
-    get_target_property(lufsmaxx_dsp_sources lufsmaxx_dsp SOURCES)
-    if("${lufsmaxx_dsp_sources}" MATCHES "Loudness[A-Za-z0-9_]*\\.cpp")
-        set(LUFSMAXX_HAS_LOUDNESS_METER 1)
-    else()
-        set(LUFSMAXX_HAS_LOUDNESS_METER 0)
-    endif()
-elseif(LUFSMAXX_LOUDNESS_METER)
-    set(LUFSMAXX_HAS_LOUDNESS_METER 1)
-else()
-    set(LUFSMAXX_HAS_LOUDNESS_METER 0)
+# ---- INTERIM: delete this block once dsp/sources.cmake lists Loudness.cpp -------------------------
+# lufsmaxx::LoudnessMeter is implemented in dsp/src/Loudness.cpp, but that file is not part of the
+# lufsmaxx_dsp library yet. Until it is, the plug-in compiles it itself. The check makes the line
+# switch itself off the moment the library provides the meter, so nothing is ever built twice.
+get_target_property(lufsmaxx_dsp_sources lufsmaxx_dsp SOURCES)
+if(NOT "${lufsmaxx_dsp_sources}" MATCHES "Loudness\\.cpp")
+    target_sources(LufsMaxx PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../dsp/src/Loudness.cpp")   # INTERIM
 endif()
-message(STATUS "LufsMaxx plug-in: loudness meter ${LUFSMAXX_LOUDNESS_METER} -> LUFSMAXX_HAS_LOUDNESS_METER=${LUFSMAXX_HAS_LOUDNESS_METER}")
+# ---- end of INTERIM block -------------------------------------------------------------------------
 
 # JUCE 9 has no splash screen; defining JUCE_DISPLAY_SPLASH_SCREEN only produces a warning there,
 # so it is deliberately not set.
@@ -67,9 +55,11 @@ target_compile_definitions(LufsMaxx
         JUCE_USE_CURL=1
         JUCE_VST3_CAN_REPLACE_VST2=0
     PRIVATE
-        # Store product ID for licence activation. Empty string = development build.
+        # Both come from the top-level CMakeLists.txt.
+        # Store product ID that licences are issued for (a string literal).
         "LUFSMAXX_PRODUCT_ID=\"${LUFSMAXX_PRODUCT_ID}\""
-        LUFSMAXX_HAS_LOUDNESS_METER=${LUFSMAXX_HAS_LOUDNESS_METER})
+        # 1: licence activation is compiled in (release builds). 0: left out (development builds).
+        LUFSMAXX_ACTIVATION=$<BOOL:${LUFSMAXX_ACTIVATION}>)
 
 target_link_libraries(LufsMaxx
     PRIVATE

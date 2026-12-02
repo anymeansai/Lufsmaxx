@@ -4,9 +4,9 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 
 #include "lufsmaxx/Limiter.h"
+#include "lufsmaxx/Loudness.h"
 
 /** Carries meter data from the audio thread to the editor without locks.
 
@@ -15,7 +15,7 @@
     1. The engine's lufsmaxx::MeterFrame. Peaks and reductions are held (largest value wins)
        until the editor collects them, so a short peak is never missed between two repaints.
     2. Output loudness: momentary, short-term and integrated LUFS and the maximum true peak,
-       measured on the final output.
+       measured on the final output with lufsmaxx::LoudnessMeter.
     3. A history for a scrolling display: one point per 10 ms of audio, kept for the last
        ~20 seconds whether or not an editor is open.
 
@@ -29,8 +29,7 @@
 class MeterBridge
 {
 public:
-    MeterBridge();
-    ~MeterBridge();
+    MeterBridge() = default;
 
     MeterBridge (const MeterBridge&) = delete;
     MeterBridge& operator= (const MeterBridge&) = delete;
@@ -38,8 +37,10 @@ public:
     //==============================================================================
     // Audio side
 
-    /** Call before processing starts or when the sample rate or channel count changes.
-        Restarts the loudness measurement. Not real-time safe. */
+    /** Call before processing starts and whenever the sample rate or channel count may have
+        changed. The loudness measurement restarts only if one of the two really changed: hosts
+        prepare a plug-in again for many reasons (a new buffer size, a transport restart), and
+        that must not wipe an integrated reading. Not real-time safe. */
     void prepare (double sampleRate, int numChannels);
 
     /** Drops held peaks and the partly filled history point. Keeps the loudness measurement
@@ -77,10 +78,7 @@ public:
         float maxTruePeakDb  = silenceLufs;   ///< dBTP, since the last reset
     };
 
-    /** False while the DSP library's loudness meter is not built in (see MeterBridge.cpp):
-        readLoudness() then always reports silence, and the editor should show "--". */
-    static bool loudnessAvailable() noexcept;
-
+    /** The latest readings. A field equal to silenceLufs means "nothing to show": draw "--". */
     Loudness readLoudness() const noexcept;
 
     /** Asks the audio thread to restart the loudness measurement (integrated loudness and
@@ -148,9 +146,8 @@ private:
     std::atomic<std::uint32_t> blocksPushed { 0 };
     std::uint32_t blocksCollected = 0;                 // UI thread only
 
-    // Loudness: audio thread writes, UI thread reads.
-    struct LoudnessAdapter;
-    std::unique_ptr<LoudnessAdapter> loudness;         // audio thread only
+    // Loudness: audio thread measures and publishes, UI thread reads the published values.
+    lufsmaxx::LoudnessMeter loudnessMeter;             // audio thread only
     std::atomic<float> momentary { silenceLufs }, shortTerm { silenceLufs },
                        integrated { silenceLufs }, maxTruePeak { silenceLufs };
     std::atomic<bool> loudnessResetRequested { false };
@@ -161,6 +158,8 @@ private:
     std::atomic<float> historyRate { 100.0f };
 
     // Audio thread only.
+    double preparedRate = 0.0;      // what the loudness meter was last prepared with (0 = never)
+    int preparedChannels = 0;
     int sliceLength = 480;          // samples per history point
     int samplesInSlice = 0;
     HistoryPoint slice;

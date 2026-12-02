@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import re
 from dataclasses import dataclass
 
 import numpy as np
@@ -108,3 +110,16 @@ def save_json(path: str, obj) -> None:
     with open(path, "w") as f:
         json.dump(to_jsonable(obj), f, indent=1)
         f.write("\n")
+
+
+def safe_name(name: str) -> str:
+    """A render name as part of a file name: anything but letters, digits, dot, dash and underscore becomes "_"."""
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("_") or "render"
+
+
+def split_named(arg: str) -> tuple[str, str]:
+    """A command-line "name=path" as (name, path). A bare path is named after its file."""
+    if "=" in arg and not os.path.exists(arg):
+        name, path = arg.split("=", 1)
+        return name.strip() or os.path.splitext(os.path.basename(path))[0], path
+    return os.path.splitext(os.path.basename(arg))[0], arg

@@ -372,6 +372,31 @@ def _first_true(mask: np.ndarray) -> int | None:
     return int(idx[0]) if len(idx) else None
 
 
+def _detrended_sd(v: np.ndarray) -> float:
+    """Standard deviation around a straight line through v (a steady drift is not noise)."""
+    v = np.asarray(v, dtype=np.float64)
+    ok = np.isfinite(v)
+    if np.sum(ok) < 4:
+        return 0.0
+    n = np.arange(len(v), dtype=np.float64)[ok]
+    return float(np.std(v[ok] - np.polyval(np.polyfit(n, v[ok], 1), n)))
+
+
+def _recovery_times(t: np.ndarray, deficit: np.ndarray) -> dict:
+    """Time from which the deficit stays within 3, 1 and 0.1 dB: 0 = never left, None = not back in the window."""
+    out = {}
+    d = np.nan_to_num(deficit, nan=0.0)
+    for name, lim in (("recover_3db_ms", 3.0), ("recover_1db_ms", 1.0), ("recover_01db_ms", 0.1)):
+        over = np.flatnonzero(d > lim)
+        if len(over) == 0:
+            out[name] = 0.0
+        elif over[-1] >= len(d) - 2:
+            out[name] = None
+        else:
+            out[name] = 1000.0 * float(t[over[-1] + 1])
+    return out
+
+
 def fit_recovery(t: np.ndarray, deficit: np.ndarray, offset_lo: float = -3.0, offset_hi: float = 0.02) -> dict:
     """Fit the recovery of the gain after a burst.
 
@@ -458,7 +483,7 @@ def fit_recovery(t: np.ndarray, deficit: np.ndarray, offset_lo: float = -3.0, of
 
 
 _BURST_KEYS = ("gain_pre_db", "gain_burst_db", "gain_burst_peak_db", "gr_db", "gr_peak_db",
-               "lookahead_ms", "prefall_db", "fall_t10_ms", "fall_t50_ms", "fall_t90_ms", "fall_shape",
+               "gain_top_db", "lookahead_ms", "prefall_db", "fall_t10_ms", "fall_t50_ms", "fall_t90_ms", "fall_shape",
                "deficit_end_db", "hold_01db_ms", "recover_3db_ms", "recover_1db_ms", "recover_01db_ms",
                "window_ms", "deficit_final_db", "fit1", "fit2", "best_fit")
 
@@ -485,14 +510,17 @@ def measure_bursts(x: np.ndarray, y: np.ndarray, fs: float, seg: dict) -> dict:
                           both edges); None for bursts shorter than 3 periods
       gain_burst_peak_db  largest output sample against largest input sample inside the burst
       gr_db, gr_peak_db   gain reduction during the burst: gain_pre_db minus the two above
+      gain_top_db         highest bed gain in the 100 ms before the burst: the gain right before
+                          the limiter starts to react. Equal to gain_pre_db when the gain was at
+                          rest, higher when it was still recovering from the burst before.
       lookahead_ms        how long before the burst the gain starts to fall: the last instant the
-                          trace is within 0.1 dB of gain_pre_db (or within 4 standard deviations of
+                          trace is within 0.1 dB of gain_top_db (or within 4 standard deviations of
                           the bed if that is more), counted back from the burst start. Only
                           readings that the burst itself cannot touch are used (up to blind_ms
                           before the burst), so 0 means "no fall earlier than blind_ms".
-      prefall_db          how far the gain has fallen blind_ms before the burst starts
-      fall_t10/50/90_ms   time before the burst start at which 10/50/90 % of the reduction is
-                          reached (negative: after the start)
+      prefall_db          how far the gain has fallen from gain_top_db, blind_ms before the burst
+      fall_t10/50/90_ms   time before the burst start at which 10/50/90 % of the way from
+                          gain_top_db to the gain in the burst is reached (negative: after the start)
       fall_shape          11 values: share of prefall_db reached at 0, 10 ... 100 % of the time
                           from the onset to blind_ms before the burst (0.5 in the middle for a
                           straight or symmetric fall); None without measurable look-ahead
@@ -514,7 +542,10 @@ def measure_bursts(x: np.ndarray, y: np.ndarray, fs: float, seg: dict) -> dict:
     dense (only when some bursts are marked "isolated"): the train against the isolated burst.
       train_gr_peak_db    peak gain reduction of each burst in the train
       train_bed_gain_db   bed gain in the middle of each gap of the train
-      after_train, after_isolated   deficit_end_db, recovery times and fit time constants
+      after_train, after_isolated   the recovery after the last burst of the train and after the
+                          isolated burst: deficit_end_db and recover_3db/1db/01db_ms, here measured
+                          against rest_gain_db for both so that they can be compared, and tau_ms
+                          and fit_hold_ms from the one-exponential fit
       recover_1db_ratio, recover_01db_ratio, tau_ratio   train divided by isolated
                           (above 1: the limiter releases more slowly after dense material)
     """
@@ -548,6 +579,7 @@ def measure_bursts(x: np.ndarray, y: np.ndarray, fs: float, seg: dict) -> dict:
     rest = med(max(first - guard0 - int(0.040 * fs), fade), first - guard0)
 
     rows = []
+    windows = {}  # burst index -> (first, last + 1) sample of its recovery window
     for k, m in enumerate(marks):
         st, ln = m["start"], m["length"]
         en = st + ln
@@ -567,8 +599,7 @@ def measure_bursts(x: np.ndarray, y: np.ndarray, fs: float, seg: dict) -> dict:
         g_pre = med(w_lo, w_hi) if own_pre else rest
         if not np.isfinite(g_pre):
             g_pre = rest
-        pre_vals = g[max(w_lo, 0):w_hi]
-        pre_sd = float(np.nanstd(pre_vals)) if own_pre and np.any(np.isfinite(pre_vals)) else 0.0
+        pre_sd = _detrended_sd(g[max(w_lo, 0):w_hi]) if own_pre else 0.0
         row["gain_pre_db"] = g_pre
 
         # gain during the burst
@@ -585,28 +616,34 @@ def measure_bursts(x: np.ndarray, y: np.ndarray, fs: float, seg: dict) -> dict:
         # look-ahead: only readings the burst cannot touch
         thr = max(0.1, 4.0 * pre_sd)
         if gap_before >= int(0.060 * fs):
+            # The reference is the highest gain in the search range, not gain_pre_db: while the
+            # gain is still recovering from the burst before, it keeps rising until the fall begins.
             i_lo, i_hi = st - guard, st - blind
             seg_g = g[i_lo:i_hi + 1]
-            prefall = g_pre - float(seg_g[-1]) if len(seg_g) and np.isfinite(seg_g[-1]) else 0.0
+            fin = np.isfinite(seg_g)
+            i_top = int(np.nanargmax(seg_g)) if np.any(fin) else 0
+            g_top = float(seg_g[i_top]) if np.any(fin) else g_pre
+            prefall = g_top - float(seg_g[-1]) if len(seg_g) and np.isfinite(seg_g[-1]) else 0.0
+            row["gain_top_db"] = g_top
             row["prefall_db"] = prefall
             look = 0.0
             onset = None
             if prefall > thr:
-                near = np.flatnonzero(~(seg_g < g_pre - thr))
+                near = np.flatnonzero(~(seg_g < g_top - thr))
                 onset = (int(near[-1]) + 1) if len(near) else 0
                 look = (st - (i_lo + onset)) / fs
             row["lookahead_ms"] = 1000.0 * look
             g_floor = g_in if g_in is not None else float(np.nanmin(g[st - blind:en + blind + 1]))
-            depth = g_pre - g_floor
+            depth = g_top - g_floor
             if depth > 0.2:
-                scan = g[i_lo:min(en, st + int(0.050 * fs)) + 1]
+                scan = g[i_lo + i_top:min(en, st + int(0.050 * fs)) + 1]
                 for name, frac in (("fall_t10_ms", 0.1), ("fall_t50_ms", 0.5), ("fall_t90_ms", 0.9)):
-                    j = _first_true(scan <= g_pre - frac * depth)
-                    row[name] = 1000.0 * (st - (i_lo + j)) / fs if j is not None else None
+                    j = _first_true(scan <= g_top - frac * depth)
+                    row[name] = 1000.0 * (st - (i_lo + i_top + j)) / fs if j is not None else None
             if onset is not None and (i_hi - (i_lo + onset)) >= 2 * blind and prefall > 0.2:
                 pts = np.linspace(i_lo + onset, i_hi, 11)
-                vals = np.interp(pts, np.arange(len(g)), np.nan_to_num(g, nan=g_pre))
-                row["fall_shape"] = [round(float((g_pre - v) / prefall), 4) for v in vals]
+                vals = np.interp(pts, np.arange(len(g)), np.nan_to_num(g, nan=g_top))
+                row["fall_shape"] = [round(float((g_top - v) / prefall), 4) for v in vals]
 
         # hold and recovery of the bed
         if gap_after >= int(0.100 * fs):
@@ -626,18 +663,12 @@ def measure_bursts(x: np.ndarray, y: np.ndarray, fs: float, seg: dict) -> dict:
                 if d_end >= 0.1:
                     j = _first_true(dfc < d_end - max(0.1, 4.0 * pre_sd))
                     row["hold_01db_ms"] = 1000.0 * float(t[j]) if j is not None else None
-                for name, lim in (("recover_3db_ms", 3.0), ("recover_1db_ms", 1.0), ("recover_01db_ms", 0.1)):
-                    over = np.flatnonzero(np.nan_to_num(dfc, nan=0.0) > lim)
-                    if len(over) == 0:
-                        row[name] = 0.0
-                    elif over[-1] >= len(dfc) - 2:
-                        row[name] = None
-                    else:
-                        row[name] = 1000.0 * float(t[over[-1] + 1])
+                row.update(_recovery_times(t, dfc))
                 row.update(fit_recovery(t, dfc))
+                windows[k] = (i0, w_end)
         rows.append(row)
 
-    step = max(1, int(round(per / 4.0)))
+    step = max(1, int(round(min(per / 4.0, 0.001 * fs))))
     out = {
         "carrier_hz": f0,
         "time_resolution_ms": dsp.kernel_rise_ms(fs, kernel),
@@ -658,9 +689,15 @@ def measure_bursts(x: np.ndarray, y: np.ndarray, fs: float, seg: dict) -> dict:
             third = (gb - ga) // 3
             gaps.append(med(ga + third, gb - third))
 
-        def pick(r: dict) -> dict:
-            d = {key: r[key] for key in ("deficit_end_db", "hold_01db_ms", "recover_3db_ms", "recover_1db_ms",
-                                         "recover_01db_ms")}
+        def pick(k: int) -> dict:
+            r = rows[k]
+            d = {"deficit_end_db": None, "hold_01db_ms": r["hold_01db_ms"], "recover_3db_ms": None,
+                 "recover_1db_ms": None, "recover_01db_ms": None}
+            if k in windows:
+                i0, i1 = windows[k]
+                dfc = rest - g[i0:i1]
+                d["deficit_end_db"] = float(np.nanmean(dfc[:max(2, blind // 8)]))
+                d.update(_recovery_times((np.arange(i0, i1) - (marks[k]["start"] + marks[k]["length"])) / fs, dfc))
             d["tau_ms"] = r["fit1"]["tau_ms"] if r["fit1"] else None
             d["fit_hold_ms"] = r["fit1"]["hold_ms"] if r["fit1"] else None
             return d
@@ -668,7 +705,7 @@ def measure_bursts(x: np.ndarray, y: np.ndarray, fs: float, seg: dict) -> dict:
         def ratio(p, q):
             return float(p / q) if p is not None and q is not None and q > 0 else None
 
-        at, ai = pick(rows[last]), pick(rows[iso[0]])
+        at, ai = pick(last), pick(iso[0])
         out["dense"] = {
             "train_gr_peak_db": [r["gr_peak_db"] for r in train],
             "train_bed_gain_db": gaps,
@@ -783,6 +820,7 @@ def measure_level_step(x: np.ndarray, y: np.ndarray, fs: float, seg: dict) -> di
       settle_down_ms    the same after the step down, against gain_after_db
       release_tau_ms    one-exponential fit of the gain after the step down (None if the gain
                         does not move), release_fit_err_db its RMS error
+      step_up_ms, step_down_ms   where the two steps are, from the start of the segment
       distortion_before_db, distortion_during_db, distortion_after_db
                         energy of the output that is not a scaled copy of the input, frame
                         by frame: each 10 ms frame gets its own best-fit gain, what is left is
@@ -841,6 +879,7 @@ def measure_level_step(x: np.ndarray, y: np.ndarray, fs: float, seg: dict) -> di
 
     return {
         "source": seg.get("source"),
+        "step_up_ms": 1000.0 * n1 / fs, "step_down_ms": 1000.0 * (n1 + n2) / fs,
         "gain_before_db": g1, "gain_during_db": g2, "gain_after_db": g3,
         "sd_before_db": sd1, "sd_during_db": sd2, "sd_after_db": sd3,
         "settle_up_ms": up, "settle_tol_up_db": tol_up,
@@ -885,6 +924,7 @@ def _quiet_tone(xs: np.ndarray, ys: np.ndarray, fs: float, freq: float, burst_fr
         else:
             rec = 1000.0 * (int(over[-1]) + 1) / fs
         rows.append({
+            "start_ms": 1000.0 * st / fs, "length_ms": 1000.0 * (en - st) / fs,
             "dip_max_db": float(rest - np.nanmin(around)) if np.any(np.isfinite(around)) else None,
             "dip_mean_db": float(rest - np.nanmean(inside)) if np.any(np.isfinite(inside)) else None,
             "recover_1db_ms": rec,
@@ -912,6 +952,7 @@ def _burst_tone_gains(x1: np.ndarray, y1: np.ndarray, fs: float, freq: float, se
         cx = dsp.tone_fit(x1[a:b], fs, [freq])
         cy = dsp.tone_fit(y1[a:b], fs, [freq])
         rows.append({
+            "start_ms": 1000.0 * m["start"] / fs, "length_ms": 1000.0 * m["length"] / fs,
             "gain_db": _f(db(abs(cy[0])) - db(abs(cx[0]))),
             "gain_peak_db": _f(db(dsp.peak(y1[st:en])) - db(dsp.peak(x1[st:en]))),
         })
@@ -936,7 +977,7 @@ def measure_cross_band(x: np.ndarray, y: np.ndarray, fs: float, seg: dict) -> di
         dip_mean_db   how far the tone is under rest_gain_db during a burst (mean over the
                       inner part of each burst, then over bursts); 0 = untouched
         dip_max_db    deepest point from one kernel half-width before a burst to one after
-        bursts        per burst: dip_max_db, dip_mean_db, recover_1db_ms (time after the burst
+        bursts        per burst: start_ms, length_ms, dip_max_db, dip_mean_db, recover_1db_ms (time after the burst
                       end from which the tone stays within 1 dB of rest; None if not before
                       the next burst)
         coupling      dip_mean_db divided by the burst tone's own reduction (dB over dB):

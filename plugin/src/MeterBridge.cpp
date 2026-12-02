@@ -4,51 +4,6 @@
 #include <cmath>
 
 //==============================================================================
-// Loudness meter switch.
-//
-// LUFSMAXX_HAS_LOUDNESS_METER is set by plugin/CMakeLists.txt: 1 once the DSP library contains the
-// lufsmaxx::LoudnessMeter implementation, 0 while it only has the header. LoudnessAdapter below is
-// the only code in the plug-in that touches lufsmaxx::LoudnessMeter, so that is all there is to
-// switch.
-#ifndef LUFSMAXX_HAS_LOUDNESS_METER
- #define LUFSMAXX_HAS_LOUDNESS_METER 0
-#endif
-
-#if LUFSMAXX_HAS_LOUDNESS_METER
- #include "lufsmaxx/Loudness.h"
-#endif
-
-struct MeterBridge::LoudnessAdapter
-{
-   #if LUFSMAXX_HAS_LOUDNESS_METER
-    static constexpr bool available = true;
-
-    void prepare (double sampleRate, int numChannels)               { meter.prepare (sampleRate, numChannels); }
-    void reset()                                                    { meter.reset(); }
-    void process (const float* const* x, int numSamples) noexcept   { meter.process (x, numSamples); }
-
-    Loudness read() const noexcept
-    {
-        Loudness l;
-        l.momentaryLufs  = meter.momentaryLufs();
-        l.shortTermLufs  = meter.shortTermLufs();
-        l.integratedLufs = meter.integratedLufs();
-        l.maxTruePeakDb  = meter.maxTruePeakDb();
-        return l;
-    }
-
-    lufsmaxx::LoudnessMeter meter;
-   #else
-    static constexpr bool available = false;
-
-    void prepare (double, int) {}
-    void reset() {}
-    void process (const float* const*, int) noexcept {}
-    Loudness read() const noexcept                                  { return {}; }
-   #endif
-};
-
-//==============================================================================
 namespace
 {
     constexpr auto relaxed = std::memory_order_relaxed;
@@ -73,9 +28,6 @@ namespace
 }
 
 //==============================================================================
-MeterBridge::MeterBridge() : loudness (std::make_unique<LoudnessAdapter>()) {}
-MeterBridge::~MeterBridge() = default;
-
 void MeterBridge::prepare (double sampleRate, int numChannels)
 {
     const auto rate = sampleRate > 0.0 ? sampleRate : 48000.0;
@@ -83,10 +35,18 @@ void MeterBridge::prepare (double sampleRate, int numChannels)
     sliceLength = std::max (1, (int) std::lround (rate / historyPointsPerSecondTarget));
     historyRate.store ((float) (rate / (double) sliceLength), relaxed);
 
-    loudness->prepare (rate, std::clamp (numChannels, 1, lufsmaxx::kMaxChannels));
-    loudness->reset();
-    loudnessResetRequested.store (false, relaxed);
-    publishLoudness();
+    const auto channels = std::clamp (numChannels, 1, lufsmaxx::kMaxChannels);
+
+    // Exact comparison on purpose: any change at all means new filter coefficients.
+    if (std::abs (rate - preparedRate) > 0.0 || channels != preparedChannels)
+    {
+        preparedRate = rate;
+        preparedChannels = channels;
+
+        loudnessMeter.prepare (rate, channels);   // also resets the measurement
+        loudnessResetRequested.store (false, relaxed);
+        publishLoudness();
+    }
 
     resetLevels();
 }
@@ -123,9 +83,9 @@ void MeterBridge::push (const lufsmaxx::MeterFrame& frame, const float* const* f
 
     // 2. Loudness of the final output.
     if (loudnessResetRequested.exchange (false, std::memory_order_acq_rel))
-        loudness->reset();
+        loudnessMeter.reset();
 
-    loudness->process (finalOutput, numSamples);
+    loudnessMeter.process (finalOutput, numSamples);
     publishLoudness();
 
     // 3. History: one point per slice of `sliceLength` samples. A block that spans several
@@ -170,12 +130,10 @@ void MeterBridge::writeHistoryPoint (const HistoryPoint& point) noexcept
 
 void MeterBridge::publishLoudness() noexcept
 {
-    const auto reading = loudness->read();
-
-    momentary.store (reading.momentaryLufs, relaxed);
-    shortTerm.store (reading.shortTermLufs, relaxed);
-    integrated.store (reading.integratedLufs, relaxed);
-    maxTruePeak.store (reading.maxTruePeakDb, relaxed);
+    momentary.store (loudnessMeter.momentaryLufs(), relaxed);
+    shortTerm.store (loudnessMeter.shortTermLufs(), relaxed);
+    integrated.store (loudnessMeter.integratedLufs(), relaxed);
+    maxTruePeak.store (loudnessMeter.maxTruePeakDb(), relaxed);
 }
 
 //==============================================================================
@@ -207,11 +165,6 @@ bool MeterBridge::readFrame (lufsmaxx::MeterFrame& dest) noexcept
 }
 
 //==============================================================================
-bool MeterBridge::loudnessAvailable() noexcept
-{
-    return LoudnessAdapter::available;
-}
-
 MeterBridge::Loudness MeterBridge::readLoudness() const noexcept
 {
     Loudness l;

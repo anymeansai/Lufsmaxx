@@ -110,7 +110,9 @@ public:
         (or, with singlePrecision, to the same float). */
     static std::string formatNumber (double value, bool singlePrecision);
 
-    /** Deep comparison. Member order does not matter; numbers compare by value. */
+    /** Deep comparison. Member order does not matter; numbers compare by value, so a value made
+        from a float equals the same value read back from text only when the float's shortest text
+        is exact (0.5f yes, 0.1f no: compare the dumps, or the structs, for that). */
     friend bool operator== (const Json& a, const Json& b) noexcept;
     friend bool operator!= (const Json& a, const Json& b) noexcept { return ! (a == b); }
 
