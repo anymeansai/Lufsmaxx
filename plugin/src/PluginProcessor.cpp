@@ -1,35 +1,294 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
+#include <cmath>
+
+//==============================================================================
+// Saved state
+//
+//   <LufsMaxxState formatVersion="1" pluginVersion="0.1.0" editorWidth="..." editorHeight="...">
+//     <PARAM id="gain" value="0.0"/>
+//     ...
+//   </LufsMaxxState>
+//
+// Version history
+//   1  first release.
+//
+// Rules for reading: a parameter that is missing takes its default, an unknown one is ignored, a
+// value outside its range is brought into range. A state without formatVersion, or with a higher
+// one than this build knows, is read by the same rules.
+namespace
+{
+    namespace state_key
+    {
+        constexpr const char* root           = "LufsMaxxState";
+        constexpr const char* formatVersion  = "formatVersion";
+        constexpr const char* pluginVersion  = "pluginVersion";
+        constexpr const char* editorWidth    = "editorWidth";
+        constexpr const char* editorHeight   = "editorHeight";
+
+        // Names the AudioProcessorValueTreeState uses for its children. They are part of every
+        // saved session, so they are fixed.
+        constexpr const char* parameter      = "PARAM";
+        constexpr const char* parameterId    = "id";
+        constexpr const char* parameterValue = "value";
+    }
+
+    constexpr int maxEditorDimension = 0xffff;
+
+    /** Reads a saved number. Values come back from XML as text; anything that is not a plain
+        finite number is rejected. */
+    bool readNumber (const juce::var& saved, float& result)
+    {
+        float value = 0.0f;
+
+        if (saved.isString())
+        {
+            const auto text = saved.toString().trim();
+
+            if (text.isEmpty() || ! text.containsOnly ("0123456789.eE+-"))
+                return false;
+
+            value = text.getFloatValue();
+        }
+        else if (saved.isInt() || saved.isInt64() || saved.isDouble() || saved.isBool())
+        {
+            value = (float) (double) saved;
+        }
+        else
+        {
+            return false;
+        }
+
+        if (! std::isfinite (value))
+            return false;
+
+        result = value;
+        return true;
+    }
+}
+
+//==============================================================================
 LufsMaxxProcessor::LufsMaxxProcessor()
     : AudioProcessor (BusesProperties()
                           .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
-                          .withOutput ("Output", juce::AudioChannelSet::stereo(), true))
+                          .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+      apvts (*this, nullptr, state_key::root, params::createLayout())
 {
+    bypassParameter = apvts.getParameter (params::id::bypass);
+    jassert (bypassParameter != nullptr);
 }
 
-void LufsMaxxProcessor::prepareToPlay (double, int) {}
+LufsMaxxProcessor::~LufsMaxxProcessor() = default;
 
+//==============================================================================
 bool LufsMaxxProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
     const auto& out = layouts.getMainOutputChannelSet();
+
     if (out != juce::AudioChannelSet::mono() && out != juce::AudioChannelSet::stereo())
         return false;
+
     return layouts.getMainInputChannelSet() == out;
 }
 
-void LufsMaxxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void LufsMaxxProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
-    juce::ScopedNoDenormals noDenormals;
-    for (int ch = getTotalNumInputChannels(); ch < getTotalNumOutputChannels(); ++ch)
-        buffer.clear (ch, 0, buffer.getNumSamples());
+    engineChannels = juce::jlimit (1, lufsmaxx::kMaxChannels, getTotalNumOutputChannels());
+    engineMaxBlock = juce::jmax (1, samplesPerBlock);
+
+    engine.prepare (sampleRate, engineChannels, engineMaxBlock);
+    setLatencySamples (engine.latencySamples());
+
+    spareChannel.setSize (1, engineMaxBlock, false, false, true);
+    spareChannel.clear();
+
+    meters.prepare (sampleRate, engineChannels);
 }
 
+void LufsMaxxProcessor::releaseResources()
+{
+    // The engine keeps its buffers: hosts stop and restart processing often, and prepareToPlay
+    // sizes everything again anyway.
+}
+
+void LufsMaxxProcessor::reset()
+{
+    if (engineChannels > 0)
+    {
+        engine.reset();
+        meters.resetLevels();
+    }
+}
+
+juce::AudioProcessorParameter* LufsMaxxProcessor::getBypassParameter() const
+{
+    return bypassParameter;
+}
+
+//==============================================================================
+void LufsMaxxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+{
+    processAudio (buffer, false);
+}
+
+void LufsMaxxProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+{
+    // Only reached in hosts or wrappers that bypass without using the bypass parameter. The
+    // engine's bypass keeps the latency, which the default implementation would not.
+    processAudio (buffer, true);
+}
+
+void LufsMaxxProcessor::processAudio (juce::AudioBuffer<float>& buffer, bool hostBypass) noexcept
+{
+    juce::ScopedNoDenormals noDenormals;
+
+    const int numSamples = buffer.getNumSamples();
+    const int numChannels = buffer.getNumChannels();
+
+    // Output channels that have no input would carry whatever was in the buffer.
+    for (int channel = getTotalNumInputChannels(); channel < numChannels; ++channel)
+        buffer.clear (channel, 0, numSamples);
+
+    if (numSamples <= 0 || numChannels <= 0 || engineChannels <= 0)
+        return;
+
+    lufsmaxx::Settings settings;
+    engineSettings.fill (settings);
+
+    if (hostBypass || ! processingEnabled.load (std::memory_order_relaxed))
+        settings.bypass = true;
+
+    // The engine takes at most the block size it was prepared with; hosts sometimes deliver more
+    // than they announced, so larger blocks are processed in pieces.
+    float* io[lufsmaxx::kMaxChannels] = {};
+
+    for (int offset = 0; offset < numSamples;)
+    {
+        const int count = juce::jmin (engineMaxBlock, numSamples - offset);
+
+        for (int channel = 0; channel < engineChannels; ++channel)
+        {
+            if (channel < numChannels)
+            {
+                io[channel] = buffer.getWritePointer (channel, offset);
+            }
+            else
+            {
+                // Fewer channels than prepared for (a host that changed the layout without
+                // telling us): feed the engine a copy of the first channel and drop the result.
+                spareChannel.copyFrom (0, 0, buffer, 0, offset, count);
+                io[channel] = spareChannel.getWritePointer (0);
+            }
+        }
+
+        engine.process (io, count, settings);
+        meters.push (engine.meters(), io, count);
+
+        offset += count;
+    }
+
+    // More channels than prepared for: never let unprocessed audio through on the extra ones.
+    for (int channel = engineChannels; channel < numChannels; ++channel)
+        buffer.copyFrom (channel, 0, buffer, 0, 0, numSamples);
+}
+
+//==============================================================================
 juce::AudioProcessorEditor* LufsMaxxProcessor::createEditor()
 {
     return new LufsMaxxEditor (*this);
 }
 
+juce::Point<int> LufsMaxxProcessor::getEditorSize() const noexcept
+{
+    const auto packed = editorSize.load (std::memory_order_relaxed);
+    return { (int) (packed >> 16), (int) (packed & 0xffffu) };
+}
+
+void LufsMaxxProcessor::setEditorSize (int width, int height) noexcept
+{
+    if (width <= 0 || height <= 0)
+        return;
+
+    const auto w = (std::uint32_t) juce::jmin (width, maxEditorDimension);
+    const auto h = (std::uint32_t) juce::jmin (height, maxEditorDimension);
+
+    editorSize.store ((w << 16) | h, std::memory_order_relaxed);
+}
+
+//==============================================================================
+void LufsMaxxProcessor::getStateInformation (juce::MemoryBlock& destData)
+{
+    auto state = apvts.copyState();   // a detached copy with the current parameter values
+
+    state.setProperty (state_key::formatVersion, stateFormatVersion, nullptr);
+    state.setProperty (state_key::pluginVersion, JucePlugin_VersionString, nullptr);
+
+    const auto size = getEditorSize();
+
+    if (size.x > 0 && size.y > 0)
+    {
+        state.setProperty (state_key::editorWidth, size.x, nullptr);
+        state.setProperty (state_key::editorHeight, size.y, nullptr);
+    }
+
+    if (const auto xml = state.createXml())
+        copyXmlToBinary (*xml, destData);
+}
+
+void LufsMaxxProcessor::setStateInformation (const void* data, int sizeInBytes)
+{
+    const auto xml = getXmlFromBinary (data, sizeInBytes);
+
+    // Not our data: keep the current settings instead of resetting them.
+    if (xml == nullptr || ! xml->hasTagName (state_key::root))
+        return;
+
+    const auto saved = juce::ValueTree::fromXml (*xml);
+
+    if (! saved.isValid())
+        return;
+
+    // Conversions from older formats go here, keyed on this number (0 = attribute missing).
+    // Version 1 is the first format, so there is nothing to convert yet.
+    [[maybe_unused]] const int savedVersion = saved.getProperty (state_key::formatVersion, 0);
+
+    // Build a complete, clean state: every parameter of this build exactly once, with the saved
+    // value if there is a usable one and the default otherwise. Unknown entries are left out.
+    juce::ValueTree clean (state_key::root);
+
+    for (auto* parameter : getParameters())
+    {
+        auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (parameter);
+
+        if (ranged == nullptr)
+            continue;
+
+        const auto& range = ranged->getNormalisableRange();
+        float value = ranged->convertFrom0to1 (ranged->getDefaultValue());
+
+        const auto entry = saved.getChildWithProperty (state_key::parameterId, ranged->getParameterID());
+
+        if (float savedValue = 0.0f; entry.isValid() && readNumber (entry[state_key::parameterValue], savedValue))
+            value = range.snapToLegalValue (savedValue);
+
+        juce::ValueTree child (state_key::parameter);
+        child.setProperty (state_key::parameterId, ranged->getParameterID(), nullptr);
+        child.setProperty (state_key::parameterValue, value, nullptr);
+        clean.appendChild (child, nullptr);
+    }
+
+    apvts.replaceState (clean);
+
+    // The editor size is optional; a state without one leaves the current size alone.
+    const int width = saved.getProperty (state_key::editorWidth, 0);
+    const int height = saved.getProperty (state_key::editorHeight, 0);
+
+    if (width > 0 && height > 0 && width <= maxEditorDimension && height <= maxEditorDimension)
+        setEditorSize (width, height);
+}
+
+//==============================================================================
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
     return new LufsMaxxProcessor();

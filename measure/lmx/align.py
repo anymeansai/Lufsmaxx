@@ -1,0 +1,232 @@
+"""Delay and polarity of a render against the dry test signal.
+
+The delay is positive when the render is late (the usual case: plug-in latency
+that the host did not compensate). It is measured three times:
+
+  start   cross-correlation of the opening sync impulse and the low-level sweep
+  end     cross-correlation of the closing sync impulse
+  sub     the fraction of a sample left over, from the phase slope of the
+          cross-spectrum (dry against render) around each of the two
+
+A render whose delay differs between start and end was resampled or
+time-stretched and cannot be analysed.
+"""
+from __future__ import annotations
+
+import numpy as np
+from scipy import signal
+
+from . import dsp
+from .io import Manifest
+
+
+def _mono(x: np.ndarray) -> np.ndarray:
+    return x if x.ndim == 1 else np.mean(x, axis=1)
+
+
+def _take(x: np.ndarray, a: int, b: int) -> np.ndarray:
+    """x[a:b] with zeros where the range leaves the array."""
+    out = np.zeros(b - a)
+    lo, hi = max(a, 0), min(b, len(x))
+    if hi > lo:
+        out[lo - a:hi - a] = x[lo:hi]
+    return out
+
+
+def local_delay(dry: np.ndarray, render: np.ndarray, start: int, length: int, lag_lo: int, lag_hi: int) -> dict:
+    """Whole-sample delay of `render` against dry[start:start+length], searched over lags lag_lo..lag_hi.
+
+    Returns the lag with the largest |cross-correlation|, the polarity (sign of the
+    correlation there) and `corr`, the correlation normalised to 0..1 (1 = the
+    render window is a scaled copy of the dry block).
+    """
+    ref = _take(dry, start, start + length)
+    sig = _take(render, start + lag_lo, start + length + lag_hi)
+    c = signal.correlate(sig, ref, mode="valid", method="fft")
+    k = int(np.argmax(np.abs(c)))
+    e_ref = float(np.sum(ref * ref))
+    win = sig[k:k + length]
+    e_sig = float(np.sum(win * win))
+    corr = abs(float(c[k])) / np.sqrt(e_ref * e_sig) if e_ref > 0.0 and e_sig > 0.0 else 0.0
+    return {"lag": lag_lo + k, "polarity": 1 if c[k] >= 0.0 else -1, "corr": float(corr)}
+
+
+def subsample_delay(ref: np.ndarray, sig: np.ndarray, fs: float, f_lo: float = 200.0, f_hi: float | None = None) -> float:
+    """Delay of `sig` against `ref` in samples, for blocks that are already aligned to the nearest sample.
+
+    Fits a straight line through the phase of the cross-spectrum between f_lo and
+    f_hi (default 0.4 fs), weighted by the cross-spectrum magnitude. Exact for a
+    pure delay of up to +-1.2 samples; for anything else it is the weighted mean
+    phase delay.
+    """
+    f_hi = 0.4 * fs if f_hi is None else f_hi
+    n = len(ref)
+    w = signal.windows.hann(n, sym=False)
+    cross = np.fft.rfft(sig * w) * np.conj(np.fft.rfft(ref * w))
+    f = np.fft.rfftfreq(n, 1.0 / fs)
+    sel = (f >= f_lo) & (f <= f_hi)
+    wgt = np.abs(cross[sel])
+    if not np.any(wgt > 0.0):
+        return 0.0
+    ph = np.angle(cross[sel])
+    slope = np.sum(wgt * f[sel] * ph) / np.sum(wgt * f[sel] ** 2)
+    return float(-slope * fs / (2.0 * np.pi))
+
+
+def find_delay(dry: np.ndarray, render: np.ndarray, manifest: Manifest,
+               max_delay_s: float = 2.0, max_advance_s: float = 0.25) -> dict:
+    """Measure the delay and polarity of a render.
+
+    Returns a dict:
+      delay_samples   whole-sample delay used for alignment (from the opening block)
+      delay_ms        the same in milliseconds
+      subsample       fraction of a sample on top of delay_samples (opening block)
+      polarity        +1 or -1
+      polarity_per_channel
+      corr            0..1 quality of the opening match (below 0.5: do not trust the delay)
+      delay_start     delay at the opening sync impulse, samples, with fraction
+      delay_end       delay at the closing sync impulse, samples, with fraction
+      drift_samples   delay_end - delay_start (0 for a clean render)
+      drift_ppm       the same as parts per million of the time between the impulses
+      ok / problems   plain-language list of what is wrong, empty when fine
+    """
+    fs = manifest.fs
+    dm, rm = _mono(dry), _mono(render)
+    impulses = manifest.by_kind("impulse")
+    sweeps = manifest.by_kind("sweep")
+    if impulses:
+        b0 = impulses[0]["start"] - 64
+        b1 = (sweeps[0]["start"] + sweeps[0]["length"]) if sweeps else impulses[0]["start"] + impulses[0]["length"]
+    else:
+        b0, b1 = 0, min(len(dm), 5 * fs)
+    lo, hi = -int(max_advance_s * fs), int(max_delay_s * fs)
+    main = local_delay(dm, rm, b0, b1 - b0, lo, hi)
+    lag, pol = main["lag"], main["polarity"]
+
+    if sweeps:
+        s0, s1 = sweeps[0]["start"], sweeps[0]["start"] + sweeps[0]["length"]
+    else:
+        s0, s1 = b0, b1
+    sub = subsample_delay(_take(dm, s0, s1), pol * _take(rm, s0 + lag, s1 + lag), fs)
+
+    pol_ch = []
+    for ch in range(render.shape[1] if render.ndim == 2 else 1):
+        r = render[:, ch] if render.ndim == 2 else render
+        d = dry[:, min(ch, dry.shape[1] - 1)] if dry.ndim == 2 else dry
+        c = float(np.dot(_take(d, b0, b1), _take(r, b0 + lag, b1 + lag)))
+        pol_ch.append(1 if c >= 0.0 else -1)
+
+    def at_impulse(seg: dict, search: int) -> float:
+        p = seg["start"]
+        loc = local_delay(dm, rm, p - 8, 16, lag - search, lag + search)
+        k = loc["lag"]
+        half = 128
+        ref = _take(dm, p - half, p + half)
+        sig = loc["polarity"] * _take(rm, p - half + k, p + half + k)
+        return k + subsample_delay(ref, sig, fs, f_lo=0.02 * fs)
+
+    problems = []
+    delay_start = delay_end = float(lag) + sub
+    if impulses:
+        delay_start = at_impulse(impulses[0], 256)
+    if len(impulses) > 1:
+        delay_end = at_impulse(impulses[-1], int(0.25 * fs))
+    drift = delay_end - delay_start
+    span = (impulses[-1]["start"] - impulses[0]["start"]) if len(impulses) > 1 else 0
+    if main["corr"] < 0.5:
+        problems.append(f"weak match with the test signal (correlation {main['corr']:.2f}): wrong file, or the opening of the render is missing")
+    if abs(drift) > 0.5:
+        problems.append(f"delay changes by {drift:+.1f} samples between the start and the end: the render was resampled or time-stretched (turn warping off)")
+    if abs(delay_start - lag) > 1.5:
+        problems.append(f"the sync impulse sits {delay_start - lag:+.1f} samples away from the sweep: the render is not a plain delayed copy")
+    if len(set(pol_ch)) > 1:
+        problems.append("one channel is polarity-inverted against the other")
+    return {
+        "delay_samples": int(lag),
+        "delay_ms": 1000.0 * lag / fs,
+        "subsample": float(sub),
+        "polarity": int(pol),
+        "polarity_per_channel": pol_ch,
+        "corr": main["corr"],
+        "delay_start": float(delay_start),
+        "delay_end": float(delay_end),
+        "drift_samples": float(drift),
+        "drift_ppm": float(1e6 * drift / span) if span else 0.0,
+        "ok": not problems,
+        "problems": problems,
+    }
+
+
+def apply_alignment(render: np.ndarray, delay: int, frames: int, polarity: int = 1, channels: int = 2) -> np.ndarray:
+    """The render moved earlier by `delay` samples, cut or zero-padded to `frames`, with polarity undone.
+
+    A mono render is copied to every channel.
+    """
+    r = render if render.ndim == 2 else render[:, None]
+    if r.shape[1] == 1 and channels > 1:
+        r = np.repeat(r, channels, axis=1)
+    out = np.zeros((frames, r.shape[1]))
+    lo, hi = max(delay, 0), min(delay + frames, len(r))
+    if hi > lo:
+        out[lo - delay:hi - delay] = r[lo:hi]
+    return polarity * out
+
+
+def align_render(dry: np.ndarray, render: np.ndarray, manifest: Manifest, **kw) -> tuple[np.ndarray, dict]:
+    """find_delay + apply_alignment: returns (aligned render with the dry file's shape, alignment info)."""
+    info = find_delay(dry, render, manifest, **kw)
+    return apply_alignment(render, info["delay_samples"], len(dry), info["polarity"], dry.shape[1]), info
+
+
+def check_dry(dry: np.ndarray, render: np.ndarray, manifest: Manifest) -> dict:
+    """Is this "dry" render (the track without the limiter) the test signal itself?
+
+    Returns the alignment info of `find_delay` plus:
+      gain_error_db              best-fit gain of the render against the dry file, in dB (0 = unity)
+      gain_error_db_per_channel
+      residual_db                what is left after removing delay, polarity and that gain,
+                                 relative to the dry file (-200 = identical; a clean float
+                                 export is below -120, a 24-bit export about -140)
+      side_match                 +1 normal stereo, -1 channels swapped, 0 summed to mono
+      ok / problems
+    """
+    info = find_delay(dry, render, manifest)
+    y = apply_alignment(render, info["delay_samples"], len(dry), info["polarity"], dry.shape[1])
+    problems = list(info["problems"])
+    gains = []
+    for ch in range(dry.shape[1]):
+        e = float(np.dot(dry[:, ch], dry[:, ch]))
+        gains.append(float(np.dot(dry[:, ch], y[:, ch]) / e) if e > 0.0 else 1.0)
+    e_all = float(np.sum(dry * dry))
+    g_all = float(np.sum(dry * y) / e_all) if e_all > 0.0 else 1.0
+    res = y - g_all * dry
+    residual_db = float(dsp.db10(np.sum(res * res) / max(e_all * g_all * g_all, 1e-30)))
+    side_match = 1.0
+    if dry.shape[1] == 2:
+        sx = dry[:, 0] - dry[:, 1]
+        sy = y[:, 0] - y[:, 1]
+        es = float(np.dot(sx, sx))
+        side_match = float(np.dot(sx, sy) / es / max(abs(g_all), 1e-12)) if es > 0.0 else 1.0
+    gain_db = float(dsp.db(g_all))
+    if info["polarity"] < 0:
+        problems.append("polarity is inverted")
+    if abs(gain_db) > 0.01:
+        problems.append(f"level is off by {gain_db:+.3f} dB: set clip gain, track volume and pan law to unity")
+    if side_match < -0.5:
+        problems.append("left and right are swapped")
+    elif side_match < 0.5:
+        problems.append("the render is (partly) summed to mono")
+    if abs(info["subsample"]) > 0.02 and info["ok"]:
+        problems.append(f"delayed by a fraction of a sample ({info['subsample']:+.3f}): the file was resampled or warped")
+    if residual_db > -80.0 and not problems:
+        problems.append(f"content differs from the test signal (residual {residual_db:.1f} dB): something on the track is processing the audio")
+    out = dict(info)
+    out.update({
+        "gain_error_db": gain_db,
+        "gain_error_db_per_channel": [float(dsp.db(g)) for g in gains],
+        "residual_db": residual_db,
+        "side_match": side_match,
+        "ok": not problems,
+        "problems": problems,
+    })
+    return out
