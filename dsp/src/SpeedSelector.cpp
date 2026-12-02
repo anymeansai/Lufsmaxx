@@ -1,3 +1,20 @@
+// SpeedSelector (docs/DESIGN.md, "SpeedSelector").
+//
+// Two clocks. The full rate fs is what process() is called at and what the index comes out at. The
+// analysis runs at the base rate fb = fs / R, R = rateFactor(fs): the input is low-passed and every
+// R-th sample is taken, and the demand, the candidate banks, the rings, the transforms and the ear
+// model all work on those. The analysis then costs the same per second at 192 kHz as at 48 kHz, and
+// the frame (frameSec at fb) covers the same time at every rate. The ear model's band ends below
+// fb/2 anyway, so nothing it could judge is lost.
+//
+// The transforms of one frame are not all done at the hop boundary where the frame is complete.
+// The frame is handed to K+1 "units" per channel (the input with its mask, then each candidate),
+// spread evenly over the following hop, and its decision is taken at the end of that hop. That
+// costs one hop of latency and turns one large burst of work per hop into small, regular pieces.
+// The rings are 2N long, so the next hop is written without touching the frame being analysed.
+// Which unit runs when depends only on the sample count since reset(), never on the block size, and
+// the decision only takes effect at a hop boundary, so the output stays block-size invariant.
+
 #include "lufsmaxx/SpeedSelector.h"
 
 #include <algorithm>
@@ -13,6 +30,12 @@ namespace {
 
 constexpr int kMinFrame = 256;
 constexpr int kMaxFrame = 16384;
+
+// Guards for the decimation filter, not tunings: whatever decimateBandHz asks for, the transition
+// band keeps at least this share of fb, and the filter at most this many taps.
+constexpr double kMinTransitionShare = 0.05;
+constexpr int kMaxDecimTaps = 2047;
+constexpr double kMaxAttenuationDb = 200.0;
 constexpr int kMaxStyle = 3;
 constexpr float kMaxCharacter = 10.0f;
 
@@ -65,12 +88,40 @@ void SpeedSelector::prepare (double sampleRate, int numChannels, int maxBlockSiz
 
     tuning_ = selector;
     numChannels_ = std::clamp (numChannels, 1, kMaxChannels);
+    factor_ = rateFactor (sampleRate);
+    const double baseRate = sampleRate / factor_;
 
-    const double wanted = limited (static_cast<double> (selector.frameSec) * sampleRate, 1.0, kMaxFrame);
+    const double wanted = limited (static_cast<double> (selector.frameSec) * baseRate, 1.0, kMaxFrame);
     frameSize_ = std::clamp (nextPow2 (roundToInt (wanted)), kMinFrame, kMaxFrame);
     hopSize_ = frameSize_ / 4;
+    fullHop_ = factor_ * hopSize_;
+    ringSize_ = 2 * frameSize_;
 
     const auto channels = static_cast<std::size_t> (numChannels_);
+
+    // Decimation filter, in full-rate samples. Content above fb - band folds back into 0 .. band, so
+    // that is where the stopband starts; between band and fb - band it folds above band. The
+    // transition is centred on fb/2, which is where the -6 dB point goes.
+    decimTaps_.clear();
+    int decimDelay = 0;
+
+    if (factor_ > 1)
+    {
+        const double halfBase = 0.5 / factor_;      // fb/2 in cycles per full-rate sample
+        const double band = limited (static_cast<double> (selector.decimateBandHz) / sampleRate, 0.0,
+                                     halfBase * (1.0 - kMinTransitionShare));
+        const double width = 2.0 * (halfBase - band);
+        const double attenuation = limited (static_cast<double> (selector.decimateAttenuationDb), 0.0, kMaxAttenuationDb);
+
+        int taps = std::min (kaiserLengthEstimate (attenuation, 2.0 * kPiD * width), kMaxDecimTaps);
+        taps |= 1;      // odd: the delay is a whole number of samples
+        decimTaps_.assign (static_cast<std::size_t> (taps), 0.0f);
+        designLowpassKaiser (decimTaps_.data(), taps, halfBase, kaiserBetaForAttenuation (attenuation), 1.0);
+        decimDelay = (taps - 1) / 2;
+    }
+
+    const auto decimSpan = static_cast<std::size_t> (std::max<std::size_t> (1, decimTaps_.size()));
+    decimHistory_.assign (channels * 2 * decimSpan, 0.0f);
 
     bank_.assign (channels, EnvelopeBank {});
     delay_.assign (channels, DelayLine {});
@@ -78,13 +129,14 @@ void SpeedSelector::prepare (double sampleRate, int numChannels, int maxBlockSiz
 
     for (std::size_t c = 0; c < channels; ++c)
     {
-        bank_[c].prepare (sampleRate, family, hopSize_);
-        psycho_[c].prepare (sampleRate, frameSize_, hopSize_, psycho);
+        bank_[c].prepare (baseRate, family, hopSize_);
+        psycho_[c].prepare (baseRate, frameSize_, hopSize_, psycho);
     }
 
     numCandidates_ = bank_[0].count();
     bankLatency_ = bank_[0].latency();
     numBands_ = psycho_[0].numBands();
+    numUnits_ = numChannels_ * (numCandidates_ + 1);
 
     for (auto& d : delay_)
         d.prepare (bankLatency_);
@@ -99,7 +151,7 @@ void SpeedSelector::prepare (double sampleRate, int numChannels, int maxBlockSiz
     const auto rows = static_cast<std::size_t> (numCandidates_ + 1);
     const auto bands = static_cast<std::size_t> (std::max (1, numBands_));
 
-    ring_.assign (channels * rows * n, 0.0f);
+    ring_.assign (channels * rows * static_cast<std::size_t> (ringSize_), 0.0f);
     demand_.assign (channels * hop, 0.0f);
     delayed_.assign (channels * hop, 0.0f);
     frame_.assign (n, 0.0f);
@@ -113,23 +165,26 @@ void SpeedSelector::prepare (double sampleRate, int numChannels, int maxBlockSiz
     ratioSum_.assign (static_cast<std::size_t> (numCandidates_), 0.0);
     score_.assign (static_cast<std::size_t> (numCandidates_), 0.0);
 
-    smoother_.prepare (2 * hopSize_ + 1);
+    smoother_.prepare (2 * fullHop_ + 1);
 
-    // Latency, in input samples, of indexOut behind x:
+    // Latency, in full-rate samples, of indexOut behind x. N, H and Le are base-rate counts, D is
+    // the decimation filter's delay (0 for R = 1).
     //
-    //   The decision taken after sample t (t+1 a multiple of H) analyses ring samples t-N+1 .. t.
-    //   The rings hold the input delayed by Le, so these are input samples t-N+1-Le .. t-Le, and
-    //   the periodic Hann window peaks on frame sample N/2: input sample c = t+1-N/2-Le. That is
-    //   the sample the decision describes.
+    //   Base sample m is taken at full-rate sample mR, from the filter centred on mR - D.
     //
-    //   The decision is held from output sample t+1 = c + Le + N/2 until the next one replaces it
-    //   H samples later: a zero-order hold, each decision standing for the hop that starts at its
-    //   frame centre.
+    //   A hop boundary falls after full-rate sample qRH - 1; base samples 0 .. qH-1 are in by then.
+    //   The frame handed to the units holds base samples qH-N .. qH-1 of the rings, which hold the
+    //   base input delayed by Le, and the periodic Hann window peaks on frame sample N/2: base input
+    //   qH - N/2 - Le, full-rate input c = (qH - N/2 - Le) R - D. That is the sample the decision
+    //   describes.
     //
-    //   The Hann smoother is symmetric with 2H+1 taps, so it delays everything by H more.
+    //   The decision is taken at the next boundary and held from output sample (q+1) RH until the
+    //   next one replaces it RH samples later: a zero-order hold, each decision standing for one hop.
     //
-    //   Together: indexOut[n] describes input sample n - (Le + N/2 + H).
-    latency_ = bankLatency_ + frameSize_ / 2 + hopSize_;
+    //   The Hann smoother is symmetric with 2RH+1 taps, so it delays everything by RH more.
+    //
+    //   Together: indexOut[n] describes input sample n - (R (Le + N/2 + 2H) + D).
+    latency_ = factor_ * (bankLatency_ + frameSize_ / 2 + 2 * hopSize_) + decimDelay;
 
     lowest_ = static_cast<float> (limited (static_cast<double> (selector.indexFloor), 0.0, numCandidates_ - 1));
 
@@ -143,13 +198,22 @@ void SpeedSelector::reset()
     for (auto& p : psycho_) p.reset();
 
     std::fill (ring_.begin(), ring_.end(), 0.0f);
+    std::fill (decimHistory_.begin(), decimHistory_.end(), 0.0f);
+    std::fill (ratioSum_.begin(), ratioSum_.end(), 0.0);
 
     ringPos_ = 0;
     hopCount_ = 0;
+    decimPos_ = 0;
+    decimPhase_ = 0;
     sinceDemand_ = frameSize_;
     held_ = lowest_;
     smoother_.reset (lowest_);
     activeLinked_ = linked_;
+
+    frameStart_ = 0;
+    nextUnit_ = numUnits_;      // nothing to analyse before the first hop has ended
+    pendingLimiting_ = false;
+    energyX_ = 0.0;
 }
 
 int SpeedSelector::latency() const noexcept
@@ -179,17 +243,23 @@ void SpeedSelector::process (const float* const* x, int numSamples, float* index
 
     while (done < numSamples)
     {
+        // The units whose time has come. Their place in the hop is fixed by the sample count, and
+        // whatever they compute only takes effect at the end of the hop.
+        while (nextUnit_ < numUnits_ && unitStart (nextUnit_) <= hopCount_)
+            runUnit (nextUnit_++);
+
         // A new link mode starts with a hop, so every sample of a frame's demand used the same one.
         if (hopCount_ == 0)
             activeLinked_ = linked_;
 
-        const int n = std::min (numSamples - done, hopSize_ - hopCount_);
+        const int stop = nextUnit_ < numUnits_ ? std::min (fullHop_, unitStart (nextUnit_)) : fullHop_;
+        const int n = std::min (numSamples - done, stop - hopCount_);
         runSegment (x, done, n, indexOut + done);
 
         done += n;
         hopCount_ += n;
 
-        if (hopCount_ == hopSize_)
+        if (hopCount_ == fullHop_)
         {
             hopCount_ = 0;
             endOfHop();
@@ -197,23 +267,85 @@ void SpeedSelector::process (const float* const* x, int numSamples, float* index
     }
 }
 
-void SpeedSelector::runSegment (const float* const* x, int offset, int numSamples, float* indexOut) noexcept
+int SpeedSelector::unitStart (int unit) const noexcept
+{
+    return static_cast<int> ((static_cast<long long> (unit) * fullHop_) / numUnits_);
+}
+
+int SpeedSelector::decimate (const float* const* x, int offset, int numSamples) noexcept
 {
     const int numCh = numChannels_;
-    const int numK = numCandidates_;
     const std::ptrdiff_t hop = hopSize_;
-    const std::ptrdiff_t n = frameSize_;
-    const int wrap = frameSize_ - 1;
 
-    // ---- Input and demand ------------------------------------------------------------------
+    if (factor_ == 1)
+    {
+        for (int c = 0; c < numCh; ++c)
+        {
+            const float* in = x[c] + offset;
+            float* dst = delayed_.data() + c * hop;
+
+            for (int i = 0; i < numSamples; ++i)
+                dst[i] = sanitise (in[i]);
+        }
+
+        return numSamples;
+    }
+
+    // Every input goes into the history twice, taps apart, so the last `taps` inputs always sit in
+    // one run starting at pos + 1, oldest first. A base sample is taken on phase 0.
+    const int taps = static_cast<int> (decimTaps_.size());
+    const float* const h = decimTaps_.data();
+    int taken = 0, pos = decimPos_, phase = decimPhase_;
+
     for (int c = 0; c < numCh; ++c)
     {
         const float* in = x[c] + offset;
         float* dst = delayed_.data() + c * hop;
+        float* history = decimHistory_.data() + static_cast<std::ptrdiff_t> (c) * 2 * taps;
+        pos = decimPos_;
+        phase = decimPhase_;
+        taken = 0;
 
         for (int i = 0; i < numSamples; ++i)
-            dst[i] = sanitise (in[i]);
+        {
+            const float v = sanitise (in[i]);
+            history[pos] = v;
+            history[pos + taps] = v;
+
+            if (phase == 0)
+            {
+                const float* const window = history + pos + 1;
+                float acc = 0.0f;
+                for (int j = 0; j < taps; ++j)
+                    acc += h[j] * window[j];
+
+                dst[taken++] = acc;
+            }
+
+            if (++pos == taps)
+                pos = 0;
+
+            if (++phase == factor_)
+                phase = 0;
+        }
     }
+
+    decimPos_ = pos;
+    decimPhase_ = phase;
+    return taken;
+}
+
+void SpeedSelector::runSegment (const float* const* x, int offset, int fullSamples, float* indexOut) noexcept
+{
+    const int numCh = numChannels_;
+    const int numK = numCandidates_;
+    const std::ptrdiff_t hop = hopSize_;
+    const std::ptrdiff_t n = ringSize_;
+    const int wrap = ringSize_ - 1;
+
+    // ---- Base-rate input and demand -----------------------------------------------------------
+    // A segment never crosses a hop boundary, and a hop takes exactly H base samples.
+    const int numSamples = decimate (x, offset, fullSamples);
 
     int lastDemand = -1;
 
@@ -248,7 +380,7 @@ void SpeedSelector::runSegment (const float* const* x, int offset, int numSample
     sinceDemand_ = lastDemand >= 0 ? numSamples - 1 - lastDemand : std::min (sinceDemand_ + numSamples, frameSize_);
 
     // ---- Candidates, delayed audio and their products into the rings ------------------------
-    for (int c = 0; c < numCh; ++c)
+    for (int c = 0; c < numCh && numSamples > 0; ++c)
     {
         auto& bank = bank_[static_cast<std::size_t> (c)];
         float* audio = delayed_.data() + c * hop;
@@ -276,27 +408,27 @@ void SpeedSelector::runSegment (const float* const* x, int offset, int numSample
 
     ringPos_ = (ringPos_ + numSamples) & wrap;
 
-    // ---- Index out: the decision in force, smoothed ------------------------------------------
-    std::fill_n (indexOut, numSamples, held_);
-    smoother_.process (indexOut, indexOut, numSamples);
+    // ---- Index out, at the full rate: the decision in force, smoothed --------------------------
+    std::fill_n (indexOut, fullSamples, held_);
+    smoother_.process (indexOut, indexOut, fullSamples);
 
     // The smoother mixes values that are all in range; this only catches its last-bit rounding.
     const auto top = static_cast<double> (numK - 1);
 
-    for (int i = 0; i < numSamples; ++i)
+    for (int i = 0; i < fullSamples; ++i)
         indexOut[i] = static_cast<float> (limited (static_cast<double> (indexOut[i]), lowest_, top));
 }
 
 double SpeedSelector::transformRow (const float* row, float* re, float* im) noexcept
 {
     const int n = frameSize_;
-    const int wrap = n - 1;
+    const int wrap = ringSize_ - 1;
     const float* w = window_.data();
     float* frame = frame_.data();
 
-    // ringPos_ is the oldest sample: the frame runs from there round to the newest.
+    // The pending frame runs from frameStart_ round to its newest sample.
     for (int i = 0; i < n; ++i)
-        frame[i] = row[(ringPos_ + i) & wrap] * w[i];
+        frame[i] = row[(frameStart_ + i) & wrap] * w[i];
 
     fft_.forward (frame, re, im);
 
@@ -310,64 +442,74 @@ double SpeedSelector::transformRow (const float* row, float* re, float* im) noex
 
 void SpeedSelector::endOfHop() noexcept
 {
-    // Nothing to limit in the whole frame: every candidate is the plain input and there is nothing
-    // to choose between, so the decision in force stays.
-    const bool limiting = sinceDemand_ < frameSize_;
+    // Every unit starts inside the hop, so they have all run by now; this only makes sure of it.
+    while (nextUnit_ < numUnits_)
+        runUnit (nextUnit_++);
 
-    const int numK = numCandidates_;
-    const int bins = frameSize_ / 2 + 1;
-    const std::ptrdiff_t n = frameSize_;
+    // The frame analysed during the hop that just ended. Nothing limited in it: every candidate
+    // was the plain input and there was nothing to choose between, so the decision in force stays.
+    if (pendingLimiting_)
+        held_ = decide();
 
+    // The frame that ends here goes to the units of the next hop.
+    frameStart_ = (ringPos_ - frameSize_) & (ringSize_ - 1);
+    pendingLimiting_ = sinceDemand_ < frameSize_;
     std::fill (ratioSum_.begin(), ratioSum_.end(), 0.0);
+    nextUnit_ = 0;
+}
 
-    for (int c = 0; c < numChannels_; ++c)
+void SpeedSelector::runUnit (int unit) noexcept
+{
+    const int rowsPerChannel = numCandidates_ + 1;
+    const int c = unit / rowsPerChannel;
+    const int row = unit % rowsPerChannel;
+    const int bins = frameSize_ / 2 + 1;
+    const float* rows = ring_.data() + static_cast<std::ptrdiff_t> (c) * rowsPerChannel * ringSize_;
+    auto& psycho = psycho_[static_cast<std::size_t> (c)];
+
+    if (row == 0)
     {
-        const float* rows = ring_.data() + c * (numK + 1) * n;
-        auto& psycho = psycho_[static_cast<std::size_t> (c)];
-
         // The ear model runs on every hop, not only while limiting: its forward masking and
         // smoothing are timed in frames, and skipped frames would leave stale masking behind.
-        const double energyX = transformRow (rows, xRe_.data(), xIm_.data());
+        // The channel's candidate units follow this one directly, so xRe_, xIm_, energyX_ and
+        // mask_ hold this channel's input until they are done.
+        energyX_ = transformRow (rows, xRe_.data(), xIm_.data());
 
         for (int b = 0; b < bins; ++b)
             power_[static_cast<std::size_t> (b)] = xRe_[static_cast<std::size_t> (b)] * xRe_[static_cast<std::size_t> (b)]
                                                  + xIm_[static_cast<std::size_t> (b)] * xIm_[static_cast<std::size_t> (b)];
 
         psycho.maskingThreshold (power_.data(), mask_.data());
-
-        if (! limiting)
-            continue;
-
-        for (int k = 0; k < numK; ++k)
-        {
-            const double energyY = transformRow (rows + (k + 1) * n, yRe_.data(), yIm_.data());
-
-            // Level-match the candidate to the input first: a plain change of level is what the
-            // limiter is for and is not distortion.
-            const auto match = static_cast<float> (std::sqrt ((energyX + kEnergyGuard) / (energyY + kEnergyGuard)));
-
-            for (int b = 0; b < bins; ++b)
-            {
-                const auto s = static_cast<std::size_t> (b);
-                const float dr = xRe_[s] - match * yRe_[s];
-                const float di = xIm_[s] - match * yIm_[s];
-                power_[s] = dr * dr + di * di;
-            }
-
-            psycho.groupToBands (power_.data(), bands_.data());
-
-            double sum = 0.0;
-
-            for (int b = 0; b < numBands_; ++b)
-                sum += static_cast<double> (bands_[static_cast<std::size_t> (b)])
-                     / static_cast<double> (std::max (mask_[static_cast<std::size_t> (b)], kMinMask));
-
-            ratioSum_[static_cast<std::size_t> (k)] += sum;
-        }
+        return;
     }
 
-    if (limiting)
-        held_ = decide();
+    if (! pendingLimiting_)
+        return;
+
+    const int k = row - 1;
+    const double energyY = transformRow (rows + static_cast<std::ptrdiff_t> (row) * ringSize_, yRe_.data(), yIm_.data());
+
+    // Level-match the candidate to the input first: a plain change of level is what the
+    // limiter is for and is not distortion.
+    const auto match = static_cast<float> (std::sqrt ((energyX_ + kEnergyGuard) / (energyY + kEnergyGuard)));
+
+    for (int b = 0; b < bins; ++b)
+    {
+        const auto s = static_cast<std::size_t> (b);
+        const float dr = xRe_[s] - match * yRe_[s];
+        const float di = xIm_[s] - match * yIm_[s];
+        power_[s] = dr * dr + di * di;
+    }
+
+    psycho.groupToBands (power_.data(), bands_.data());
+
+    double sum = 0.0;
+
+    for (int b = 0; b < numBands_; ++b)
+        sum += static_cast<double> (bands_[static_cast<std::size_t> (b)])
+             / static_cast<double> (std::max (mask_[static_cast<std::size_t> (b)], kMinMask));
+
+    ratioSum_[static_cast<std::size_t> (k)] += sum;
 }
 
 float SpeedSelector::decide() noexcept

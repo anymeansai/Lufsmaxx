@@ -1,15 +1,16 @@
 // The engine (docs/DESIGN.md, "Limiter"). Per chunk of at most maxBlock samples:
 //
 //   in --+--> x gain --> DcBlocker --> Lift --> SoftClip --> MultibandStage --> CatchLimiter = y --+
-//        |                (if on)                                                               |
+//        |              (faded in/out)                                                          |
 //        +--> dry delay (latency) ------------------------------------------------------- dry --+
 //
 //   normal = y * output gain
 //   delta  = y / gain - dry          (the gain the sample went in with, delayed with it)
 //   out    = normal or delta, then crossfaded towards dry while Bypass is on
 //
-// Gain and Output are one-pole smoothed and start at their targets after a reset. Bypass and Delta
-// fade linearly over bypassFadeSec. The stages keep running while bypassed, so switching back finds
+// Gain and Output are one-pole smoothed and start at their targets after a reset. Bypass, Delta and
+// the DC filter fade linearly over bypassFadeSec. The DC blocker always runs and only its subtraction
+// is faded, so switching it removes or restores the offset gradually instead of in one step. The stages keep running while bypassed, so switching back finds
 // them exactly where uninterrupted processing would be. Every stage has a fixed latency, so the sum
 // is fixed too, and the dry path and the delayed gain meet the processed signal sample for sample.
 
@@ -85,7 +86,8 @@ constexpr int kInverseRow = kGainRow + 1;           // 1 / gain, late by the lat
 constexpr int kOutputRow = kInverseRow + 1;         // smoothed output gain
 constexpr int kDeltaWeightRow = kOutputRow + 1;     // 0 normal .. 1 delta
 constexpr int kBypassWeightRow = kDeltaWeightRow + 1;   // 0 processed .. 1 dry
-constexpr int kNumRows = kBypassWeightRow + 1;
+constexpr int kDcWeightRow = kBypassWeightRow + 1;  // 0 DC kept .. 1 DC removed
+constexpr int kNumRows = kDcWeightRow + 1;
 
 } // namespace
 
@@ -117,6 +119,7 @@ struct Limiter::Impl
     double output = 1.0;            ///< smoothed linear Output
     int deltaPos = 0;               ///< 0 .. fadeLength
     int bypassPos = 0;              ///< 0 .. fadeLength
+    int dcPos = 0;                  ///< 0 .. fadeLength
 
     /** Meter values gathered over the chunks of one process() call. */
     struct Gathered
@@ -144,6 +147,7 @@ void Limiter::Impl::processChunk (float* const* io, int offset, int n, const Set
     float* const outputRow = rows + kOutputRow * stride;
     float* const deltaWeight = rows + kDeltaWeightRow * stride;
     float* const bypassWeight = rows + kBypassWeightRow * stride;
+    float* const dcWeight = rows + kDcWeightRow * stride;
 
     float* audio[kMaxChannels] = {};
     for (int ch = 0; ch < numCh; ++ch)
@@ -164,8 +168,10 @@ void Limiter::Impl::processChunk (float* const* io, int offset, int n, const Set
 
         deltaPos = stepFade (deltaPos, s.delta, fadeLength);
         bypassPos = stepFade (bypassPos, s.bypass, fadeLength);
+        dcPos = stepFade (dcPos, s.dcFilter, fadeLength);
         deltaWeight[i] = static_cast<float> (deltaPos) / fade;
         bypassWeight[i] = static_cast<float> (bypassPos) / fade;
+        dcWeight[i] = static_cast<float> (dcPos) / fade;
     }
 
     // The inverse gain travels with the audio, so Delta divides each sample by the gain it went in
@@ -191,10 +197,9 @@ void Limiter::Impl::processChunk (float* const* io, int offset, int n, const Set
     }
 
     // ---- The stages, in place -------------------------------------------------------------------------
-    if (s.dcFilter)
-        dc.process (audio, n);
-    else
-        dc.reset();     // switched on again later, it starts from rest
+    // The blocker tracks the offset even while it is off; the weight decides how much of it is taken
+    // away. Settled off, the weight is exactly 0 and the audio passes bit for bit.
+    dc.process (audio, n, dcWeight);
 
     lift.process (audio, n);
     softClip.process (audio, n);
@@ -314,6 +319,7 @@ void Limiter::process (float* const* io, int numSamples, const Settings& setting
         m.output = static_cast<double> (dbToLin (s.outputDb));
         m.deltaPos = s.delta ? m.fadeLength : 0;
         m.bypassPos = s.bypass ? m.fadeLength : 0;
+        m.dcPos = s.dcFilter ? m.fadeLength : 0;
         m.primed = true;
     }
 

@@ -40,7 +40,7 @@ public:
     /** Total delay in samples. Fixed for a given sample rate; independent of settings. */
     int latencySamples() const noexcept;
 
-    /** In place. numSamples <= maxBlockSize. Real-time safe. */
+    /** In place. Any numSamples >= 0; calls longer than maxBlockSize are processed in pieces. Real-time safe. */
     void process (float* const* io, int numSamples, const Settings& settings) noexcept;
 
     const MeterFrame& meters() const noexcept;

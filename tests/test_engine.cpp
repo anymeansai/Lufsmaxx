@@ -200,12 +200,12 @@ int latencyAt (double fs)
     return lim.latencySamples();
 }
 
-/** Reference true peak: the largest magnitude of x interpolated 4x with a Hann-windowed sinc of 64 taps
-    per phase, in double precision. Much longer than the engine's own detector. */
-double truePeak4x (const std::vector<float>& x)
+/** Reference true peak: the largest magnitude of x interpolated 8x with a Hann-windowed sinc of 64 taps
+    per phase, in double precision. 4x would read peaks near Nyquist low by up to ~0.7 dB. */
+double truePeak8x (const std::vector<float>& x)
 {
     constexpr int kHalf = 32;
-    constexpr int kOver = 4;
+    constexpr int kOver = 8;
     double h[kOver][2 * kHalf] = {};
     for (int p = 1; p < kOver; ++p)
         for (int k = -kHalf + 1; k <= kHalf; ++k)
@@ -299,38 +299,100 @@ void testCeiling()
     }
 }
 
-/** With True Peak on, the reference true peak stays within 0.3 dB of the Output level. That takes a
-    catch detector long enough to see the whole band at 48 kHz (64 taps per phase); the default tuning
-    (12 taps) cannot see the top of the band, so its result is printed, not checked. */
+/** With True Peak on and the default tuning, the reference true peak (8x) stays within 0.3 dB of the
+    Output level, at 44.1 and 48 kHz, where the top of the band is closest to Nyquist. The old default
+    (4x, 12 taps per phase) let a drum loop through 1.9 dB over. */
 void testTruePeak()
 {
-    const double fs = 48000.0;
-    const Signal material[] = { noiseSignal (fs, 2, 1.0, 10.0f, 31), tones (fs, 2, 1.0, 6.0), drumLoop (fs, 2, 1.0, 10.0, 9) };
     const char* const names[] = { "noise +20 dB", "tones +6 dB", "drum loop +10 dB" };
+    double worstDb[3] = { -100.0, -100.0, -100.0 };
 
     Settings plain;
     plain.truePeak = true;
-    plain.outputDb = -0.1f;
+    plain.outputDb = -1.0f;
     Settings full = everythingOn();
     full.gainDb = 12.0f;
 
-    Tuning longFilter;
-    longFilter.catchLimiter.truePeak.tapsPerPhase = 64;
-
-    for (int m = 0; m < 3; ++m)
+    for (const double fs : { 44100.0, 48000.0 })
     {
-        double worstDb[2] = { -100.0, -100.0 };     // long filter, default tuning
-        for (const Settings& s : { plain, full })
-            for (int k = 0; k < 2; ++k)
+        const Signal material[] = { noiseSignal (fs, 2, 1.0, 10.0f, 31), tones (fs, 2, 1.0, 6.0), drumLoop (fs, 2, 1.0, 10.0, 9) };
+        for (int m = 0; m < 3; ++m)
+            for (const Settings& s : { plain, full })
             {
-                const Signal out = render (fs, material[m], s, 0, nullptr, k == 0 ? longFilter : Tuning {});
-                const double overDb = testutil::toDb (std::max (truePeak4x (out[0]), truePeak4x (out[1])) / level (s));
-                if (k == 0)
-                    CHECK_MSG (overDb <= 0.3, "%s: true peak %.3f dB over the output level", names[m], overDb);
-                worstDb[k] = std::max (worstDb[k], overDb);
+                const Signal out = render (fs, material[m], s);
+                const double overDb = testutil::toDb (std::max (truePeak8x (out[0]), truePeak8x (out[1])) / level (s));
+                CHECK_MSG (overDb <= 0.3, "%s at %.0f Hz: true peak %.3f dB over the output level", names[m], fs, overDb);
+                worstDb[m] = std::max (worstDb[m], overDb);
             }
-        std::printf ("true peak, %s: worst %.3f dB re the output level (default tuning: %.3f dB)\n", names[m], worstDb[0], worstDb[1]);
     }
+
+    std::printf ("true peak, default tuning, worst re the output level: noise %.3f dB, tones %.3f dB, drum loop %.3f dB\n",
+                 worstDb[0], worstDb[1], worstDb[2]);
+}
+
+/** The multiband stage holds the ceiling itself, so the catch limiter is left (next to) nothing even
+    on a drum loop driven 20 dB in with Punch 200 % and part-linked channels. */
+void testCatchIdle()
+{
+    for (const double fs : { 44100.0, 48000.0 })
+    {
+        const Signal in = drumLoop (fs, 2, 2.0, 0.0, 7);
+        Settings s;
+        s.gainDb = 20.0f;
+        s.outputDb = 0.0f;
+        s.punchOn = true;
+        s.punch = 2.0f;
+        s.stereoIndTransient = 0.6f;
+
+        Limiter lim;
+        lim.prepare (fs, 2, kMaxBlock);
+        Signal x = in;
+        float catchDb = 0.0f, bandDb = 0.0f;
+        testutil::forRandomBlocks (length (x), kMaxBlock, 12, [&] (int offset, int n)
+        {
+            processRange (lim, x, offset, offset + n, s, 0);
+            catchDb = std::max (catchDb, lim.meters().catchReductionDb);
+            for (int b = 0; b < kNumBands; ++b)
+                bandDb = std::max (bandDb, lim.meters().bandReductionDb[b]);
+        });
+        CHECK_MSG (catchDb <= 0.001f && bandDb > 10.0f, "%.0f Hz: catch reduction up to %.4f dB, band reduction %.2f dB",
+                   fs, static_cast<double> (catchDb), static_cast<double> (bandDb));
+    }
+}
+
+/** Switching the DC filter on or off fades the offset in or out: no step in the output. A 100 Hz tone
+    with a DC offset, the filter switched at two moments; the largest sample-to-sample change stays
+    near the tone's own (a hard switch jumped by the whole offset, 0.05). */
+void testDcSwitch()
+{
+    const double fs = 48000.0;
+    Signal in = zeros (2, toSamples (1.6, fs));
+    for (auto& ch : in)
+    {
+        addSine (ch, 100.0, fs, 0.3f);
+        for (auto& v : ch) v += 0.05f;
+    }
+
+    Settings s;
+    s.outputDb = 0.0f;
+    const int offAt = toSamples (0.6, fs) + 13, onAt = toSamples (1.1, fs) + 7;
+
+    Limiter lim;
+    lim.prepare (fs, 2, kMaxBlock);
+    Signal x = in;
+    s.dcFilter = true;
+    processRange (lim, x, 0, offAt, s, 3);
+    s.dcFilter = false;
+    processRange (lim, x, offAt, onAt, s, 4);
+    s.dcFilter = true;
+    processRange (lim, x, onAt, length (x), s, 5);
+
+    const double toneStep = 0.3 * kTwoPi * 100.0 / fs;     // largest change of the tone alone
+    double largest = 0.0;
+    for (const auto& ch : x)
+        for (int i = latencyAt (fs) + toSamples (0.1, fs); i < length (x); ++i)
+            largest = std::max (largest, static_cast<double> (std::abs (at (ch, i) - at (ch, i - 1))));
+    CHECK_MSG (largest <= 1.2 * toneStep, "DC filter switch: step %.5f, the tone alone moves %.5f", largest, toneStep);
 }
 
 /** Gain 0, every option off, quiet material: the output is the input, delayed and scaled by Output. */
@@ -550,9 +612,13 @@ void testExtremes()
 }
 
 /** Real-time factor, stereo, every option on: the best of three passes, so that a busy machine does not
-    decide the result. Only an optimised build is held to the 10x minimum. */
+    decide the result. Then the worst single call at 192 kHz in 128-sample blocks, as a share of the
+    block's duration, each block timed as the best of three identical runs: work that bunches up in
+    one call (the selector used to do a whole hop of transforms at once) makes a host drop out even
+    when the average is low. Only an optimised build is held to the 10x minimum and the 0.5 peak. */
 void testCpu()
 {
+    using Clock = std::chrono::steady_clock;
     double factor[2] = {};
     const double rates[2] = { 48000.0, 192000.0 };
     for (int k = 0; k < 2; ++k)
@@ -564,15 +630,38 @@ void testCpu()
         for (int pass = 0; pass < 3; ++pass)
         {
             Signal x = in;
-            const auto start = std::chrono::steady_clock::now();
+            const auto start = Clock::now();
             for (int pos = 0; pos < length (x); pos += kMaxBlock)
                 processRange (lim, x, pos, std::min (length (x), pos + kMaxBlock), everythingOn(), 0);
-            factor[k] = std::max (factor[k], seconds / std::chrono::duration<double> (std::chrono::steady_clock::now() - start).count());
+            factor[k] = std::max (factor[k], seconds / std::chrono::duration<double> (Clock::now() - start).count());
         }
     }
-    std::printf ("timing: stereo, every option on: %.1fx real time at 48 kHz, %.1fx at 192 kHz\n", factor[0], factor[1]);
+
+    const double fs = 192000.0;
+    const int block = 128;
+    const Signal in = noiseSignal (fs, 2, 1.0, 3.0f, 81);
+    const int blocks = length (in) / block;
+    std::vector<double> best (static_cast<size_t> (blocks), 1.0e9);
+    for (int pass = 0; pass < 3; ++pass)
+    {
+        Limiter lim;
+        lim.prepare (fs, 2, block);
+        Signal x = in;
+        for (int b = 0; b < blocks; ++b)
+        {
+            float* io[2] = { x[0].data() + b * block, x[1].data() + b * block };
+            const auto start = Clock::now();
+            lim.process (io, block, everythingOn());
+            best[static_cast<size_t> (b)] = std::min (best[static_cast<size_t> (b)], std::chrono::duration<double> (Clock::now() - start).count());
+        }
+    }
+    const double peakLoad = *std::max_element (best.begin(), best.end()) * fs / block;
+
+    std::printf ("timing: stereo, every option on: %.1fx real time at 48 kHz, %.1fx at 192 kHz; worst 128-sample call at 192 kHz %.2f of real time\n",
+                 factor[0], factor[1], peakLoad);
 #ifdef NDEBUG
     CHECK_MSG (factor[0] >= 10.0, "only %.1fx real time at 48 kHz", factor[0]);
+    CHECK_MSG (peakLoad < 0.5, "a 128-sample call at 192 kHz takes %.2f of real time", peakLoad);
 #endif
 }
 
@@ -584,6 +673,8 @@ int main()
     testTransparency();
     testCeiling();
     testTruePeak();
+    testCatchIdle();
+    testDcSwitch();
     testBypass();
     testDelta();
     testBlocks();

@@ -71,10 +71,13 @@ private:
     //                |      +-> band sum -> TruePeakDetector -> ceiling                (per band and channel)
     //                +-> TransientDetector -> [Lx + Lt] -> StereoLinker weight
     //
-    //   Bands, late by Lt + demand delay + Le, times the gains, summed -> out.
+    //   Bands, late by Lt + demand delay + Le, times the gains -> repair allocation -> summed -> out.
     //
     // The second allocation (stereo only) runs on the bands as the linked demands leave them and adds
-    // what linking took outside the ceiling. Only one of the index delay and the demand delay is ever
+    // what linking took outside the ceiling. The repair allocation runs on the bands as the blended
+    // gains leave them: the envelopes also lower bands that pulled the sum back, which can push the
+    // sum past the ceiling again, and the repair takes that back out per sample, in the bands that
+    // push. The ceiling travels to it through ceilingDelay_. Only one of the index delay and the demand delay is ever
     // non-zero: whichever path is ready first waits for the other.
 
     /** One chunk of at most maxBlock_ samples, starting at `offset`. */
@@ -94,6 +97,7 @@ private:
     DelayLine bandAlign_[kNumBands][kMaxChannels];  ///< bands for the allocator, late by the detector's latency
     DelayLine demandDelay_[kNumBands][kMaxChannels];///< demand, late by the index path's lead (often 0 the other way)
     DelayLine bandDelay_[kNumBands][kMaxChannels];  ///< bands, late by demand delay + Le, to meet their gains
+    DelayLine ceilingDelay_[kMaxChannels];      ///< 1 - ceiling, late by demand delay + Le, for the repair (zeros = ceiling 1)
     DelayLine indexDelay_;                      ///< index, late by the band path's lead
     DelayLine weightDelay_;                     ///< transient weight, late by Lx + Lt, to meet the demand
     std::vector<EnvelopeBank> banks_;           ///< [band * numChannels_ + channel]

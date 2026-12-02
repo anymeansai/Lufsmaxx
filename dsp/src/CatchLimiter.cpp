@@ -20,6 +20,10 @@ constexpr int kMinOversample = 2;
 constexpr int kMidOversample = 4;
 constexpr int kMaxOversample = 8;
 
+/** Lanes of one coefficient row: at least kMaxOversample - 1 phases, padded to a vector-friendly width. */
+constexpr int kLanes = 8;
+static_assert (kLanes >= kMaxOversample - 1);
+
 /** Limits of tapsPerPhase. The count must be even, so that the filter's delay is a whole number of
     input samples; the upper limit only keeps a nonsense tuning file from building a huge filter. */
 constexpr int kMinTapsPerPhase = 2;
@@ -85,10 +89,10 @@ void TruePeakDetector::prepare (double /*sampleRate*/, const TruePeakTuning& tun
 
     // The point p/oversample of the way from x[n-L-1] to x[n-L] is sum_j h[O*j + p] * x[n-1-j],
     // j = 0 .. taps-1. Stored oldest sample first: tap i meets x[n-taps+i], which is j = taps-1-i.
-    coeffs_.assign (static_cast<std::size_t> (phases_) * static_cast<std::size_t> (taps_), 0.0f);
+    coeffs_.assign (static_cast<std::size_t> (kLanes) * static_cast<std::size_t> (taps_), 0.0f);
     for (int p = 1; p <= phases_; ++p)
         for (int i = 0; i < taps_; ++i)
-            coeffs_[static_cast<std::size_t> ((p - 1) * taps_ + i)] = prototype[static_cast<std::size_t> (oversample * (taps_ - 1 - i) + p)];
+            coeffs_[static_cast<std::size_t> (i * kLanes + p - 1)] = prototype[static_cast<std::size_t> (oversample * (taps_ - 1 - i) + p)];
 
     history_.assign (2 * static_cast<std::size_t> (span_), 0.0f);
     reset();
@@ -134,15 +138,25 @@ void TruePeakDetector::process (const float* x, float* peakOut, int numSamples) 
         // below it whatever the filter's ripple does.
         float peak = std::abs (window[newest - latency_]);
 
-        for (int p = 0; p < phases_; ++p)
+        // Every lane sums its own point; unused lanes stay at zero. Even and odd taps go to separate
+        // sums (taps_ is even), which halves the chain of dependent additions and keeps the loop in a
+        // form compilers vectorise at every optimisation level.
+        float even[kLanes] = {};
+        float odd[kLanes] = {};
+        for (int j = 0; j < taps_; j += 2)
         {
-            const float* const c = coeffs + p * taps_;
-            float acc = 0.0f;
-            for (int j = 0; j < taps_; ++j)
-                acc += c[j] * window[j];
-
-            peak = std::max (peak, std::abs (acc));
+            const float* const c = coeffs + j * kLanes;
+            const float w0 = window[j];
+            const float w1 = window[j + 1];
+            for (int p = 0; p < kLanes; ++p)
+            {
+                even[p] += c[p] * w0;
+                odd[p] += c[kLanes + p] * w1;
+            }
         }
+
+        for (int p = 0; p < phases_; ++p)
+            peak = std::max (peak, std::abs (even[p] + odd[p]));
 
         peakOut[i] = peak;
 

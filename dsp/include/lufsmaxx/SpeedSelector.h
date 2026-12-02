@@ -13,7 +13,7 @@ namespace lufsmaxx {
 
 struct SelectorTuning
 {
-    float frameSec = 0.04f;             ///< analysis frame: smallest power of two >= frameSec*fs; hop = frame/4
+    float frameSec = 0.04f;             ///< analysis frame: smallest power of two >= frameSec*fb (fb = fs / rateFactor(fs)); hop = frame/4
 
     float toleranceDbAtZero = 6.0f;     ///< tolerated noise-to-mask ratio (dB) at Character 0
     float toleranceDbPerUnit = -2.0f;   ///< change of that tolerance per Character unit
@@ -26,17 +26,27 @@ struct SelectorTuning
     float capPerCharacter[4] = { 0.0f, 0.04f, 0.04f, 0.02f };
     float capSlope = 0.5f;
 
+    /** Above 50 kHz the analysis runs at fb = fs / rateFactor(fs) (44.1 or 48 kHz). The decimation
+        filter keeps 0 .. decimateBandHz free of aliases (folded content may land between there and
+        fb/2, where the ear model gives it little weight) and attenuates the rest by this much. */
+    float decimateBandHz = 20000.0f;
+    float decimateAttenuationDb = 60.0f;
+
     template <class V> void visit (V&& v)
     {
         v ("frameSec", frameSec); v ("toleranceDbAtZero", toleranceDbAtZero);
         v ("toleranceDbPerUnit", toleranceDbPerUnit); v ("slowPenaltyDbPerStep", slowPenaltyDbPerStep);
         v ("indexFloor", indexFloor); v ("capBase", capBase, 4); v ("capPerCharacter", capPerCharacter, 4);
-        v ("capSlope", capSlope);
+        v ("capSlope", capSlope); v ("decimateBandHz", decimateBandHz); v ("decimateAttenuationDb", decimateAttenuationDb);
     }
 };
 
 /** Picks the envelope speed, one fractional index per sample, shared by all channels and bands.
-    See docs/DESIGN.md, "SpeedSelector". Block-size invariant, no allocation in process(). */
+    See docs/DESIGN.md, "SpeedSelector". Block-size invariant, no allocation in process().
+
+    The analysis (candidate banks, transforms, ear model) runs at the base rate fb, so its cost per
+    second is the same at every sample rate, and the transforms of one frame are spread over the hop
+    that follows it, so no single call carries all of them. The index output runs at the full rate. */
 class SpeedSelector
 {
 public:
@@ -51,11 +61,21 @@ public:
     void process (const float* const* x, int numSamples, float* indexOut) noexcept;
 
 private:
-    /** Up to the next hop boundary: demand, candidate banks, delayed audio into the rings, index out. */
+    /** Sanitised, low-passed full-rate input -> every R-th sample into delayed_. Returns how many base
+        samples it took. */
+    int decimate (const float* const* x, int offset, int numSamples) noexcept;
+    /** Up to the next hop boundary or unit start: decimation, demand, candidate banks, delayed audio
+        into the rings, index out. numSamples counts full-rate samples. */
     void runSegment (const float* const* x, int offset, int numSamples, float* indexOut) noexcept;
-    /** Called after every H-th sample: updates the masks and, if anything was limited, the decision. */
+    /** Called after every full-rate hop: takes the decision of the frame analysed during the hop that
+        just ended, then hands the frame that just ended to the units. */
     void endOfHop() noexcept;
-    /** Windows the last N samples of one ring row, transforms them into (re, im) and returns sum |X|^2. */
+    /** Unit u of the pending frame: channel u / (K+1); row 0 is the input (transform and mask),
+        row k+1 candidate k (transform and distortion-to-mask ratio, only while limiting). */
+    void runUnit (int unit) noexcept;
+    /** Full-rate position in the hop at which unit u runs: spread evenly over the hop. */
+    int unitStart (int unit) const noexcept;
+    /** Windows the pending frame of one ring row, transforms it into (re, im) and returns sum |X|^2. */
     double transformRow (const float* row, float* re, float* im) noexcept;
     /** Fractional index from the per-candidate distortion sums in ratioSum_. */
     float decide() noexcept;
@@ -63,13 +83,19 @@ private:
     SelectorTuning tuning_;
     int numChannels_ = 0;
     int numCandidates_ = 0;         ///< K
-    int frameSize_ = 0;             ///< N
-    int hopSize_ = 0;               ///< H = N/4
-    int bankLatency_ = 0;           ///< Le
+    int factor_ = 1;                ///< R = rateFactor(fs): full-rate samples per base-rate sample
+    int frameSize_ = 0;             ///< N, base-rate samples
+    int hopSize_ = 0;               ///< H = N/4, base-rate samples
+    int fullHop_ = 0;               ///< R * H, full-rate samples
+    int ringSize_ = 0;              ///< 2N: the pending frame stays whole while the next hop is written
+    int bankLatency_ = 0;           ///< Le, base-rate samples
     int numBands_ = 0;
+    int numUnits_ = 0;              ///< channels * (K+1)
     int latency_ = 0;
     float lowest_ = 0.0f;           ///< indexFloor limited to [0, K-1]; also the index before any decision
 
+    std::vector<float> decimTaps_;          ///< low-pass before taking every R-th sample (odd length; empty for R = 1)
+    std::vector<float> decimHistory_;       ///< per channel the last taps inputs, stored twice so every window is contiguous
     std::vector<EnvelopeBank> bank_;        ///< one per analysis channel
     std::vector<DelayLine> delay_;          ///< aligns the audio with the bank gains (Le)
     std::vector<PsychoModel> psycho_;       ///< one per analysis channel
@@ -77,9 +103,9 @@ private:
     HannSmoother smoother_;                 ///< 2H+1, smooths the held decisions
 
     std::vector<float> window_;             ///< periodic Hann, N
-    std::vector<float> ring_;               ///< per channel K+1 rows of N: delayed input, then candidate 0..K-1 outputs
+    std::vector<float> ring_;               ///< per channel K+1 rows of 2N: delayed input, then candidate 0..K-1 outputs
     std::vector<float> demand_;             ///< per channel H: demand of the current segment
-    std::vector<float> delayed_;            ///< per channel H: input of the current segment, then delayed by Le
+    std::vector<float> delayed_;            ///< per channel H: base-rate input of the current segment, then delayed by Le
     std::vector<float> frame_;              ///< N: windowed frame
     std::vector<float> xRe_, xIm_;          ///< N/2+1: spectrum of the delayed input
     std::vector<float> yRe_, yIm_;          ///< N/2+1: spectrum of one candidate output
@@ -96,10 +122,18 @@ private:
     bool activeLinked_ = true;
 
     // Streaming state.
-    int ringPos_ = 0;               ///< oldest ring sample, and where the next one goes
-    int hopCount_ = 0;              ///< samples since the last hop boundary (counted from reset())
-    int sinceDemand_ = 0;           ///< samples since a positive demand last entered a bank (saturates at N)
+    int ringPos_ = 0;               ///< where the next ring sample goes
+    int hopCount_ = 0;              ///< full-rate samples since the last hop boundary (counted from reset())
+    int decimPos_ = 0;              ///< where the next input goes in the decimation history
+    int decimPhase_ = 0;            ///< full-rate samples since the last base-rate sample was taken, 0 .. R-1
+    int sinceDemand_ = 0;           ///< base-rate samples since a positive demand last entered a bank (saturates at N)
     float held_ = 0.0f;             ///< the decision in force
+
+    // The frame being analysed during the current hop.
+    int frameStart_ = 0;            ///< ring position of its oldest sample
+    int nextUnit_ = 0;              ///< next unit to run; numUnits_ when none is pending
+    bool pendingLimiting_ = false;  ///< anything was limited in it: the candidates are scored
+    double energyX_ = 0.0;          ///< sum |X|^2 of the input row of the channel being scored
 };
 
 } // namespace lufsmaxx

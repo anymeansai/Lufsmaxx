@@ -22,15 +22,17 @@ constexpr double kTwoPi = 6.283185307179586;
 /** latency = Lp + max (Lx + Lt + Le, Ls), all from the default tunings:
       Lp = 2 * round (0.002 fs)                    punch look-ahead
       Lx = (taps - 1) / 2 + partition              1023 taps, 256 partition at 44.1/48k (x2 at 96k)
-      Lt = 12 / 2                                  true-peak filter
+      Lt = 64 / 2                                  true-peak filter
       Le = 2 * round (0.004 fs)                    envelope bank
-      Ls = Le + N/2 + N/4, N = nextPow2 (round (0.04 fs))
-    44.1k: 176 + max (767 + 6 + 352, 352 + 1024 + 512) = 176 + 1888 = 2064
-    48k:   192 + max (767 + 6 + 384, 384 + 1024 + 512) = 192 + 1920 = 2112
-    96k:   384 + max (1535 + 6 + 768, 768 + 2048 + 1024) = 384 + 3840 = 4224 */
-struct Rate { double fs; int latency; int lp; int lx; int le; };
-constexpr Rate kRates[] = { { 44100.0, 2064, 176, 767, 352 }, { 48000.0, 2112, 192, 767, 384 }, { 96000.0, 4224, 384, 1535, 768 } };
-constexpr int kTruePeakLatency = 6;
+      Ls = R (Lb + N/2 + 2 N/4) + D                selector, analysing at fb = fs / R (R = 2 at 96k):
+           N = nextPow2 (round (0.04 fb)), Lb = 2 * round (0.004 fb), D = 22 at 96k (decimation filter)
+    44.1k: 176 + max (767 + 32 + 352, 352 + 1024 + 1024) = 176 + 2400 = 2576
+    48k:   192 + max (767 + 32 + 384, 384 + 1024 + 1024) = 192 + 2432 = 2624
+    96k:   384 + max (1535 + 32 + 768, 2 (384 + 1024 + 1024) + 22) = 384 + 4886 = 5270 */
+struct Rate { double fs; int latency; int lp; int lx; int le; int factor; int selectorLe; int decimDelay; };
+constexpr Rate kRates[] = { { 44100.0, 2576, 176, 767, 352, 1, 352, 0 }, { 48000.0, 2624, 192, 767, 384, 1, 384, 0 },
+                            { 96000.0, 5270, 384, 1535, 768, 2, 384, 22 } };
+constexpr int kTruePeakLatency = 32;
 
 /** A selector frame short enough that the band path is the longer one (the index waits instead). */
 constexpr float kShortFrameSec = 0.005f;
@@ -306,15 +308,16 @@ void testFastestIsExact (const Rate& r, int numCh, float frameSec)
     Before it the output is bit for bit the all-slow output, after it the all-fast output. */
 void testIndexAlignment (const Rate& r, int numCh, float frameSec)
 {
-    const int frame = nextPow2 (toSamples (frameSec, r.fs));
-    const int hop = frame / 4;
-    const int ls = r.le + frame / 2 + hop;
+    const int frame = nextPow2 (toSamples (frameSec, r.fs / r.factor));     // base-rate samples
+    const int hop = r.factor * frame / 4;                                    // full-rate samples
+    const int ls = r.factor * (r.selectorLe + frame / 2 + 2 * (frame / 4)) + r.decimDelay;
     const int latency = r.lp + std::max (ls, r.lx + kTruePeakLatency + r.le);
 
     const Signal in = noiseSignal (r.fs, numCh, 1.0, 2.0f, 71);
     const int switchAt = toSamples (0.5, r.fs) + 37;
     const int n0 = (switchAt / hop + 1) * hop;          // the first Hard decision is held from here
-    const int vc = n0 - frame / 2 - r.le - r.lp;        // its frame centre, as an input sample
+    // It is the decision of the frame that ended one hop earlier; its centre, as an input sample:
+    const int vc = n0 - hop - r.factor * (frame / 2 + r.selectorLe) - r.decimDelay - r.lp;
     const int mid = vc + latency;
 
     MultibandStage::Controls open, hard;
@@ -369,35 +372,40 @@ void testIndexAlignment (const Rate& r, int numCh, float frameSec)
     }
 }
 
-/** Hot material: at the default controls the stage leaves the catch limiter almost nothing; at the
-    slowest smoothing (Character 10, style Open) the smoothed gain of a band that opposes the
-    overshoot can still let a few samples through. Both are printed for the report. */
+/** Hot material: the stage's own output stays inside the ceiling, whatever the smoothing, the punch
+    and the linking do to the band gains. The envelopes lower bands that pulled the sum back (the
+    allocator counted on those), so without the final repair a drum loop driven 20 dB into the stage
+    with Punch 200 % came out up to 9 dB over and left the work to the catch limiter. */
 void testHot()
 {
     MultibandStage::Controls slowest;
     slowest.character = 10.0f;
     slowest.style = 0;
+    MultibandStage::Controls punchy;
+    punchy.punchOn = true;
+    punchy.punch = 2.0f;
+    punchy.stereoIndTransient = 0.6f;
+    punchy.stereoIndSustain = 0.2f;
 
-    struct Case { const char* name; MultibandStage::Controls controls; double worstDb; double share; };
-    const Case cases[] = { { "default controls", allOff(), 0.01, 1.0e-4 }, { "Character 10, Open", slowest, 3.0, 5.0e-3 } };
+    struct Case { const char* name; MultibandStage::Controls controls; };
+    const Case cases[] = { { "default controls", allOff() }, { "Character 10, Open", slowest }, { "Punch 200 %, part-linked", punchy } };
 
+    double worstDb = -100.0;
     for (const Case& k : cases)
-    {
-        Overshoot noise, drums;
         for (const Rate& r : kRates)
             for (int numCh : { 1, 2 })
             {
-                measure (r, run (r, noiseSignal (r.fs, numCh, 2.0, 2.0f, 21), k.controls), noise);
-                measure (r, run (r, drumLoop (r.fs, numCh, 2.0, 10.0, 31), k.controls), drums);
+                Overshoot noise, drums, driven;
+                measure (r, run (r, noiseSignal (r.fs, numCh, 1.5, 2.0f, 21), k.controls), noise);
+                measure (r, run (r, drumLoop (r.fs, numCh, 1.5, 10.0, 31), k.controls), drums);
+                measure (r, run (r, drumLoop (r.fs, numCh, 1.5, 20.0, 7), k.controls), driven);
+                const double worst = std::max ({ noise.worst, drums.worst, driven.worst });
+                CHECK_MSG (worst <= 1.0 + 1.0e-6, "%s, fs %.0f, %d ch: peak %.7f (noise %.7f, drums +10 %.7f, drums +20 %.7f)",
+                           k.name, r.fs, numCh, worst, noise.worst, drums.worst, driven.worst);
+                worstDb = std::max (worstDb, testutil::toDb (worst));
             }
 
-        const double noiseShare = static_cast<double> (noise.over) / static_cast<double> (noise.total);
-        const double drumShare = static_cast<double> (drums.over) / static_cast<double> (drums.total);
-        std::printf ("hot, %s: noise +6 dB worst %.3f dB over, %.4f %% of samples; drum loop +10 dB worst %.3f dB over, %.4f %%\n",
-                     k.name, testutil::toDb (noise.worst), 100.0 * noiseShare, testutil::toDb (drums.worst), 100.0 * drumShare);
-        CHECK (testutil::toDb (noise.worst) < k.worstDb && testutil::toDb (drums.worst) < k.worstDb);
-        CHECK (noiseShare < k.share && drumShare < k.share);
-    }
+    std::printf ("hot: noise +6 dB, drum loop +10 and +20 dB, three control sets: worst %.6f dB re the ceiling\n", worstDb);
 }
 
 /** A loud 60 Hz tone and a quiet 3 kHz tone: only the low band comes down. */

@@ -10,10 +10,18 @@
 //      A second allocation on the linked bands adds whatever linking took outside the ceiling.
 //   6. One EnvelopeBank per band and channel turns its demand into candidate gain reductions;
 //      the selector index blends them.
-//   7. The delayed bands times their gains, summed.
+//   7. The delayed bands times their gains. A repair allocation on these products, against the
+//      ceiling of the same sample, then the sum.
 //
 // Every candidate of a bank is aligned and keeps the brick-wall guarantee, and a blend of them
 // does too, so the index only decides how smooth the gain is, never whether the demand is met.
+// That guarantee is per band, though, and the allocator's answer relies on more than that: it
+// leaves the bands that pull the sum back alone and lets the others use the room they make. The
+// envelopes lower those bands too wherever a neighbouring sample needed it (hold, attack, linking),
+// which takes the room away again, and the sum can then land well outside the ceiling on
+// transients. Step 7 allocates once more, on the bands exactly as they leave the gains, and applies
+// whatever is missing per sample, with no envelope: only the bands pushing the overshoot come down,
+// by no more than it takes, and the stage's output stays inside the ceiling.
 
 #include "lufsmaxx/MultibandStage.h"
 
@@ -41,6 +49,13 @@ float guarded (float v) noexcept
     return v > 0.0f ? kInputLimit : (v < 0.0f ? -kInputLimit : 0.0f);
 }
 
+/** dB -> linear amplitude in double precision, for the repair: it must land the sum on the ceiling
+    to well under a millionth, which a float exponential of a float product cannot promise. */
+double dbToLinPrecise (float db) noexcept
+{
+    return std::exp (0.11512925464970229 * static_cast<double> (db));
+}
+
 /** Clamp to 0..1, not-a-number to 0. */
 float unitRange (float v) noexcept
 {
@@ -50,8 +65,8 @@ float unitRange (float v) noexcept
 // Rows of the scratch buffer, each maxBlock_ long.
 constexpr int kBandRows = kNumBands * kMaxChannels;     // [band][channel]: band samples
 constexpr int kDemandRows = kNumBands * kMaxChannels;   // [band][channel]: demand, then gain reduction
-constexpr int kLinkedRows = kNumBands;                 // [band]: one channel's bands after the linked gains
-constexpr int kExtraRows = kNumBands;                  // [band]: demand the repair after linking adds
+constexpr int kLinkedRows = kNumBands;                 // [band]: one channel's bands after the linked gains, later after the blended gains
+constexpr int kExtraRows = kNumBands;                  // [band]: demand the repair after linking adds, later the final repair
 constexpr int kSumRow = kBandRows + kDemandRows + kLinkedRows + kExtraRows;   // band sum of one channel
 constexpr int kPeakRow = kSumRow + 1;                   // its true peak
 constexpr int kCeilingRows = kPeakRow + 1;              // [channel]: the ceiling handed to the allocator
@@ -121,6 +136,8 @@ void MultibandStage::prepare (double sampleRate, int numChannels, int maxBlockSi
             demandDelay_[b][ch].prepare (demandWait);
             bandDelay_[b][ch].prepare (demandWait + le);
         }
+
+        ceilingDelay_[ch].prepare (demandWait + le);
     }
 
     scratch_.assign (static_cast<std::size_t> (kNumRows) * static_cast<std::size_t> (maxBlock_), 0.0f);
@@ -143,6 +160,7 @@ void MultibandStage::reset()
     {
         truePeak_[ch].reset();
         sumAlign_[ch].reset();
+        ceilingDelay_[ch].reset();
 
         for (int b = 0; b < kNumBands; ++b)
         {
@@ -294,12 +312,14 @@ void MultibandStage::processChunk (float* const* io, int offset, int numSamples)
             demand[b] = demandRow (b, ch);
         }
 
+        // The ceiling row is filled with True Peak off too (all 1), so the repair in step 7, which
+        // meets it demandWait + Le later, always reads the ceiling its sample was allocated against.
+        float* const c = ceilingRow (ch);
         if (truePeak)
         {
             // Bringing the sample s down to |s| / tp brings the waveform around it, peak tp, down
             // to about the ceiling. The detector never reads below |s|, so this is at most 1. A
             // sample of exactly zero has nothing to take down (the allocator leaves it alone).
-            float* const c = ceilingRow (ch);
             for (int i = 0; i < n; ++i)
             {
                 const float tp = peak[i];
@@ -308,6 +328,10 @@ void MultibandStage::processChunk (float* const* io, int offset, int numSamples)
             }
 
             ceiling[ch] = c;
+        }
+        else
+        {
+            std::fill_n (c, n, 1.0f);
         }
 
         BandAllocator::process (bands, ceiling[ch], demand, n, tuning_.allocator);
@@ -384,24 +408,61 @@ void MultibandStage::processChunk (float* const* io, int offset, int numSamples)
         bandGr_[b] = largest;
     }
 
-    // ---- 7: delayed bands times their gains, summed --------------------------------------------------
+    // ---- 7: delayed bands times their gains, repair, sum ----------------------------------------------
     for (int ch = 0; ch < numCh; ++ch)
     {
-        for (int b = 0; b < kNumBands; ++b)
-            bandDelay_[b][ch].process (bandRow (b, ch), bandRow (b, ch), n);
+        // The ceiling travels as 1 - c, so the zeros a delay starts with read as ceiling 1.
+        float* const c = ceilingRow (ch);
+        for (int i = 0; i < n; ++i)
+            c[i] = 1.0f - c[i];
 
-        const float* const b0 = bandRow (0, ch);
-        const float* const b1 = bandRow (1, ch);
-        const float* const b2 = bandRow (2, ch);
-        const float* const b3 = bandRow (3, ch);
-        const float* const g0 = demandRow (0, ch);
-        const float* const g1 = demandRow (1, ch);
-        const float* const g2 = demandRow (2, ch);
-        const float* const g3 = demandRow (3, ch);
+        ceilingDelay_[ch].process (c, c, n);
+
+        for (int i = 0; i < n; ++i)
+            c[i] = 1.0f - c[i];
+
+        const float* products[kNumBands];
+        float* extra[kNumBands];
+        for (int b = 0; b < kNumBands; ++b)
+        {
+            float* const band = bandRow (b, ch);
+            bandDelay_[b][ch].process (band, band, n);
+
+            const float* const g = demandRow (b, ch);
+            float* const p = linkedRow (b);
+            for (int i = 0; i < n; ++i)
+                p[i] = band[i] * g[i];
+
+            products[b] = p;
+            extra[b] = extraRow (b);
+        }
+
+        BandAllocator::process (products, c, extra, n, tuning_.allocator);
+
+        // The allocator solved the repair in double precision, and the sum is formed in double too
+        // and rounded once, so the output meets the ceiling to float rounding.
         float* const out = audio[ch];
 
         for (int i = 0; i < n; ++i)
-            out[i] = b0[i] * g0[i] + b1[i] * g1[i] + b2[i] * g2[i] + b3[i] * g3[i];
+        {
+            double total = 0.0;
+
+            for (int b = 0; b < kNumBands; ++b)
+            {
+                double v = static_cast<double> (products[b][i]);
+                const float e = extra[b][i];
+
+                if (e > 0.0f)
+                {
+                    v *= dbToLinPrecise (-e);
+                    bandGr_[b] = std::max (bandGr_[b], e - linToDb (demandRow (b, ch)[i]));
+                }
+
+                total += v;
+            }
+
+            out[i] = static_cast<float> (total);
+        }
     }
 }
 

@@ -19,18 +19,23 @@ namespace {
 constexpr int kMaxBlock = 512;
 constexpr int kTop = 7;                 // K-1 of the default family (8 candidates)
 
-/** Sample rates under test. frame = nextPow2 (round (0.04 * fs)); bankLatency = 2 * round (0.004 * fs). */
-struct Rate { double fs; int frame; int bankLatency; };
-constexpr Rate kRates[] = { { 44100.0, 2048, 352 }, { 48000.0, 2048, 384 }, { 96000.0, 4096, 768 } };
+/** Sample rates under test. The analysis runs at fb = fs / R (R = 1, 2, 4 for <= 50, <= 100, above
+    100 kHz): frame = nextPow2 (round (0.04 * fb)), bankLatency = 2 * round (0.004 * fb), both in
+    base-rate samples. decimDelay = (taps - 1) / 2 of the decimation filter, taps = Kaiser's estimate
+    for 60 dB over a transition of 2 * (fb/2 - 20 kHz), made odd: 45 taps at 96 kHz, 89 at 192 kHz. */
+struct Rate { double fs; int frame; int bankLatency; int factor; int decimDelay; };
+constexpr Rate kRates[] = { { 44100.0, 2048, 352, 1, 0 }, { 48000.0, 2048, 384, 1, 0 },
+                            { 96000.0, 2048, 384, 2, 22 }, { 192000.0, 2048, 384, 4, 44 } };
 
 using Signal = std::vector<std::vector<float>>;     // [channel][sample]
 
 int toSamples (double seconds, double fs) { return static_cast<int> (std::lround (seconds * fs)); }
 int length (const Signal& x) { return static_cast<int> (x[0].size()); }
 
-/** Hop H = N/4 and latency Le + N/2 + H, by hand from the table. */
-int hopOf (const Rate& r) { return r.frame / 4; }
-int latencyOf (const Rate& r) { return r.bankLatency + r.frame / 2 + hopOf (r); }
+/** Full-rate hop R * N/4 and latency R (Le + N/2 + 2H) + D, by hand from the table. The second H is
+    the hop over which a frame's transforms are spread before its decision is taken. */
+int hopOf (const Rate& r) { return r.factor * r.frame / 4; }
+int latencyOf (const Rate& r) { return r.factor * (r.bankLatency + r.frame / 2 + 2 * (r.frame / 4)) + r.decimDelay; }
 
 Signal sineSignal (double fs, int numCh, double seconds, double freq, float amp)
 {
@@ -157,15 +162,17 @@ void testLatency (const Rate& r, int numCh)
     sel.setControls (0.0f, 3, true);
     processRange (sel, x, out, switchAt, total, 4);
 
-    // The first decision after the switch is taken after sample n0 - 1 and held from n0. Its frame
-    // centre is input sample n0 - N/2 - Le.
+    // The first decision after the switch is taken after sample n0 - 1 and held from n0. It is the
+    // decision of the frame that ended one hop earlier, whose centre is base sample
+    // (n0 - hop) / R - N/2 - Le, which the decimation filter centred D samples earlier still.
     const int n0 = (switchAt / hop + 1) * hop;
-    const int centre = n0 - r.frame / 2 - r.bankLatency;
+    const int centre = n0 - hop - r.factor * (r.frame / 2 + r.bankLatency) - r.decimDelay;
     const int at = centre + latencyOf (r);
     const float mid = 0.5f * kTop;
 
+    // The first decision is taken at the second boundary and has fully passed the smoother 2 hops on.
     bool before = true, after = true;
-    for (int i = 3 * hop; i < n0; ++i) before = before && out[static_cast<size_t> (i)] == static_cast<float> (kTop);
+    for (int i = 4 * hop; i < n0; ++i) before = before && out[static_cast<size_t> (i)] == static_cast<float> (kTop);
     for (int i = n0 + 2 * hop; i < total; ++i) after = after && out[static_cast<size_t> (i)] == 0.0f;
 
     CHECK (before);

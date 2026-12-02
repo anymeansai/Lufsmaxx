@@ -37,7 +37,7 @@ Audio zeros (int n, int numCh) { return Audio (static_cast<size_t> (numCh), std:
 
 /** Latency of the default tuning: taps/2 for the detector plus 2 * round (1 ms * fs) for the envelope. */
 struct Rate { double fs; int latency; };
-constexpr Rate kRates[] = { { 44100.0, 6 + 88 }, { 48000.0, 6 + 96 }, { 96000.0, 6 + 192 }, { 192000.0, 6 + 384 } };
+constexpr Rate kRates[] = { { 44100.0, 32 + 88 }, { 48000.0, 32 + 96 }, { 96000.0, 32 + 192 }, { 192000.0, 32 + 384 } };
 
 TruePeakTuning longFilter() { TruePeakTuning t; t.tapsPerPhase = 32; return t; }
 

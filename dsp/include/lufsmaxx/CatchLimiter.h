@@ -10,8 +10,8 @@ namespace lufsmaxx {
 
 struct TruePeakTuning
 {
-    int oversample = 4;         ///< interpolation factor (2, 4 or 8)
-    int tapsPerPhase = 12;      ///< polyphase FIR length per phase (even)
+    int oversample = 8;         ///< interpolation factor (2, 4 or 8). 4x reads peaks near Nyquist up to ~0.7 dB low.
+    int tapsPerPhase = 64;      ///< polyphase FIR length per phase (even). Short filters cannot see the top of the band.
     float kaiserBeta = 8.0f;
 
     template <class V> void visit (V&& v) { v ("oversample", oversample); v ("tapsPerPhase", tapsPerPhase); v ("kaiserBeta", kaiserBeta); }
@@ -29,8 +29,10 @@ public:
 
 private:
     // Polyphase interpolation. Phase p (1 .. oversample-1) is the point p/oversample of the way from
-    // input sample n-L-1 to n-L; its taps are stored in row p-1, ordered to meet the history from the
-    // oldest sample to the newest, so each point is one contiguous dot product.
+    // input sample n-L-1 to n-L. The taps are stored tap-major: row i holds tap i of every phase in
+    // lanes 0 .. phases-1 (zero above), rows ordered to meet the history from the oldest sample to the
+    // newest. All points of one sample are then built side by side, one history sample at a time,
+    // which vectorises.
     std::vector<float> coeffs_;
     std::vector<float> history_;    ///< the last span_ inputs, stored twice so every window is contiguous
     int phases_ = 0;                ///< interpolated points per input sample: oversample - 1

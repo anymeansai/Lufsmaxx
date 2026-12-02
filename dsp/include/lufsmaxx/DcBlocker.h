@@ -38,6 +38,24 @@ public:
         }
     }
 
+    /** The same filter with the subtraction weighted per sample: y = x - weight[n] * s. The state is
+        updated exactly as in process(), so the blocker can run all the time and be faded in and out
+        without a step: weight 1 is process(), weight 0 passes x unchanged. */
+    void process (float* const* io, int numSamples, const float* weight) noexcept
+    {
+        for (int ch = 0; ch < numCh_; ++ch)
+        {
+            double s = s_[ch];
+            float* x = io[ch];
+            for (int i = 0; i < numSamples; ++i)
+            {
+                s += a_ * (static_cast<double> (x[i]) - s);
+                x[i] = static_cast<float> (static_cast<double> (x[i]) - static_cast<double> (weight[i]) * s);
+            }
+            s_[ch] = std::abs (s) < 1e-30 ? 0.0 : s;
+        }
+    }
+
 private:
     double a_ = 1.0;
     double s_[kMaxChannels] = { 0.0, 0.0 };
