@@ -679,7 +679,9 @@ FlatButton::FlatButton (const juce::String& buttonText, const juce::String& stat
     : juce::Button (buttonText), status (statusText), font (Style::semibold (11.5f))
 {
     setTitle (buttonText);
-    setDescription (statusText);
+    // The status line shows "name<TAB>value" from getStatusText() plus this description, so the
+    // description must hold only the part after the tab, or the text would appear twice.
+    setDescription (statusText.fromFirstOccurrenceOf ("\t", false, false));
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
 }
 

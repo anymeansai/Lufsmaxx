@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "activation/ActivationUI.h"
 
 #include <cmath>
 
@@ -86,6 +87,10 @@ LufsMaxxProcessor::LufsMaxxProcessor()
 {
     bypassParameter = apvts.getParameter (params::id::bypass);
     jassert (bypassParameter != nullptr);
+
+   #if LUFSMAXX_ACTIVATION
+    licence = activation::createPluginLicence (processingEnabled);   // not activated: processing stays off
+   #endif
 }
 
 LufsMaxxProcessor::~LufsMaxxProcessor() = default;

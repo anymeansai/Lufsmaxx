@@ -3,6 +3,7 @@
 #include <array>
 #include <cmath>
 
+#include "activation/ActivationUI.h"
 #include "ui/DemoFeeder.h"
 #include "ui/Meters.h"
 #include "ui/Panels.h"
@@ -557,6 +558,9 @@ LufsMaxxEditor::LufsMaxxEditor (LufsMaxxProcessor& p)
         if (auto sample = ui::DemoFeeder::createSampleOverlayIfRequested())
             setOverlay (std::move (sample));
 
+    // While not activated, the key-entry screen covers everything (it wins over the demo overlay).
+    licenceHook = activation::EditorHook::create (owner.licence.get(), *this);
+
     lastTick = juce::Time::getMillisecondCounterHiRes();
     startTimerHz (meterRateHz);
 }
@@ -564,6 +568,7 @@ LufsMaxxEditor::LufsMaxxEditor (LufsMaxxProcessor& p)
 LufsMaxxEditor::~LufsMaxxEditor()
 {
     stopTimer();
+    licenceHook.reset();
     demo.reset();
     content.reset();
     setLookAndFeel (nullptr);

@@ -237,12 +237,15 @@ void testNoBoost (const Rate& r, int numCh)
     CHECK (metersOk);
 
     const int window = 20 * toSamples (1.0 / 50.0, r.fs);
+    double least = 1.0e9;
     for (int c = 0; c < numCh; ++c)
         for (int b = 0; b < kNumBands; ++b)
         {
             const double db = reductionDb (r, in[static_cast<size_t> (c)], out[static_cast<size_t> (c)], freqs[b], window);
             CHECK_MSG (db > -0.01, "fs %.0f, ch %d, %.0f Hz: %.3f dB of boost", r.fs, c, freqs[b], -db);
+            least = std::min (least, db);
         }
+    CHECK_MSG (least > 0.5, "fs %.0f, %d ch: a tone came down only %.3f dB", r.fs, numCh, least);
 }
 
 /** Overshoot of the stage on hot material. A sample counts as over when it passes the ceiling by
@@ -310,11 +313,17 @@ void testIndexAlignment (const Rate& r, int numCh, float frameSec)
 
     const Signal in = noiseSignal (r.fs, numCh, 1.0, 2.0f, 71);
     const int switchAt = toSamples (0.5, r.fs) + 37;
+    const int n0 = (switchAt / hop + 1) * hop;          // the first Hard decision is held from here
+    const int vc = n0 - frame / 2 - r.le - r.lp;        // its frame centre, as an input sample
+    const int mid = vc + latency;
+
     MultibandStage::Controls open, hard;
     open.style = 0;
     hard.style = 3;
 
-    const auto render = [&] (const MultibandStage::Controls& first, const MultibandStage::Controls& second)
+    // speedAround: the index in force for output samples mid-1 and mid, read through speed() with
+    // one-sample calls there.
+    const auto render = [&] (const MultibandStage::Controls& first, const MultibandStage::Controls& second, float* speedAround)
     {
         MultibandStage st;
         st.prepare (r.fs, numCh, kMaxBlock, pinnedTuning (frameSec));
@@ -323,18 +332,26 @@ void testIndexAlignment (const Rate& r, int numCh, float frameSec)
         st.setControls (first);
         processRange (st, x, 0, switchAt, 3);
         st.setControls (second);
-        processRange (st, x, switchAt, length (x), 4);
+        processRange (st, x, switchAt, mid - 1, 4);
+        for (int k = 0; k < 2; ++k)
+        {
+            processRange (st, x, mid - 1 + k, mid + k, 0);
+            speedAround[k] = st.speed();
+        }
+        processRange (st, x, mid + 1, length (x), 5);
         return x;
     };
 
-    const Signal slow = render (open, open);
-    const Signal fast = render (hard, hard);
-    const Signal switched = render (open, hard);
+    float unused[2], around[2];
+    const Signal slow = render (open, open, unused);
+    const Signal fast = render (hard, hard, unused);
+    const Signal switched = render (open, hard, around);
 
-    const int n0 = (switchAt / hop + 1) * hop;          // the first Hard decision is held from here
-    const int vc = n0 - frame / 2 - r.le - r.lp;        // its frame centre, as an input sample
-    const int mid = vc + latency;
+    // The index crosses its midpoint (speed 0.5) exactly at the output sample that carries vc ...
+    CHECK_MSG (around[0] > 0.5f && around[1] < 0.5f, "fs %.0f, %d ch, frame %d: speed %.4f, %.4f around %d",
+               r.fs, numCh, frame, static_cast<double> (around[0]), static_cast<double> (around[1]), mid);
 
+    // ... and the output follows it: the smoother spreads the change over 2H+1 samples around mid.
     for (size_t c = 0; c < in.size(); ++c)
     {
         bool before = true, after = true;

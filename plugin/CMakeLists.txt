@@ -46,16 +46,6 @@ juce_add_binary_data(LufsMaxxAssets
         assets/fonts/Inter-SemiBold.ttf)
 target_include_directories(LufsMaxx PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
-# ---- INTERIM: delete this block once dsp/sources.cmake lists Loudness.cpp -------------------------
-# lufsmaxx::LoudnessMeter is implemented in dsp/src/Loudness.cpp, but that file is not part of the
-# lufsmaxx_dsp library yet. Until it is, the plug-in compiles it itself. The check makes the line
-# switch itself off the moment the library provides the meter, so nothing is ever built twice.
-get_target_property(lufsmaxx_dsp_sources lufsmaxx_dsp SOURCES)
-if(NOT "${lufsmaxx_dsp_sources}" MATCHES "Loudness\\.cpp")
-    target_sources(LufsMaxx PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../dsp/src/Loudness.cpp")   # INTERIM
-endif()
-# ---- end of INTERIM block -------------------------------------------------------------------------
-
 # JUCE 9 has no splash screen; defining JUCE_DISPLAY_SPLASH_SCREEN only produces a warning there,
 # so it is deliberately not set.
 target_compile_definitions(LufsMaxx
@@ -83,7 +73,36 @@ target_link_libraries(LufsMaxx
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags)
 
+if(NOT LUFSMAXX_ACTIVATION)
+    message(WARNING "LUFSMAXX_ACTIVATION is OFF: this plug-in has no licence check. Never ship this build.")
+endif()
+
 # GCC runs link-time optimisation on one core unless told otherwise (and says so at every link).
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     target_link_options(LufsMaxx PUBLIC $<$<CONFIG:Release>:-flto=auto>)
+endif()
+
+# ---- Licence activation test (console app; no network, no real store) ---------------------------
+if(LUFSMAXX_BUILD_TESTS)
+    juce_add_console_app(lufsmaxx_activation_test PRODUCT_NAME "LufsMaxx Activation Test")
+    target_sources(lufsmaxx_activation_test PRIVATE
+        tests/ActivationTest.cpp
+        src/activation/HttpTransport.cpp
+        src/activation/LicenceManager.cpp)
+    target_include_directories(lufsmaxx_activation_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_definitions(lufsmaxx_activation_test PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_link_libraries(lufsmaxx_activation_test
+        PRIVATE
+            lufsmaxx_licence
+            monocypher
+            juce::juce_core
+            juce::juce_events
+            juce::juce_cryptography
+        PUBLIC
+            juce::juce_recommended_config_flags
+            juce::juce_recommended_warning_flags)
+    add_test(NAME lufsmaxx_activation_test COMMAND lufsmaxx_activation_test)
 endif()

@@ -8,12 +8,15 @@
 #include "Parameters.h"
 #include "lufsmaxx/Limiter.h"
 
+namespace activation { class LicenceManager; }
+
 /** The LufsMaxx audio processor: parameters, state, and the audio callback around the engine.
 
     What the editor and the licence component use:
     - `apvts`: every parameter (IDs in Parameters.h), for attachments.
     - `meters`: levels, loudness and history for the displays (see MeterBridge.h).
     - `processingEnabled`: set to false to pass audio through unprocessed.
+    - `licence`: the licence activation, or nullptr in builds without it.
     - getEditorSize() / setEditorSize(): the editor size that is saved with the session.
 */
 class LufsMaxxProcessor final : public juce::AudioProcessor
@@ -77,6 +80,10 @@ public:
         the plug-in's latency so nothing shifts in the session. Driven by the licence component.
         May be written from any thread. */
     std::atomic<bool> processingEnabled { true };
+
+    /** Licence activation (activation/LicenceManager.h); it keeps processingEnabled in step.
+        nullptr in builds without activation (CMake option LUFSMAXX_ACTIVATION=OFF). */
+    std::unique_ptr<activation::LicenceManager> licence;
 
     /** The editor size saved with the session; { 0, 0 } until an editor has stored one or a
         state containing one was restored. Callable from any thread. */

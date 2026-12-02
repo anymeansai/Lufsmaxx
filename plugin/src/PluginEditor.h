@@ -7,6 +7,7 @@
 #include "ui/Style.h"
 
 namespace ui { class DemoFeeder; }
+namespace activation { class EditorHook; }
 
 /** The LufsMaxx editor.
 
@@ -58,6 +59,7 @@ private:
     ui::LookAndFeel lookAndFeel;
     std::unique_ptr<Content> content;
     std::unique_ptr<ui::DemoFeeder> demo;    // Standalone "--demo" only
+    std::unique_ptr<activation::EditorHook> licenceHook;   // key entry and About section; nullptr without activation
 
     juce::Point<int> storedSize;
     double lastTick = 0.0;

@@ -65,16 +65,17 @@ public:
 private:
     // How the pieces fit together (the derivation of the latency is in MultibandStage.cpp):
     //
-    //   in -> Punch -+-> SpeedSelector ------------------------------------------> [index delay] --+
-    //                +-> Crossover -> [Lt] -> BandAllocator -> StereoLinker -> [demand delay] ->   |
-    //                |      |                    ^                                EnvelopeBank -> blend -> gain
-    //                |      +-> band sum -> TruePeakDetector -> ceiling            (per band and channel)
+    //   in -> Punch -+-> SpeedSelector ----------------------------------------------> [index delay] --+
+    //                +-> Crossover -> [Lt] -> BandAllocator -> StereoLinker -> BandAllocator again      |
+    //                |      |                    ^                  -> [demand delay] -> EnvelopeBank -> blend -> gain
+    //                |      +-> band sum -> TruePeakDetector -> ceiling                (per band and channel)
     //                +-> TransientDetector -> [Lx + Lt] -> StereoLinker weight
     //
     //   Bands, late by Lt + demand delay + Le, times the gains, summed -> out.
     //
-    // Only one of the index delay and the demand delay is ever non-zero: whichever path is ready
-    // first waits for the other.
+    // The second allocation (stereo only) runs on the bands as the linked demands leave them and adds
+    // what linking took outside the ceiling. Only one of the index delay and the demand delay is ever
+    // non-zero: whichever path is ready first waits for the other.
 
     /** One chunk of at most maxBlock_ samples, starting at `offset`. */
     void processChunk (float* const* io, int offset, int numSamples) noexcept;

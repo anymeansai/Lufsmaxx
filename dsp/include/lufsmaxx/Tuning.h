@@ -19,11 +19,14 @@ struct Tuning
     MultibandTuning multiband;
     CatchTuning catchLimiter;
     float gainSmoothSec = 0.02f;    ///< smoothing of Gain and Output changes
+    float bypassFadeSec = 0.01f;    ///< crossfade when Bypass or Delta is switched
 
     template <class V> void visit (V&& v)
     {
         v.group ("dc", dc); v.group ("lift", lift); v.group ("softClip", softClip);
         v.group ("multiband", multiband); v.group ("catchLimiter", catchLimiter);
+        // gainSmoothSec stays the last entry: tools and their tests rely on the order.
+        v ("bypassFadeSec", bypassFadeSec);
         v ("gainSmoothSec", gainSmoothSec);
     }
 };

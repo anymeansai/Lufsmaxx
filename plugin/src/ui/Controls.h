@@ -169,7 +169,8 @@ class FlatButton final : public juce::Button,
 public:
     FlatButton (const juce::String& text, const juce::String& statusText);
 
-    juce::String getStatusText() const override   { return status; }
+    // Name only: the detail after the tab is the description, which the status line adds itself.
+    juce::String getStatusText() const override   { return status.upToFirstOccurrenceOf ("\t", false, false); }
     void paintButton (juce::Graphics&, bool isHighlighted, bool isDown) override;
 
 private:

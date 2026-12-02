@@ -3,4 +3,18 @@
 # once it is finished and reviewed.
 set(LUFSMAXX_DSP_SOURCES
     Version.cpp
-    Limiter.cpp)
+    Limiter.cpp
+    Envelope.cpp
+    PsychoModel.cpp
+    Crossover.cpp
+    BandAllocator.cpp
+    Lift.cpp
+    SoftClip.cpp
+    Punch.cpp
+    SpeedSelector.cpp
+    CatchLimiter.cpp
+    MultibandStage.cpp
+    Loudness.cpp
+    util/Fft.cpp
+    util/Window.cpp
+    util/Oversampler.cpp)
