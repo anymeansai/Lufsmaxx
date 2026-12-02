@@ -281,24 +281,34 @@ void testFastestIsExact (const Rate& r, int numCh)
                r.fs, numCh, o.worst, static_cast<double> (st.speed()));
 }
 
-/** Hot material at the default controls: the stage leaves the catch limiter little to do. */
+/** Hot material: at the default controls the stage leaves the catch limiter almost nothing; at the
+    slowest smoothing (Character 10, style Open) the smoothed gain of a band that opposes the
+    overshoot can still let a few samples through. Both are printed for the report. */
 void testHot()
 {
-    Overshoot noise, drums;
-    for (const Rate& r : kRates)
-        for (int numCh : { 1, 2 })
-        {
-            measure (r, run (r, noiseSignal (r.fs, numCh, 2.0, 2.0f, 21), allOff()), noise);
-            measure (r, run (r, drumLoop (r.fs, numCh, 2.0, 10.0, 31), allOff()), drums);
-        }
+    MultibandStage::Controls slowest;
+    slowest.character = 10.0f;
+    slowest.style = 0;
 
-    for (const auto* o : { &noise, &drums })
+    struct Case { const char* name; MultibandStage::Controls controls; double worstDb; double share; };
+    const Case cases[] = { { "default controls", allOff(), 0.01, 1.0e-4 }, { "Character 10, Open", slowest, 3.0, 5.0e-3 } };
+
+    for (const Case& k : cases)
     {
-        const double share = static_cast<double> (o->over) / static_cast<double> (o->total);
-        std::printf ("hot %s: worst %.3f dB over the ceiling, %.4f %% of samples over\n",
-                     o == &noise ? "noise +6 dB" : "drum loop +10 dB", testutil::toDb (o->worst), 100.0 * share);
-        CHECK (testutil::toDb (o->worst) < 1.0);
-        CHECK (share < 0.005);
+        Overshoot noise, drums;
+        for (const Rate& r : kRates)
+            for (int numCh : { 1, 2 })
+            {
+                measure (r, run (r, noiseSignal (r.fs, numCh, 2.0, 2.0f, 21), k.controls), noise);
+                measure (r, run (r, drumLoop (r.fs, numCh, 2.0, 10.0, 31), k.controls), drums);
+            }
+
+        const double noiseShare = static_cast<double> (noise.over) / static_cast<double> (noise.total);
+        const double drumShare = static_cast<double> (drums.over) / static_cast<double> (drums.total);
+        std::printf ("hot, %s: noise +6 dB worst %.3f dB over, %.4f %% of samples; drum loop +10 dB worst %.3f dB over, %.4f %%\n",
+                     k.name, testutil::toDb (noise.worst), 100.0 * noiseShare, testutil::toDb (drums.worst), 100.0 * drumShare);
+        CHECK (testutil::toDb (noise.worst) < k.worstDb && testutil::toDb (drums.worst) < k.worstDb);
+        CHECK (noiseShare < k.share && drumShare < k.share);
     }
 }
 
