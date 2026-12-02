@@ -40,10 +40,19 @@ constexpr int kShortTermSubBlocks = 30;                         // 3 s
 constexpr double kAbsoluteGateLufs = -70.0;
 constexpr double kRelativeGateLu = -10.0;
 
-// Programme length is unbounded, so gating blocks are binned by loudness instead of stored.
-// The top bin also takes anything louder (only reachable far above full scale).
-constexpr double kHistogramTopLufs = 10.0;
-constexpr double kBinsPerLu = 10.0;
+// Programme length is unbounded, so gating blocks are binned by loudness instead of stored. Our
+// own choices, not from the standard:
+//   - Bins of 0.01 LU. The one bin the relative gate falls into is kept or dropped whole (see
+//     addGatingBlock()), and on programme that sits near the gate for a while that bin can hold
+//     several per cent of the blocks: at 0.1 LU it moved the reading up to 0.18 LU from the
+//     standard's gating, outside the 0.1 LU of EBU Tech 3341.
+//   - A top at +130 LUFS, above anything an input within +-1e6 (120 dB over full scale, the
+//     engine's input guard) can reach: a Nyquist tone of that size in both channels, with the
+//     4 dB the K-weighting gives it, reads +126.4 LUFS. With the top at +10 LUFS everything
+//     louder shared one bin and the relative gate stopped working there.
+// The top bin also takes anything louder still; its blocks are then kept or dropped together.
+constexpr double kHistogramTopLufs = 130.0;
+constexpr double kBinsPerLu = 100.0;
 
 // Filter states this small are inaudible by hundreds of dB; zeroing them keeps the recursion out
 // of the denormal range and lets silence reach exact zero.

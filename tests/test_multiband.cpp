@@ -131,10 +131,11 @@ void processRange (MultibandStage& st, Signal& x, int begin, int end, uint32_t b
         testutil::forRandomBlocks (end - begin, kMaxBlock, blockSeed, [&] (int offset, int n) { call (begin + offset, n); });
 }
 
-Signal run (const Rate& r, const Signal& in, const MultibandStage::Controls& c, uint32_t blockSeed = 0, bool* metersOk = nullptr)
+Signal run (const Rate& r, const Signal& in, const MultibandStage::Controls& c, uint32_t blockSeed = 0, bool* metersOk = nullptr,
+            const MultibandTuning& tuning = MultibandTuning {})
 {
     MultibandStage st;
-    st.prepare (r.fs, static_cast<int> (in.size()), kMaxBlock, MultibandTuning {});
+    st.prepare (r.fs, static_cast<int> (in.size()), kMaxBlock, tuning);
     st.setControls (c);
     Signal x = in;
     processRange (st, x, 0, length (x), blockSeed, nullptr, metersOk);
@@ -279,12 +280,16 @@ MultibandTuning pinnedTuning (float frameSec)
     t.selector.capBase[3] = 0.0f;
     t.selector.capPerCharacter[3] = 0.0f;
     t.selector.capSlope = 0.0f;
+    // No repair pass: it would keep the output inside the ceiling whatever the alignment, and
+    // testFastestIsExact() is there to see the bands meet their own gains.
+    t.repairOvershoot = 0.0f;
     return t;
 }
 
 /** With the index held at 0 the gain is the demand itself, so the output must sit inside the
-    ceiling exactly, linked or not: this pins the bands to their gains sample for sample. Run with
-    the demand waiting for the index (default frame) and the index waiting for the demand. */
+    ceiling exactly, linked or not, without the repair pass: this pins the bands to their gains
+    sample for sample. Run with the demand waiting for the index (default frame) and the index
+    waiting for the demand. */
 void testFastestIsExact (const Rate& r, int numCh, float frameSec)
 {
     MultibandStage::Controls hard;
@@ -378,6 +383,9 @@ void testIndexAlignment (const Rate& r, int numCh, float frameSec)
     with Punch 200 % came out up to 9 dB over and left the work to the catch limiter. */
 void testHot()
 {
+    MultibandTuning repaired;
+    repaired.repairOvershoot = 1.0f;     // what this test is about
+
     MultibandStage::Controls slowest;
     slowest.character = 10.0f;
     slowest.style = 0;
@@ -396,9 +404,9 @@ void testHot()
             for (int numCh : { 1, 2 })
             {
                 Overshoot noise, drums, driven;
-                measure (r, run (r, noiseSignal (r.fs, numCh, 1.5, 2.0f, 21), k.controls), noise);
-                measure (r, run (r, drumLoop (r.fs, numCh, 1.5, 10.0, 31), k.controls), drums);
-                measure (r, run (r, drumLoop (r.fs, numCh, 1.5, 20.0, 7), k.controls), driven);
+                measure (r, run (r, noiseSignal (r.fs, numCh, 1.5, 2.0f, 21), k.controls, 0, nullptr, repaired), noise);
+                measure (r, run (r, drumLoop (r.fs, numCh, 1.5, 10.0, 31), k.controls, 0, nullptr, repaired), drums);
+                measure (r, run (r, drumLoop (r.fs, numCh, 1.5, 20.0, 7), k.controls, 0, nullptr, repaired), driven);
                 const double worst = std::max ({ noise.worst, drums.worst, driven.worst });
                 CHECK_MSG (worst <= 1.0 + 1.0e-6, "%s, fs %.0f, %d ch: peak %.7f (noise %.7f, drums +10 %.7f, drums +20 %.7f)",
                            k.name, r.fs, numCh, worst, noise.worst, drums.worst, driven.worst);
@@ -406,6 +414,70 @@ void testHot()
             }
 
     std::printf ("hot: noise +6 dB, drum loop +10 and +20 dB, three control sets: worst %.6f dB re the ceiling\n", worstDb);
+}
+
+/** tuning.repairOvershoot 0 skips the repair pass. The stage's own output may then pass the ceiling
+    (the drum loop driven 20 dB in with Punch 200 % does), but the catch limiter that follows it in
+    the engine still lets no sample past 1. In between, each band's gain is the linear blend of 1 and
+    its repaired gain, and the output, linear in the gains, is the same blend of the two outputs. */
+void testRepairSwitch()
+{
+    MultibandStage::Controls punchy;
+    punchy.punchOn = true;
+    punchy.punch = 2.0f;
+    punchy.stereoIndTransient = 0.6f;
+    punchy.stereoIndSustain = 0.2f;
+
+    const auto tuned = [] (float amount)
+    {
+        MultibandTuning t;
+        t.repairOvershoot = amount;
+        return t;
+    };
+
+    double worstUnrepairedDb = -100.0, worstCaught = 0.0;
+    for (const Rate& r : kRates)
+        for (int numCh : { 1, 2 })
+        {
+            const Signal in = drumLoop (r.fs, numCh, 1.5, 20.0, 7);
+            bool metersOk = true;
+            const Signal none = run (r, in, punchy, 0, nullptr, tuned (0.0f));
+            const Signal half = run (r, in, punchy, 19, &metersOk, tuned (0.5f));
+            const Signal full = run (r, in, punchy, 0, nullptr, tuned (1.0f));
+            CHECK (metersOk);
+
+            Overshoot unrepaired, repaired;
+            measure (r, none, unrepaired);
+            measure (r, full, repaired);
+            CHECK_MSG (repaired.worst <= 1.0 + 1.0e-6, "fs %.0f, %d ch: repaired peak %.7f", r.fs, numCh, repaired.worst);
+            CHECK_MSG (unrepaired.worst > 1.1, "fs %.0f, %d ch: without the repair the peak is only %.4f", r.fs, numCh, unrepaired.worst);
+            worstUnrepairedDb = std::max (worstUnrepairedDb, testutil::toDb (unrepaired.worst));
+
+            double blendError = 0.0;
+            for (int c = 0; c < numCh; ++c)
+                for (int i = 0; i < length (in); ++i)
+                {
+                    const auto at = [&] (const Signal& x) { return static_cast<double> (x[static_cast<size_t> (c)][static_cast<size_t> (i)]); };
+                    blendError = std::max (blendError, std::abs (at (half) - 0.5 * (at (none) + at (full))));
+                }
+            CHECK_MSG (blendError < 1.0e-5, "fs %.0f, %d ch: repair 0.5 is %.3g off the mean of 0 and 1", r.fs, numCh, blendError);
+
+            // The catch limiter after the unrepaired stage, as the engine wires them.
+            CatchLimiter catcher;
+            catcher.prepare (r.fs, numCh, kMaxBlock, CatchTuning {});
+            Signal caught = none;
+            testutil::forRandomBlocks (length (caught), kMaxBlock, 23, [&] (int offset, int n)
+            {
+                float* ptr[2] = { caught.front().data() + offset, caught.back().data() + offset };
+                catcher.process (ptr, n);
+            });
+            for (const auto& ch : caught)
+                worstCaught = std::max (worstCaught, testutil::maxAbs (ch));
+            CHECK_MSG (worstCaught <= 1.0, "fs %.0f, %d ch: %.7f after the catch limiter", r.fs, numCh, worstCaught);
+        }
+
+    std::printf ("repair off: drum loop +20 dB, Punch 200 %%: stage up to %.2f dB over the ceiling, %.6f after the catch limiter\n",
+                 worstUnrepairedDb, worstCaught);
 }
 
 /** A loud 60 Hz tone and a quiet 3 kHz tone: only the low band comes down. */
@@ -586,6 +658,7 @@ int main()
     }
 
     testHot();
+    testRepairSwitch();
     printTiming();
     return testutil::finish ("test_multiband");
 }

@@ -21,7 +21,9 @@
 // which takes the room away again, and the sum can then land well outside the ceiling on
 // transients. Step 7 allocates once more, on the bands exactly as they leave the gains, and applies
 // whatever is missing per sample, with no envelope: only the bands pushing the overshoot come down,
-// by no more than it takes, and the stage's output stays inside the ceiling.
+// by no more than it takes, and the stage's output stays inside the ceiling. Acting without an
+// envelope, it can distort, so tuning.repairOvershoot scales it: each band's gain moves linearly
+// from 1 (no repair; the catch limiter after the stage takes what is left) to the repaired gain.
 
 #include "lufsmaxx/MultibandStage.h"
 
@@ -437,10 +439,15 @@ void MultibandStage::processChunk (float* const* io, int offset, int numSamples)
             extra[b] = extraRow (b);
         }
 
-        BandAllocator::process (products, c, extra, n, tuning_.allocator);
+        // How much of the repair to apply: 1 the whole repaired gain, 0 none (the pass is skipped).
+        const double amount = static_cast<double> (unitRange (tuning_.repairOvershoot));
+        const bool repair = amount > 0.0;
+
+        if (repair)
+            BandAllocator::process (products, c, extra, n, tuning_.allocator);
 
         // The allocator solved the repair in double precision, and the sum is formed in double too
-        // and rounded once, so the output meets the ceiling to float rounding.
+        // and rounded once, so at amount 1 the output meets the ceiling to float rounding.
         float* const out = audio[ch];
 
         for (int i = 0; i < n; ++i)
@@ -450,12 +457,25 @@ void MultibandStage::processChunk (float* const* io, int offset, int numSamples)
             for (int b = 0; b < kNumBands; ++b)
             {
                 double v = static_cast<double> (products[b][i]);
-                const float e = extra[b][i];
+                const float e = repair ? extra[b][i] : 0.0f;
 
                 if (e > 0.0f)
                 {
-                    v *= dbToLinPrecise (-e);
-                    bandGr_[b] = std::max (bandGr_[b], e - linToDb (demandRow (b, ch)[i]));
+                    // Amount 1 takes the repaired gain as it is, bit for bit. Below 1 the gain
+                    // stays at least 1 - amount, so its logarithm is finite.
+                    float repairDb = e;
+                    if (amount == 1.0)
+                    {
+                        v *= dbToLinPrecise (-e);
+                    }
+                    else
+                    {
+                        const double g = 1.0 + amount * (dbToLinPrecise (-e) - 1.0);
+                        v *= g;
+                        repairDb = static_cast<float> (-20.0 * std::log10 (g));
+                    }
+
+                    bandGr_[b] = std::max (bandGr_[b], repairDb - linToDb (demandRow (b, ch)[i]));
                 }
 
                 total += v;

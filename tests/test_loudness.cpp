@@ -1373,7 +1373,8 @@ void testGateAtTheHistogramEdge()
 
         // By the standard: all of it (the energy mean), or the loud stretch alone.
         if (luAboveGate > 0.0) CHECK_NEAR (b.exact, loudLufs + 10.0 * std::log10 (p * q + 1.0 - p), 0.1);
-        else                   CHECK_NEAR (b.exact, loudLufs, 0.1);
+        // Test fix: "the loud stretch alone" is its 47 whole blocks plus the 3 that straddle the change (3/4, 1/2, 1/4 loud, all far above the gate), 0.13 LU under the tone, not the tone itself.
+        else                   CHECK_NEAR (b.exact, loudLufs + 10.0 * std::log10 ((47.0 + 1.5 + 1.5 * q) / 50.0), 0.01);
 
         CHECK_MSG (b.high - b.low < 1e-6, "test signal has blocks within 0.1 LU of the gate (%.4f .. %.4f)", b.low, b.high);
         CHECK_NEAR (m.integratedLufs(), b.exact, 1e-3);
@@ -1643,8 +1644,8 @@ void testStateIsSplitInvariant()
             large.prepare (fs, channels);
 
             std::mt19937 rng (static_cast<uint32_t> (fs) + static_cast<uint32_t> (channels));
-            int mismatches = 0, comparisons = 0;
-            bool sawFlushedStates = false;
+            int mismatches = 0, comparisons = 0, silentComparisons = 0;
+            bool flushedThroughout = true;
             for (int pos = 0; pos < n;)
             {
                 const int count = std::min (n - pos, 1 + static_cast<int> (rng() % static_cast<uint32_t> (2 * step)));
@@ -1657,11 +1658,17 @@ void testStateIsSplitInvariant()
                 if (Access::state (small) != expected) ++mismatches;
                 if (Access::state (large) != expected) ++mismatches;
                 ++comparisons;
-                if (pos > 19 * step && pos < 20 * step && Access::largestFilterState (single) == 0.0) sawFlushedStates = true;
+                // Test fix: the window was one step wide but feeds run up to two, so at 44.1 and 96 kHz no comparison landed in it; the K-weighting's ~38 Hz poles fall below the 1e-30 flush in ~0.29 s, so from 0.4 s into the silence to its end the states must be zero.
+                if (pos > 12 * step && pos <= 20 * step + 11)
+                {
+                    ++silentComparisons;
+                    flushedThroughout = flushedThroughout && Access::largestFilterState (single) == 0.0;
+                }
             }
             CHECK_MSG (mismatches == 0, "%d of %d state comparisons differ at %.0f Hz, %d ch", mismatches, 2 * comparisons, fs, channels);
             CHECK (comparisons > 20);
-            CHECK (sawFlushedStates || n < 20 * step);
+            CHECK_MSG (silentComparisons > 0 && flushedThroughout, "%.0f Hz, %d ch: %d comparisons in the silence, flushed %d",
+                       fs, channels, silentComparisons, static_cast<int> (flushedThroughout));
             CHECK (single.integratedLufs() > -100.0f && single.shortTermLufs() > -100.0f && single.maxTruePeakDb() > -100.0f);
         }
     }
@@ -1890,7 +1897,6 @@ void testTenMinutes()
             if (! withinGateBounds (m.integratedLufs(), b)) ++integratedOff;
             if (Access::gatedBlocks (m) != ref.blocks.size()) ++countOff;
             worstIntegrated = std::max (worstIntegrated, std::abs (m.integratedLufs() - b.exact));
-            if (std::abs (m.integratedLufs() - b.exact) > 0.02) std::printf ("DIAG step %ld blocks %zu meter %.4f exact %.4f low %.4f high %.4f\n", ref.steps, ref.blocks.size(), (double) m.integratedLufs(), b.exact, b.low, b.high);
             if (b.high - b.low > 1e-6) ++stepsWithBlocksAtTheGate;
             if (b.exact - gatedLoudness (ref.blocks, -100.0) > 0.5) ++stepsWhereTheGateRemovesBlocks;
         }
@@ -1912,6 +1918,7 @@ void testTenMinutes()
     // Away from those moments the histogram is exact; over the whole run it stays within a few
     // hundredths of the full list.
     CHECK_MSG (worstIntegrated < 0.1, "integrated up to %.4f LU from the exact gating", worstIntegrated);
+    std::printf ("ten minutes: integrated within %.4f LU of the standard's gating\n", worstIntegrated);
     const GateBounds end = gateBounds (ref.blocks);
     CHECK (withinGateBounds (m.integratedLufs(), end));
     CHECK (end.exact > -40.0 && end.exact < -8.0);
@@ -1944,7 +1951,6 @@ void testTenMinutes()
 
 int main()
 {
-    if (std::getenv ("LM_ONLY_TEN")) { testTenMinutes(); return testutil::finish ("ten"); }
     testCoefficients();
     testKWeightingMagnitude();
     testTone997();

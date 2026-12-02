@@ -25,13 +25,17 @@ struct MultibandTuning
     PunchTuning punch;
     TruePeakTuning truePeak;        ///< for the band-sum true-peak check
     float selectorLinkBelow = 0.005f; ///< the selector analyses the channels as one while both stereo independences are below this
+    /** How much of the per-sample repair pass (step 7 in MultibandStage.cpp) is applied, 0..1: each
+        band's gain is 1 + repairOvershoot (repaired gain - 1). 1 keeps the stage's output inside the
+        ceiling; 0 skips the pass, which has no envelope, and leaves the overshoot to the catch limiter. */
+    float repairOvershoot = 1.0f;
 
     template <class V> void visit (V&& v)
     {
         v.group ("crossover", crossover); v.group ("family", family); v.group ("selector", selector);
         v.group ("psycho", psycho); v.group ("allocator", allocator); v.group ("link", link);
         v.group ("punch", punch); v.group ("truePeak", truePeak);
-        v ("selectorLinkBelow", selectorLinkBelow);
+        v ("selectorLinkBelow", selectorLinkBelow); v ("repairOvershoot", repairOvershoot);
     }
 };
 
