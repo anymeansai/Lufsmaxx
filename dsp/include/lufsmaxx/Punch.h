@@ -3,7 +3,10 @@
 #include <vector>
 
 #include "lufsmaxx/Settings.h"
+#include "lufsmaxx/util/DelayLine.h"
+#include "lufsmaxx/util/HannSmoother.h"
 #include "lufsmaxx/util/Math.h"
+#include "lufsmaxx/util/SlidingMax.h"
 
 namespace lufsmaxx {
 
@@ -37,8 +40,41 @@ public:
     void process (float* const* io, int numSamples) noexcept;
 
 private:
-    std::vector<float> state_;      // implementer: replace with real members
-    int latency_ = 0;
+    // How the pieces fit together (the details are in Punch.cpp):
+    //
+    //   detector on the undelayed input -> raw boost in dB -> hold -> Hann smoothing -> gain on the delayed audio
+    //
+    // With LA = lookaheadSec in samples, the smoothing window is 2*LA+1 samples long and the audio is
+    // delayed by 2*LA. A boost triggered by an attack has then finished its ramp when the attack leaves
+    // the delay, and the ramp itself starts 2*LA earlier, on the material in front of the attack. The
+    // delay is the latency, the same with the stage on or off.
+
+    // --- Fixed by prepare() ---
+    int numCh_ = 0;
+    int latency_ = 0;               ///< 2*LA: how late the audio is
+    float maxBoostDb_ = 0.0f;       ///< boost at amount 1 for a full transient, never negative
+    double fastCoeff_ = 1.0;        ///< one-pole coefficients, as in y += a * (x - y)
+    double slowCoeff_ = 1.0;
+    double sensitivityDb_ = 0.0;    ///< fast/slow difference where the boost starts
+    double strengthPerDb_ = 0.0;    ///< 1 / rangeDb (0 for a range that is not positive)
+    double startRatio_ = 1.0;       ///< sensitivityDb as a fast/slow ratio: at or below it there is no boost
+    double fullRatio_ = 1.0;        ///< ratio at and above which the boost is full
+
+    // --- Set by the user ---
+    bool on_ = false;
+    float amount_ = 0.0f;           ///< already limited to the parameter range
+
+    // --- Running state ---
+    DelayLine delay_[kMaxChannels]; ///< the audio, late by 2*LA
+    SlidingMax hold_;               ///< keeps the raw boost up for holdSec after the detector lets go
+    HannSmoother smooth_;           ///< turns the held steps into ramps of 2*LA samples
+    double fast_ = 0.0;             ///< level followers of the linked magnitude
+    double slow_ = 0.0;
+
+    // While the boost is flat the gain does not change, so the last conversion from dB is kept.
+    // A pure function of its key: it cannot change the output.
+    float boostDb_ = 0.0f;
+    float gain_ = 1.0f;             ///< linear gain for boostDb_
 };
 
 } // namespace lufsmaxx

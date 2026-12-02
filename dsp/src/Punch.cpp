@@ -1,0 +1,215 @@
+// Punch: transient emphasis. A short, bounded boost on attacks, one gain for all channels, applied to
+// the delayed signal.
+//
+// Per sample:
+//   1. Detector. The largest |x| across channels, on the undelayed input, feeds a fast and a slow
+//      one-pole follower. On an attack the fast one runs ahead; their ratio in dB, taken from
+//      sensitivityDb over a span of rangeDb, is the transient strength 0..1.
+//   2. Raw boost. Strength x amount x maxBoostDb, in dB. Zero while the stage is off.
+//   3. Hold. The largest raw boost of the last holdSec. The detector lets go within a few fast time
+//      constants; the hold decides how much of the attack is lifted.
+//   4. Smoothing. A Hann-weighted mean over 2*LA+1 samples turns the held steps into ramps, so the
+//      gain has no corners. The audio is 2*LA late: the ramp is complete when the attack arrives.
+//   5. Gain. The delayed samples are multiplied by 10^(boost/20), or copied when the boost is zero.
+//
+// The followers never stop, also while the stage is off, so switching on behaves as if the detector
+// had been listening all along. On/off and amount changes need no ramp of their own: they change the
+// raw boost, which reaches the audio through the same hold and smoothing as everything else.
+
+#include "lufsmaxx/Punch.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+namespace lufsmaxx {
+
+namespace {
+
+// Range of the Amount parameter (Settings::punch).
+constexpr float kMaxAmount = 2.0f;
+
+// Added to both followers before the ratio is taken (-180 dB). Digital silence then reads as "no
+// difference" instead of 0/0, and material far below any real noise floor cannot fake a transient.
+constexpr double kDetectorFloor = 1e-9;
+
+// Follower states this small are inaudible by hundreds of dB. Setting them to zero keeps the
+// recursions out of the denormal range and makes silence end in exactly the state reset() gives.
+constexpr double kFlushBelow = 1e-30;
+
+// An infinite sample must not get into the followers: they could never come back from it.
+constexpr float kLargestLevel = std::numeric_limits<float>::max();
+
+/** Not-a-number counts as no punch. */
+float limitAmount (float amount) noexcept
+{
+    return amount > 0.0f ? std::min (amount, kMaxAmount) : 0.0f;
+}
+
+int secondsToSamples (float seconds, double sampleRate) noexcept
+{
+    return seconds > 0.0f ? roundToInt (static_cast<double> (seconds) * sampleRate) : 0;
+}
+
+double dbToRatio (double db) noexcept { return std::pow (10.0, db / 20.0); }
+
+} // namespace
+
+//======================================================================================================
+
+void Punch::prepare (double sampleRate, int numChannels, int /*maxBlockSize*/, const PunchTuning& tuning)
+{
+    // process() works sample by sample and keeps no per-block buffers, so the block size sizes nothing.
+    numCh_ = std::clamp (numChannels, 0, kMaxChannels);
+
+    const int lookahead = secondsToSamples (tuning.lookaheadSec, sampleRate);
+    latency_ = 2 * lookahead;
+
+    for (int ch = 0; ch < kMaxChannels; ++ch)
+        delay_[ch].prepare (ch < numCh_ ? latency_ : 0);
+
+    // The window covers the current sample and the hold time behind it.
+    hold_.prepare (secondsToSamples (tuning.holdSec, sampleRate) + 1);
+    smooth_.prepare (latency_ + 1);
+
+    fastCoeff_ = onePoleCoeff (tuning.fastSec, sampleRate);
+    slowCoeff_ = onePoleCoeff (tuning.slowSec, sampleRate);
+
+    // A negative maximum would turn the boost into a cut, which the hold (a maximum) cannot carry.
+    maxBoostDb_ = tuning.maxBoostDb > 0.0f ? tuning.maxBoostDb : 0.0f;
+
+    // A range that is not positive makes the strength a switch at sensitivityDb.
+    const double range = tuning.rangeDb > 0.0f ? static_cast<double> (tuning.rangeDb) : 0.0;
+    sensitivityDb_ = tuning.sensitivityDb;
+    strengthPerDb_ = range > 0.0 ? 1.0 / range : 0.0;
+    startRatio_ = dbToRatio (sensitivityDb_);
+    fullRatio_ = dbToRatio (sensitivityDb_ + range);
+
+    reset();
+}
+
+void Punch::reset()
+{
+    for (auto& d : delay_)
+        d.reset();
+
+    hold_.reset();
+    smooth_.reset();
+
+    // Where endless silence leaves the detector.
+    fast_ = 0.0;
+    slow_ = 0.0;
+
+    boostDb_ = 0.0f;
+    gain_ = 1.0f;
+}
+
+int Punch::latency() const noexcept { return latency_; }
+
+void Punch::setParams (bool on, float amount) noexcept
+{
+    on_ = on;
+    amount_ = limitAmount (amount);
+}
+
+//======================================================================================================
+
+void Punch::process (float* const* io, int numSamples) noexcept
+{
+    if (numSamples <= 0)
+        return;
+
+    const int numCh = numCh_;
+    const double fastCoeff = fastCoeff_;
+    const double slowCoeff = slowCoeff_;
+    const double sensitivityDb = sensitivityDb_;
+    const double strengthPerDb = strengthPerDb_;
+    const double startRatio = startRatio_;
+    const double fullRatio = fullRatio_;
+
+    // Boost in dB for a full transient with the settings of this block.
+    const float fullBoostDb = on_ ? amount_ * maxBoostDb_ : 0.0f;
+
+    // The smoothed boost is a weighted mean of raw boosts, none of which exceeds this. The limit only
+    // stops rounding in the mean from carrying the gain past the documented maximum.
+    const float boostCeilingDb = kMaxAmount * maxBoostDb_;
+
+    // Locals for the block: the compiler cannot keep members in registers across the writes to io.
+    double fast = fast_;
+    double slow = slow_;
+    float boostDb = boostDb_;
+    float gain = gain_;
+
+    for (int i = 0; i < numSamples; ++i)
+    {
+        // --- Detector ----------------------------------------------------------------------------
+        float peak = 0.0f;
+
+        for (int ch = 0; ch < numCh; ++ch)
+        {
+            const float magnitude = std::abs (io[ch][i]);
+
+            if (magnitude > peak)   // false for a NaN sample, which therefore never reaches the state
+                peak = magnitude;
+        }
+
+        const double level = std::min (peak, kLargestLevel);
+
+        fast += fastCoeff * (level - fast);
+        slow += slowCoeff * (level - slow);
+
+        if (fast < kFlushBelow) fast = 0.0;
+        if (slow < kFlushBelow) slow = 0.0;
+
+        // --- Raw boost -----------------------------------------------------------------------------
+        float raw = 0.0f;
+
+        if (fullBoostDb > 0.0f)
+        {
+            const double quick = fast + kDetectorFloor;
+            const double steady = slow + kDetectorFloor;
+
+            // Steady material sits below the start ratio and a clear attack above the full ratio, so
+            // the logarithm is only needed for the samples in between.
+            if (quick >= steady * fullRatio)
+            {
+                raw = fullBoostDb;
+            }
+            else if (quick > steady * startRatio)
+            {
+                const double differenceDb = 20.0 * std::log10 (quick / steady);
+                const double strength = std::clamp ((differenceDb - sensitivityDb) * strengthPerDb, 0.0, 1.0);
+                raw = static_cast<float> (static_cast<double> (fullBoostDb) * strength);
+            }
+        }
+
+        // --- Hold and smoothing ----------------------------------------------------------------------
+        const float boost = std::min (smooth_.push (hold_.push (raw)), boostCeilingDb);
+
+        // --- Gain on the delayed signal ----------------------------------------------------------------
+        if (boost > 0.0f)
+        {
+            if (boost != boostDb)
+            {
+                boostDb = boost;
+                gain = dbToLin (boost);
+            }
+
+            for (int ch = 0; ch < numCh; ++ch)
+                io[ch][i] = delay_[ch].push (io[ch][i]) * gain;
+        }
+        else
+        {
+            // No boost: hand the delayed samples on untouched instead of multiplying by a computed one.
+            for (int ch = 0; ch < numCh; ++ch)
+                io[ch][i] = delay_[ch].push (io[ch][i]);
+        }
+    }
+
+    fast_ = fast;
+    slow_ = slow;
+    boostDb_ = boostDb;
+    gain_ = gain;
+}
+
+} // namespace lufsmaxx

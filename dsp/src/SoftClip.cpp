@@ -25,6 +25,7 @@ namespace lufsmaxx {
 
 namespace {
 
+constexpr int kNumShapes = static_cast<int> (std::size (SoftClipTuning{}.drive));
 constexpr int kOversampling = 4;        // what Oversampler4x does
 constexpr float kCeiling = 1.0f;        // unity-ceiling domain: the curve tops out here
 constexpr float kKneeEnd = 2.0f;        // the knee polynomial is defined on t in [0, kKneeEnd]
@@ -61,10 +62,7 @@ float limitDrive (float drive) noexcept { return drive > 0.0f ? drive : 0.0f; }
 float limitKneeStart (float v0) noexcept { return v0 > 0.0f ? std::min (v0, kCeiling) : 0.0f; }
 float limitMix (float mix) noexcept { return mix > 0.0f ? std::min (mix, 1.0f) : 0.0f; }
 
-int limitShape (int shape) noexcept
-{
-    return std::clamp (shape, 0, static_cast<int> (std::size (SoftClipTuning().drive)) - 1);
-}
+int limitShape (int shape) noexcept { return std::clamp (shape, 0, kNumShapes - 1); }
 
 /** Number of polynomial terms up to the last non-zero coefficient. Leaving out trailing zeros does
     not change the value: they only add 0 at the start of the evaluation below. */

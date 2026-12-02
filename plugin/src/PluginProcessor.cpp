@@ -236,6 +236,21 @@ void LufsMaxxProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();   // a detached copy with the current parameter values
 
+    // Always write the parameters in their declared order, so that the same settings give the
+    // same bytes whether or not a state was restored before (hosts compare saved states).
+    int position = 0;
+
+    for (auto* parameter : getParameters())
+    {
+        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (parameter))
+        {
+            const auto entry = state.getChildWithProperty (state_key::parameterId, ranged->getParameterID());
+
+            if (entry.isValid())
+                state.moveChild (state.indexOf (entry), position++, nullptr);
+        }
+    }
+
     state.setProperty (state_key::formatVersion, stateFormatVersion, nullptr);
     state.setProperty (state_key::pluginVersion, JucePlugin_VersionString, nullptr);
 
