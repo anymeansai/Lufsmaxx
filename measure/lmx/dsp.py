@@ -63,7 +63,11 @@ def tone_fit(x: np.ndarray, fs: float, freqs, window: bool = True) -> np.ndarray
         w = np.sqrt(np.maximum(signal.windows.blackmanharris(n, sym=False), 0.0))
         basis = basis * w[:, None]
         x = x * w
-    sol, *_ = np.linalg.lstsq(basis, x, rcond=None)
+    # Normal equations: the columns are near-orthogonal sinusoids, so this is well conditioned.
+    try:
+        sol = np.linalg.solve(basis.T @ basis, basis.T @ x)
+    except np.linalg.LinAlgError:
+        sol, *_ = np.linalg.lstsq(basis, x, rcond=None)
     k = len(freqs)
     return sol[:k] + 1j * sol[k:]
 

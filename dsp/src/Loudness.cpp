@@ -64,7 +64,17 @@ inline double dbToGain (double db) noexcept { return std::pow (10.0, db / 20.0);
 
 inline double lufsOf (double energy) noexcept { return kLoudnessOffset + 10.0 * std::log10 (energy); }
 
-inline double flushed (double v) noexcept { return std::abs (v) < kFlushBelow ? 0.0 : v; }
+/** Zeroes a biquad's two states once both have died away. They go together or not at all: the
+    states of the high-pass are large and nearly cancel, so zeroing one alone would leave the
+    other as a fresh impulse, and the filter would keep itself ringing at the threshold for good. */
+inline void flushTogether (double& s1, double& s2) noexcept
+{
+    if (std::abs (s1) < kFlushBelow && std::abs (s2) < kFlushBelow)
+    {
+        s1 = 0.0;
+        s2 = 0.0;
+    }
+}
 
 /** Zeroth-order modified Bessel function of the first kind, by its power series. */
 double besselI0 (double x) noexcept
@@ -231,12 +241,14 @@ void LoudnessMeter::measureLoudness (Channel& c, const float* x, int numSamples)
         const double in = static_cast<double> (x[i]);
 
         const double v = s.b0 * in + s1;
-        s1 = flushed (s.b1 * in - s.a1 * v + s2);
-        s2 = flushed (s.b2 * in - s.a2 * v);
+        s1 = s.b1 * in - s.a1 * v + s2;
+        s2 = s.b2 * in - s.a2 * v;
+        flushTogether (s1, s2);
 
         const double y = h.b0 * v + h1;
-        h1 = flushed (h.b1 * v - h.a1 * y + h2);
-        h2 = flushed (h.b2 * v - h.a2 * y);
+        h1 = h.b1 * v - h.a1 * y + h2;
+        h2 = h.b2 * v - h.a2 * y;
+        flushTogether (h1, h2);
 
         sum += y * y;
     }
@@ -402,7 +414,9 @@ float LoudnessMeter::integratedLufs() const noexcept { return integrated_; }
 
 float LoudnessMeter::maxTruePeakDb() const noexcept
 {
-    return peak_ > 0.0f ? std::max (kFloor, 20.0f * std::log10 (peak_)) : kFloor;
+    // An infinite sample reads as the largest finite value, so the reading itself is always finite.
+    const float peak = std::min (peak_, std::numeric_limits<float>::max());
+    return peak > 0.0f ? std::max (kFloor, 20.0f * std::log10 (peak)) : kFloor;
 }
 
 } // namespace lufsmaxx

@@ -17,6 +17,9 @@ constexpr int kFormatPcm = 1;
 constexpr int kFormatFloat = 3;
 constexpr int kFormatExtensible = 0xFFFE;
 
+// A RIFF file cannot be larger than 4 GB plus its 8-byte header; allow for some trailing bytes.
+constexpr long long kMaxFileBytes = 0x100000000LL + (1 << 20);
+
 // Bytes 2..15 of the sub-format GUID of every "wave format tag" sub-format; bytes 0..1 hold the tag.
 constexpr std::uint8_t kGuidTail[14] = { 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71 };
 
@@ -274,6 +277,11 @@ bool readWav (const std::string& path, AudioBuffer& out, std::string& error, Wav
     if (! file || length < 0)
     {
         error = path + ": cannot read the file (is it a regular file?)";
+        return false;
+    }
+    if (length > kMaxFileBytes)     // also what a directory looks like on some systems
+    {
+        error = path + ": too large to be a RIFF/WAVE file (" + std::to_string (length) + " bytes)";
         return false;
     }
 

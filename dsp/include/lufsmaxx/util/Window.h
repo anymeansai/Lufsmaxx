@@ -23,7 +23,7 @@ int kaiserLengthEstimate (double attenuationDb, double transitionWidthRadians);
 void kaiserWindow (float* w, int length, double beta);
 
 /** Periodic Hann window for STFT analysis: w[n] = 0.5 - 0.5 cos (2 pi n / length).
-    Copies shifted by length/2 add up to exactly 1. */
+    Copies shifted by half an (even) length add up to 1. */
 void hannWindowPeriodic (float* w, int length);
 
 /** Kaiser-windowed sinc low-pass. cutoffNormalised is the -6 dB point in cycles per sample
