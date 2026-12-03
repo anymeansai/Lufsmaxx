@@ -1,0 +1,12 @@
+{
+ "_job": "fitted-2-core: core limiter timing and Character law, fitted on base/char5/char10, segments steps_1k ramp_100 bursts_1k dense_bursts bursts_80 noise_step chord_step isp_fs4 tone_5k_hot mix",
+ "_note": "indexFloor 1 with holdMinSec 0.26 ms (12 samples at 48k): candidate 1 is the fastest one that is ripple-free on a 1 kHz sine; below 1 the selector blends in candidate 0 (pure clipping) and steady-tone THD jumps from -140 to about -38 dB. releaseSlowMinSec 0 makes the slow release linear in k.",
+ "multiband.family.holdMaxSec": 0.00659489,
+ "multiband.family.holdMinSec": 0.00026,
+ "multiband.family.releaseSlowMaxSec": 0.24165,
+ "multiband.family.releaseSlowMinSec": 0.0,
+ "multiband.selector.capBase.1": 0.45,
+ "multiband.selector.capPerCharacter.1": 0.02,
+ "multiband.selector.capSlope": 0.3,
+ "multiband.selector.indexFloor": 1.0
+}
