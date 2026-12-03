@@ -3,16 +3,18 @@
     "timeConstantSec": 0.2
   },
   "lift": {
-    "fullBelowDb": -14.95,
-    "noneAboveDb": 3.03,
-    "curve": 0.838,
-    "lookaheadSec": 0.0101,
-    "attackSec": 0.00068,
-    "releaseFastSec": 0.197,
-    "releaseSlowSec": 0.43,
-    "sustainSec": 0.171,
+    "fullBelowDb": -14.94,
+    "noneAboveDb": 2.76,
+    "curve": 0.876,
+    "lookaheadSec": 0.0109,
+    "attackSec": 0.00184,
+    "releaseFastSec": 0.196,
+    "releaseSlowSec": 0.877,
+    "sustainSec": 0.0697,
     "gainSmoothSec": 0.03,
-    "switchFadeSec": 0.02
+    "switchFadeSec": 0.02,
+    "quickShare": 0,
+    "releaseQuickSec": 0.02
   },
   "softClip": {
     "drive": [1.19, 1.4161, 1.685159],
@@ -37,26 +39,33 @@
       "holdMinSec": 0.00026,
       "holdMaxSec": 0.00659489,
       "releaseFastMinSec": 0,
-      "releaseFastMaxSec": 0.01,
+      "releaseFastMaxSec": 0.00059604645,
       "releaseSlowMinSec": 0,
-      "releaseSlowMaxSec": 0.24165,
+      "releaseSlowMaxSec": 0.1,
       "activity": {
-        "riseSec": 0.04,
-        "fallSec": 0.08,
+        "riseSec": 0.004,
+        "fallSec": 0.3,
         "floorDb": 0
       }
     },
     "selector": {
       "frameSec": 0.04,
-      "toleranceDbAtZero": 6,
-      "toleranceDbPerUnit": -2,
+      "toleranceDbAtZero": -5,
+      "toleranceDbPerUnit": -1.4,
       "slowPenaltyDbPerStep": 0.6,
       "indexFloor": 1,
       "capBase": [1, 0.45, 0.2625, 0.1125],
       "capPerCharacter": [0, 0.02, 0.02, 0.01],
       "capSlope": 0.3,
       "decimateBandHz": 20000,
-      "decimateAttenuationDb": 60
+      "decimateAttenuationDb": 60,
+      "floorTonalityMix": 1,
+      "floorLowHz": 100,
+      "floorHighHz": 16000,
+      "floorNoiseFlatnessDb": -3,
+      "floorToneFlatnessDb": -30,
+      "floorSmoothSec": 0.1,
+      "floorTonalityExponent": 1
     },
     "psycho": {
       "fullScaleDbSpl": 92,
@@ -69,8 +78,8 @@
       "maskOffsetPerBarkDb": 0.25,
       "tonalityDb": 0,
       "noiseBonusDb": 0,
-      "onsetBonusDb": 0,
-      "onsetSec": 0.05,
+      "onsetBonusDb": 12,
+      "onsetSec": 0.1,
       "tonalityWidthBark": 1,
       "tonalityNoiseFlatnessDb": -3,
       "tonalityToneFlatnessDb": -30,
@@ -89,13 +98,15 @@
       "ratioHi": 3.5
     },
     "punch": {
-      "maxBoostDb": 2.5,
+      "maxBoostDb": 5,
       "fastSec": 0.0001125,
       "slowSec": 0.002066,
-      "holdSec": 0.026,
-      "lookaheadSec": 0.0073,
+      "holdSec": 0.032,
+      "lookaheadSec": 0.0013,
       "sensitivityDb": 8.31,
-      "rangeDb": 4.26
+      "rangeDb": 4.26,
+      "gateStartDb": -6,
+      "gateRangeDb": 6
     },
     "truePeak": {
       "oversample": 8,

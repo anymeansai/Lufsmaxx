@@ -19,13 +19,15 @@ struct LiftTuning
     float sustainSec = 0.15f;       ///< time scale that separates "short" from "sustained"
     float gainSmoothSec = 0.03f;    ///< smoothing of amount changes
     float switchFadeSec = 0.02f;
+    float quickShare = 0.0f;        ///< part of the lift (0..1) that returns with releaseQuickSec (0 = one release state)
+    float releaseQuickSec = 0.02f;  ///< return of the quick part, whatever came before
 
     template <class V> void visit (V&& v)
     {
         v ("fullBelowDb", fullBelowDb); v ("noneAboveDb", noneAboveDb); v ("curve", curve);
         v ("lookaheadSec", lookaheadSec); v ("attackSec", attackSec); v ("releaseFastSec", releaseFastSec);
         v ("releaseSlowSec", releaseSlowSec); v ("sustainSec", sustainSec); v ("gainSmoothSec", gainSmoothSec);
-        v ("switchFadeSec", switchFadeSec);
+        v ("switchFadeSec", switchFadeSec); v ("quickShare", quickShare); v ("releaseQuickSec", releaseQuickSec);
     }
 };
 
@@ -50,7 +52,11 @@ private:
     //   boost in dB = effective amount x share
     //
     // The share (0..1) is the part that follows the programme: it chases the static taper of the held
-    // peak level with the attack and the programme-dependent release. The effective amount is the part
+    // peak level with the attack and a release. Two followers chase the same taper with the same attack:
+    // the main one releases at a speed that depends on what came before, the quick one always at
+    // releaseQuickSec. The share is their blend, quickShare x quick + (1 - quickShare) x main, so the
+    // lift can come back in two stages: the quick part within a few tens of ms, the rest after the
+    // programme. With quickShare 0 the share is the main follower alone. The effective amount is the part
     // that follows the user: the smoothed Amount times the on/off ramp. Keeping the two apart means
     // that the boost can never exceed the amount, and that it is exactly zero the moment the stage has
     // faded out, so "off" can be a plain copy without a step in the gain.
@@ -63,7 +69,10 @@ private:
     double attackCoeff_ = 1.0;      ///< one-pole coefficients, as in y += a * (x - y)
     double releaseFastCoeff_ = 1.0;
     double releaseSlowCoeff_ = 1.0;
+    double releaseQuickCoeff_ = 1.0;
     double sustainCoeff_ = 1.0;
+    double quickShare_ = 0.0;       ///< tuning.quickShare limited to 0..1
+    double mainShare_ = 1.0;        ///< 1 - quickShare_
     double amountCoeff_ = 1.0;
 
     // --- Set by the user ---
@@ -81,7 +90,8 @@ private:
     double amount_ = 0.0;           ///< smoothed amount in dB
 
     // Smoother states are double: in float a slow one-pole stops short of its target by a visible margin.
-    double share_ = 1.0;            ///< part of the effective amount applied right now
+    double share_ = 1.0;            ///< main follower: release after the programme
+    double shareQuick_ = 1.0;       ///< quick follower: release at releaseQuickSec
     double sustain_ = 0.0;          ///< 0 after short peaks .. 1 after sustained loud passages
 
     // The held peak and the boost both stay put for runs of samples, so the last result of each

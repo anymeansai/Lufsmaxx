@@ -20,16 +20,18 @@ Tuning makeFittedTuning() noexcept
     put (t.dc.timeConstantSec, 0.2);
 
     // lift
-    put (t.lift.fullBelowDb, -14.95);  // fitted (fitted-4-lift), default -20
-    put (t.lift.noneAboveDb, 3.03);  // fitted (fitted-4-lift), default -1
-    put (t.lift.curve, 0.838);  // fitted (fitted-4-lift), default 1
-    put (t.lift.lookaheadSec, 0.0101);  // fitted (fitted-4-lift), default 0.005
-    put (t.lift.attackSec, 0.00068);  // fitted (fitted-4-lift), default 0.002
-    put (t.lift.releaseFastSec, 0.197);  // fitted (fitted-4-lift), default 0.05
-    put (t.lift.releaseSlowSec, 0.43);  // fitted (fitted-4-lift), default 0.25
-    put (t.lift.sustainSec, 0.171);  // fitted (fitted-4-lift), default 0.15
+    put (t.lift.fullBelowDb, -14.94);  // fitted (fitted-4-lift), default -20
+    put (t.lift.noneAboveDb, 2.76);  // fitted (fitted-4-lift), default -1
+    put (t.lift.curve, 0.876);  // fitted (fitted-4-lift), default 1
+    put (t.lift.lookaheadSec, 0.0109);  // fitted (fitted-4-lift), default 0.005
+    put (t.lift.attackSec, 0.00184);  // fitted (fitted-4-lift), default 0.002
+    put (t.lift.releaseFastSec, 0.196);  // fitted (fitted-4-lift), default 0.05
+    put (t.lift.releaseSlowSec, 0.877);  // fitted (fitted-4-lift), default 0.25
+    put (t.lift.sustainSec, 0.0697);  // fitted (fitted-4-lift), default 0.15
     put (t.lift.gainSmoothSec, 0.03);
     put (t.lift.switchFadeSec, 0.02);
+    put (t.lift.quickShare, 0.0);
+    put (t.lift.releaseQuickSec, 0.02);
 
     // softClip
     put (t.softClip.drive[0], 1.19);  // fitted (fitted-3-softclip), default 1.25
@@ -68,17 +70,17 @@ Tuning makeFittedTuning() noexcept
     put (t.multiband.family.holdMinSec, 0.00026);  // fitted (fitted-2-core), default 3e-05
     put (t.multiband.family.holdMaxSec, 0.00659489);  // fitted (fitted-2-core), default 0.004
     put (t.multiband.family.releaseFastMinSec, 0.0);
-    put (t.multiband.family.releaseFastMaxSec, 0.01);
+    put (t.multiband.family.releaseFastMaxSec, 0.00059604645);  // fitted (fitted-2-core), default 0.01
     put (t.multiband.family.releaseSlowMinSec, 0.0);  // fitted (fitted-2-core), default 0.02
-    put (t.multiband.family.releaseSlowMaxSec, 0.24165);  // fitted (fitted-2-core), default 0.12
-    put (t.multiband.family.activity.riseSec, 0.04);
-    put (t.multiband.family.activity.fallSec, 0.08);
+    put (t.multiband.family.releaseSlowMaxSec, 0.1);  // fitted (fitted-2-core), default 0.12
+    put (t.multiband.family.activity.riseSec, 0.004);  // fitted (fitted-2-core), default 0.04
+    put (t.multiband.family.activity.fallSec, 0.3);  // fitted (fitted-2-core), default 0.08
     put (t.multiband.family.activity.floorDb, 0.0);
 
     // multiband.selector
     put (t.multiband.selector.frameSec, 0.04);
-    put (t.multiband.selector.toleranceDbAtZero, 6.0);
-    put (t.multiband.selector.toleranceDbPerUnit, -2.0);
+    put (t.multiband.selector.toleranceDbAtZero, -5.0);  // fitted (fitted-2-core), default 6
+    put (t.multiband.selector.toleranceDbPerUnit, -1.4);  // fitted (fitted-2-core), default -2
     put (t.multiband.selector.slowPenaltyDbPerStep, 0.6);
     put (t.multiband.selector.indexFloor, 1.0);  // fitted (fitted-2-core), default 0
     put (t.multiband.selector.capBase[0], 1.0);
@@ -92,6 +94,13 @@ Tuning makeFittedTuning() noexcept
     put (t.multiband.selector.capSlope, 0.3);  // fitted (fitted-2-core), default 0.5
     put (t.multiband.selector.decimateBandHz, 20000.0);
     put (t.multiband.selector.decimateAttenuationDb, 60.0);
+    put (t.multiband.selector.floorTonalityMix, 1.0);  // fitted (fitted-2-core), default 0
+    put (t.multiband.selector.floorLowHz, 100.0);
+    put (t.multiband.selector.floorHighHz, 16000.0);  // fitted (fitted-2-core), default 8000
+    put (t.multiband.selector.floorNoiseFlatnessDb, -3.0);
+    put (t.multiband.selector.floorToneFlatnessDb, -30.0);
+    put (t.multiband.selector.floorSmoothSec, 0.1);
+    put (t.multiband.selector.floorTonalityExponent, 1.0);
 
     // multiband.psycho
     put (t.multiband.psycho.fullScaleDbSpl, 92.0);
@@ -104,8 +113,8 @@ Tuning makeFittedTuning() noexcept
     put (t.multiband.psycho.maskOffsetPerBarkDb, 0.25);
     put (t.multiband.psycho.tonalityDb, 0.0);
     put (t.multiband.psycho.noiseBonusDb, 0.0);
-    put (t.multiband.psycho.onsetBonusDb, 0.0);
-    put (t.multiband.psycho.onsetSec, 0.05);
+    put (t.multiband.psycho.onsetBonusDb, 12.0);  // fitted (fitted-2-core), default 0
+    put (t.multiband.psycho.onsetSec, 0.1);  // fitted (fitted-2-core), default 0.05
     put (t.multiband.psycho.tonalityWidthBark, 1.0);
     put (t.multiband.psycho.tonalityNoiseFlatnessDb, -3.0);
     put (t.multiband.psycho.tonalityToneFlatnessDb, -30.0);
@@ -127,13 +136,15 @@ Tuning makeFittedTuning() noexcept
     put (t.multiband.link.ratioHi, 3.5);
 
     // multiband.punch
-    put (t.multiband.punch.maxBoostDb, 2.5);  // fitted (fitted-5-punch), default 6
+    put (t.multiband.punch.maxBoostDb, 5.0);  // fitted (fitted-5-punch), default 6
     put (t.multiband.punch.fastSec, 0.0001125);  // fitted (fitted-5-punch), default 0.001
     put (t.multiband.punch.slowSec, 0.002066);  // fitted (fitted-5-punch), default 0.05
-    put (t.multiband.punch.holdSec, 0.026);  // fitted (fitted-5-punch), default 0.015
-    put (t.multiband.punch.lookaheadSec, 0.0073);  // fitted (fitted-8-joint), default 0.002
+    put (t.multiband.punch.holdSec, 0.032);  // fitted (fitted-5-punch), default 0.015
+    put (t.multiband.punch.lookaheadSec, 0.0013);  // fitted (fitted-5-punch), default 0.002
     put (t.multiband.punch.sensitivityDb, 8.31);  // fitted (fitted-5-punch), default 3
     put (t.multiband.punch.rangeDb, 4.26);  // fitted (fitted-5-punch), default 9
+    put (t.multiband.punch.gateStartDb, -6.0);
+    put (t.multiband.punch.gateRangeDb, 6.0);
 
     // multiband.truePeak
     put (t.multiband.truePeak.oversample, 8.0);

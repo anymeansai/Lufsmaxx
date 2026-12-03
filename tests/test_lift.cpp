@@ -249,6 +249,8 @@ Reference reference (const Audio& in, double fs, double amountDb, const LiftTuni
     const double fast = refCoeff (t.releaseFastSec, fs);
     const double slow = refCoeff (t.releaseSlowSec, fs);
     const double sustainCoeff = refCoeff (t.sustainSec, fs);
+    const double quick = refCoeff (t.releaseQuickSec, fs);
+    const double q = t.quickShare > 0.0f ? std::min (static_cast<double> (t.quickShare), 1.0) : 0.0;
 
     std::vector<double> peak (static_cast<size_t> (n), 0.0);
     for (const auto& ch : in)
@@ -260,7 +262,7 @@ Reference reference (const Audio& in, double fs, double amountDb, const LiftTuni
     r.boostDb.assign (static_cast<size_t> (n), 0.0);
 
     const double silenceTaper = refTaper (-120.0, t);
-    double boost = amountDb * silenceTaper;
+    double boostMain = amountDb * silenceTaper, boostQuick = boostMain;
     double sustain = 1.0 - silenceTaper;
 
     for (int i = 0; i < n; ++i)
@@ -275,7 +277,10 @@ Reference reference (const Audio& in, double fs, double amountDb, const LiftTuni
         const double target = amountDb * taper;
 
         sustain += sustainCoeff * ((1.0 - taper) - sustain);
-        boost += (target < boost ? attack : fast + sustain * (slow - fast)) * (target - boost);
+        // Two followers of the same target with the same attack, blended.
+        boostMain += (target < boostMain ? attack : fast + sustain * (slow - fast)) * (target - boostMain);
+        boostQuick += (target < boostQuick ? attack : quick) * (target - boostQuick);
+        const double boost = q * boostQuick + (1.0 - q) * boostMain;
 
         const double gain = std::pow (10.0, boost / 20.0);
         for (size_t ch = 0; ch < in.size(); ++ch)
@@ -612,6 +617,10 @@ void testTuningFields()
         { "sustainSec 0",        [] (LiftTuning& t) { t.sustainSec = 0.0f; } },
         { "instant release",     [] (LiftTuning& t) { t.releaseFastSec = 0.0f; t.releaseSlowSec = 0.0f; } },
         { "slow faster than fast", [] (LiftTuning& t) { t.releaseFastSec = 0.2f; t.releaseSlowSec = 0.02f; } },
+        { "quickShare",          [] (LiftTuning& t) { t.quickShare = 0.3f; } },
+        { "quickShare 1",        [] (LiftTuning& t) { t.quickShare = 1.0f; } },
+        { "releaseQuickSec",     [] (LiftTuning& t) { t.quickShare = 0.5f; t.releaseQuickSec = 0.004f; } },
+        { "releaseQuickSec 0",   [] (LiftTuning& t) { t.quickShare = 0.3f; t.releaseQuickSec = 0.0f; } },
     };
 
     const double fs = 48000.0;
@@ -779,8 +788,8 @@ void testLookahead()
 //======================================================================================================
 // Programme-dependent release
 
-/** Seconds from the end of a burst (at the output) until half the lift is back on the bed. */
-double measuredRecovery (double fs, double burstSec, float amountDb, const LiftTuning& t)
+/** Seconds from the end of a burst (at the output) until `fraction` of the lift is back on the bed. */
+double measuredRecovery (double fs, double burstSec, float amountDb, const LiftTuning& t, double fraction = 0.5)
 {
     const int la = toSamples (t.lookaheadSec, fs);
     const int n0 = toSamples (0.05, fs), burst = toSamples (burstSec, fs);
@@ -790,7 +799,7 @@ double measuredRecovery (double fs, double burstSec, float amountDb, const LiftT
 
     const int start = n0 + burst + la;      // the first bed sample after the burst, at the output
     for (int i = start; i < numSamples (in); ++i)
-        if (appliedDb (in, out, 0, i, la) >= 0.5 * static_cast<double> (amountDb))
+        if (appliedDb (in, out, 0, i, la) >= fraction * static_cast<double> (amountDb))
             return (i - start) / fs;
     return -1.0;
 }
@@ -1009,6 +1018,155 @@ void testBlockSizeInvariance()
             // The schedule really does something: it is neither the delay nor the steady lift.
             CHECK (! sameBits (whole, delayed (in, toSamples (tuning.lookaheadSec, fs))));
         }
+}
+
+//======================================================================================================
+// Quick release: a part of the lift that comes back at releaseQuickSec, whatever came before
+
+void testQuickRelease()
+{
+    const double fs = 48000.0;
+
+    // quickShare 0 is the lift with one release state: the quick follower, whatever its time, has no
+    // effect on a single bit, with the default and with a programme-dependent tuning.
+    {
+        LiftTuning other;
+        other.releaseFastSec = 0.197f; other.releaseSlowSec = 0.43f; other.sustainSec = 0.171f; other.attackSec = 0.00068f;
+        const Audio in = programme (toSamples (0.8, fs), 2, fs, 1700);
+        for (const LiftTuning& base : { LiftTuning {}, other })
+        {
+            Lift plain = makeLift (fs, 2, base, true, 10.0f);
+            const Audio expected = run (plain, in);
+            for (float quickSec : { 0.0f, 0.001f, 0.3f, 5.0f })
+            {
+                LiftTuning t = base;
+                t.releaseQuickSec = quickSec;
+                Lift lift = makeLift (fs, 2, t, true, 10.0f);
+                CHECK_MSG (sameBits (runRandom (lift, in, kMaxBlock, 1701), expected), "quickShare 0, releaseQuickSec %g: output changed",
+                           static_cast<double> (quickSec));
+            }
+            for (float notAShare : { -0.5f, std::numeric_limits<float>::quiet_NaN() })     // read as 0
+            {
+                LiftTuning t = base;
+                t.quickShare = notAShare;
+                Lift lift = makeLift (fs, 2, t, true, 10.0f);
+                CHECK_MSG (sameBits (run (lift, in), expected), "quickShare %g is not read as 0", static_cast<double> (notAShare));
+            }
+        }
+    }
+
+    // Two stages after a short burst. The main part is made slow and history-free (fast = slow = 1 s),
+    // so the recovery has a closed form: both followers fall to g0 during the burst plus look-ahead and
+    // then return exponentially, share (t) = q (1 - (1 - g0) e^(-t / quick)) + (1 - q) (1 - (1 - g0) e^(-t / main)).
+    {
+        LiftTuning t;
+        t.releaseFastSec = t.releaseSlowSec = 1.0f;
+        t.quickShare = 0.3f;
+        t.releaseQuickSec = 0.02f;
+        const double burstSec = 0.005, q = t.quickShare, tq = t.releaseQuickSec, tm = t.releaseFastSec;
+        const double g0 = std::exp (-(burstSec + t.lookaheadSec) / t.attackSec);
+        const auto shareAt = [&] (double time)
+        {
+            return q * (1.0 - (1.0 - g0) * std::exp (-time / tq)) + (1.0 - q) * (1.0 - (1.0 - g0) * std::exp (-time / tm));
+        };
+        double lo = 0.0, hi = 5.0;
+        for (int i = 0; i < 80; ++i)
+        {
+            const double mid = 0.5 * (lo + hi);
+            (shareAt (mid) < 0.3 ? lo : hi) = mid;
+        }
+        const double expected = hi;     // about 47 ms
+
+        const double measured = measuredRecovery (fs, burstSec, 10.0f, t, 0.3);
+        CHECK_MSG (std::abs (measured - expected) <= 0.02 * expected, "30 %% of the lift back after %.2f ms, expected %.2f ms",
+                   1000.0 * measured, 1000.0 * expected);
+        CHECK_MSG (measured > 0.0 && measured <= 3.0 * tq, "30 %% of the lift back after %.2f ms, not within 3 x releaseQuickSec",
+                   1000.0 * measured);
+
+        // Without the quick part the same tuning takes main x ln ((1 - g0) / 0.7), about 350 ms.
+        LiftTuning one = t;
+        one.quickShare = 0.0f;
+        CHECK_NEAR (measuredRecovery (fs, burstSec, 10.0f, one, 0.3), tm * std::log ((1.0 - g0) / 0.7), 0.001);
+
+        // The quick time sets the first stage: twice as long, about twice as late.
+        LiftTuning slower = t;
+        slower.releaseQuickSec = 0.04f;
+        const double slowerTime = measuredRecovery (fs, burstSec, 10.0f, slower, 0.1);
+        const double firstTime = measuredRecovery (fs, burstSec, 10.0f, t, 0.1);
+        CHECK_MSG (slowerTime > 1.8 * firstTime && slowerTime < 2.2 * firstTime, "first 10 %%: %.2f ms with 20 ms, %.2f ms with 40 ms",
+                   1000.0 * firstTime, 1000.0 * slowerTime);
+    }
+
+    // With a programme-dependent main release the first dB comes back within a few releaseQuickSec.
+    {
+        LiftTuning t;
+        t.releaseFastSec = 0.197f; t.releaseSlowSec = 0.43f; t.sustainSec = 0.171f;
+        LiftTuning quick = t;
+        quick.quickShare = 0.3f;
+        const double oneStage = measuredRecovery (fs, 0.005, 10.0f, t, 0.1);
+        const double twoStage = measuredRecovery (fs, 0.005, 10.0f, quick, 0.1);
+        CHECK_MSG (twoStage > 0.0 && twoStage <= 3.0 * quick.releaseQuickSec && oneStage > 2.0 * twoStage,
+                   "first dB back after %.2f ms with quickShare 0.3, %.2f ms without", 1000.0 * twoStage, 1000.0 * oneStage);
+    }
+
+    // Bounds: the boost stays within 0 .. amount and is what the reference gives, sample by sample.
+    for (float share : { 0.3f, 1.0f, 7.0f })     // 7 is limited to 1
+    {
+        LiftTuning t;
+        t.quickShare = share;
+        t.releaseQuickSec = 0.005f;
+        const float amount = 9.0f;
+        const Audio in = programme (toSamples (1.5, fs), 1, fs, 1710);
+        LiftTuning limited = t;
+        limited.quickShare = std::min (share, 1.0f);
+        const Reference ref = reference (in, fs, amount, limited);
+        Lift lift = makeLift (fs, 1, t, true, amount);
+
+        Audio out = in;
+        float lowest = 1.0e9f, highest = -1.0e9f;
+        double worst = 0.0;
+        for (int i = 0; i < numSamples (in); ++i)
+        {
+            processInPlace (lift, out, i, 1);
+            const float b = lift.lastBoostDb();
+            lowest = std::min (lowest, b);
+            highest = std::max (highest, b);
+            worst = std::max (worst, std::abs (static_cast<double> (b) - ref.boostDb[i]));
+        }
+        CHECK_MSG (lowest >= 0.0f && highest <= amount, "quickShare %g: boost %g .. %.9g dB", static_cast<double> (share),
+                   static_cast<double> (lowest), static_cast<double> (highest));
+        CHECK_MSG (highest > 0.9f * amount && lowest < 0.1f, "quickShare %g: the programme does not exercise the range", static_cast<double> (share));
+        CHECK_MSG (worst <= kBoostToleranceDb, "quickShare %g: boost differs from the reference by %.3g dB", static_cast<double> (share), worst);
+        CHECK (maxRelativeError (out, ref.out) <= kReferenceTolerance);
+    }
+
+    // Block-size invariance, with constant and with changing settings.
+    {
+        LiftTuning t;
+        t.quickShare = 0.3f;
+        for (int numCh : { 1, 2 })
+        {
+            const Audio in = programme (toSamples (0.5, fs), numCh, fs, 1720u + static_cast<uint32_t> (numCh));
+            Lift lift = makeLift (fs, numCh, t, true, 8.0f);
+            const Audio whole = run (lift, in);
+            lift.reset();
+            CHECK_MSG (sameBits (run (lift, in, 1), whole), "quickShare 0.3, %d ch: single samples differ", numCh);
+            for (int maxBlock : { 7, 64, kMaxBlock })
+            {
+                lift.reset();
+                CHECK_MSG (sameBits (runRandom (lift, in, maxBlock, 1730u + static_cast<uint32_t> (maxBlock)), whole),
+                           "quickShare 0.3, %d ch: output depends on the block size (max %d)", numCh, maxBlock);
+            }
+
+            const std::vector<Change> schedule = { { 0.0, true, 6.0f }, { 0.1, false, 6.0f }, { 0.15, true, 10.0f }, { 0.3, true, 2.0f } };
+            Lift changing = makeLift (fs, numCh, t, false, 0.0f);
+            const Audio expected = runSchedule (changing, in, fs, schedule, 0);
+            changing.reset();
+            CHECK (sameBits (runSchedule (changing, in, fs, schedule, 1), expected));
+            changing.reset();
+            CHECK (sameBits (runSchedule (changing, in, fs, schedule, 1740), expected));
+        }
+    }
 }
 
 //======================================================================================================
@@ -1503,6 +1661,7 @@ int main()
     testProgrammeDependentRelease();
     testChannels();
     testBlockSizeInvariance();
+    testQuickRelease();
     testNoAllocation();
     testSilenceAndDecay();
     testReset();

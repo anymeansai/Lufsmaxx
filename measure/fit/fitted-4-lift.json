@@ -1,12 +1,15 @@
 {
- "_job": "fitted-4-lift: lift static curve and timing, fitted on the upward render (liftDb 10), segments lowlevel_steps steps_1k sweep_low lowlevel_bursts bursts_1k bursts_80 dense_bursts noise_step chord_step mix",
- "_note": "Static curve least-squares on the step gains (RMS 0.03 dB). Timing: two Nelder-Mead runs over lookahead/attack/releaseFast/releaseSlow/sustain (log params), 90 evals each; kept the better (1.638 vs 1.651 on the 10 segments). The reference shows a two-stage release (about 21 ms fast part, about 270 ms slow part) and negative lift after loud bursts; this one-state model cannot do either, so both releases settle slow.",
- "lift.attackSec": 0.00068,
- "lift.curve": 0.838,
- "lift.fullBelowDb": -14.95,
- "lift.lookaheadSec": 0.0101,
- "lift.noneAboveDb": 3.03,
- "lift.releaseFastSec": 0.197,
- "lift.releaseSlowSec": 0.43,
- "lift.sustainSec": 0.171
+ "_job": "fitted-4-lift: lift static curve, timing and two-stage release, refit on the upward render (liftDb 10), full kit, on top of fitted-2-core.json (refit 2)",
+ "_note": "Nelder-Mead over lift.*: two 7-parameter timing runs (from quickShare 0.15 and 0.3) and one 10-parameter run including the static curve, 150-160 evals each. Upward 1.495 -> 1.454. Every run drove quickShare to 0 (best 0.01, 0.001 better: noise), so the lift keeps one release state; releaseQuickSec stays at its default and has no effect. Look-ahead 10.9 ms (was 10.1): upward is flat between 10.8 and 11.0 ms, and 10.9 ms leaves the other 7 renders very slightly better (0.6995 -> 0.6986) with no flipped reading. A fast main release (releaseFastSec 25-60 ms) scored 1.83-2.20.",
+ "_finding": "Why the quick stage does not fit: the reference's 'fast part' after loud bursts is mostly a return from BELOW unity. Around a +6 dB 1 kHz burst on the -14 dB bed the reference gain is -3 to -4 dB from 6 ms before to 6 ms after (ours about 0 dB, the lift fully gone), crosses 0 dB at about 25 ms and reaches +4.2 dB at 45 ms. The same negative lift shows in noise_step during (-2.80 dB, ours -0.99), the mix (1.1 LU quieter than base; ours +1.09 dB louder than the reference), lowburst_highbed and stereo_link (the quiet tone dips 11-14 dB, more than the whole lift; ours dips at most the lift, 7.7-9.5 dB). A quick release returns lift between peaks there and costs more than it gains: quickShare 0.3 makes bursts_1k 1.88 -> 2.08, dense 1.94 -> 2.31, stereo_link 2.19 -> 2.75. Only on lift-only material (lowlevel_bursts) does it help (1.70 -> 1.41 at 0.6): after a 5 ms burst the reference returns about 75 % within 20 ms, but after a 500 ms burst it returns in one slow stage, so a fixed quick share also misses there. Covering this needs a lift that can cut loud material (share below 0) and a quick share that depends on the burst length; neither exists in the engine.",
+ "lift.attackSec": 0.00184,
+ "lift.curve": 0.876,
+ "lift.fullBelowDb": -14.94,
+ "lift.lookaheadSec": 0.0109,
+ "lift.noneAboveDb": 2.76,
+ "lift.quickShare": 0.0,
+ "lift.releaseFastSec": 0.196,
+ "lift.releaseQuickSec": 0.02,
+ "lift.releaseSlowSec": 0.877,
+ "lift.sustainSec": 0.0697
 }

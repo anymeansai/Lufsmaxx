@@ -3,7 +3,7 @@
 LufsMaxx is a mastering limiter: a four-band look-ahead limiter whose smoothing
 speed is chosen by a psychoacoustic audibility estimate, followed by a wideband
 catch limiter. Around it sit a low-level lift, a soft clipper and a transient
-emphasis stage.
+emphasis stage (Punch) between the band stage and the catch limiter.
 
 This document is the contract every module is written against.
 
@@ -37,8 +37,7 @@ This document is the contract every module is written against.
 All of this happens in the unity-ceiling domain.
 
 ```
-in --[x gain]--> DcBlocker --> Lift --> SoftClip --> MultibandStage --> CatchLimiter --[x output]--> out
-                                                         ^ Punch runs inside, before the band split
+in --[x gain]--> DcBlocker --> Lift --> SoftClip --> MultibandStage --> Punch --> CatchLimiter --[x output]--> out
 ```
 
 | Stage | What it does | Latency |
@@ -47,6 +46,7 @@ in --[x gain]--> DcBlocker --> Lift --> SoftClip --> MultibandStage --> CatchLim
 | Lift | raises quiet material by up to `liftDb`, leaves loud material alone | look-ahead, fixed |
 | SoftClip | 4x oversampled wave-shaper with a mix control | oversampler delay, fixed |
 | MultibandStage | 4 linear-phase bands share one ceiling; per-band look-ahead envelopes | split + selector + envelope look-ahead |
+| Punch | bounded boost on attacks, only where the signal is near the ceiling | look-ahead, fixed |
 | CatchLimiter | wideband linked look-ahead limiter, then a hard clip at 1.0 | envelope look-ahead + true-peak filter |
 
 The engine reports the sum as plug-in latency. Bypass and Delta use a dry path
@@ -111,6 +111,22 @@ Character, interpolates a fractional index, applies the floor and the Style
 cap, smooths the index and outputs one value per sample for all channels and
 bands. `latency()` says how far the index lags its input.
 
+Tonal floor. The floor in force is
+`indexFloor * (1 - mix + mix * t^floorTonalityExponent)`, `mix = floorTonalityMix`.
+`t` is the tonality of the input: the spectral flatness (dB) of each analysis
+frame between `floorLowHz` and `floorHighHz`, power summed over the channels,
+mapped from `floorNoiseFlatnessDb` (`t = 0`) to `floorToneFlatnessDb` (`t = 1`),
+limited to `[0, 1]` and smoothed per hop by a one-pole of `floorSmoothSec`.
+`t` starts at 1 (the full floor) and digitally silent frames leave it unchanged.
+Steady tones then keep the floor that keeps them free of ripple, while noise and
+dense music can use the fast candidates. `mix = 0` is the constant floor.
+
+Cost. Above 50 kHz the analysis runs at the base rate `fb = fs / rateFactor(fs)`
+(44.1 or 48 kHz) after a decimation filter; only the index output runs at the
+full rate, so the cost per second is the same at every sample rate. The
+transforms of one frame are spread evenly over the hop that follows it, so no
+single `process()` call carries all of them.
+
 ### Crossover (`Crossover.h`)
 
 Linear-phase FIR split into 4 bands. The three lower bands are FIR filters of
@@ -133,26 +149,53 @@ the sustain and transient link amounts.
 
 ### MultibandStage (`MultibandStage.h`)
 
-Wires Punch, Crossover, SpeedSelector, BandAllocator, StereoLinker and one
+Wires Crossover, SpeedSelector, BandAllocator, StereoLinker and one
 EnvelopeBank per band and channel. Aligns the selector index with the band
 gain it steers. Applies the band gains to the delayed bands and sums them.
 With True Peak on, the ceiling handed to the allocator is lowered where the
 oversampled peak of the band sum exceeds the sample peak.
 
+Repair pass. The envelopes also lower bands that pulled the sum back (hold,
+attack, linking), which can push the sum past the ceiling again. A last
+allocation on the bands exactly as they leave the gains takes that back out per
+sample, in the bands that push, with no envelope. `repairOvershoot` (0..1)
+blends it in: 1 keeps the stage's output inside the ceiling, 0 leaves the rest
+to the catch limiter.
+
 ### Punch (`Punch.h`)
 
-Transient emphasis ahead of the band split: a transient detector (fast against
-slow envelope) drives a short, bounded boost of the attack portion.
+Transient emphasis after the band stage, before the catch limiter. Per sample:
+
+1. Detector: the largest `|x|` across channels feeds a fast and a slow one-pole
+   follower; their ratio in dB, from `sensitivityDb` over `rangeDb`, is the
+   transient strength 0..1.
+2. Gate: the same peak, held over the `2*LA+1` samples the smoothing spans, in
+   dB re the ceiling, opens the boost from 0 at `gateStartDb` to 1 at
+   `gateStartDb + gateRangeDb` (a range of 0 or less makes it a switch).
+3. Boost: strength x gate x amount x `maxBoostDb`, held for `holdSec`, then
+   Hann-smoothed over `2*LA+1` samples (`LA = lookaheadSec`); the audio is
+   delayed by `2*LA` so the ramp is complete when the attack arrives. The
+   gain is always `>= 1`.
+
+So Punch only acts where the band stage left the signal near the ceiling, that
+is, where limiting happened. The catch limiter after it takes the lifted peaks
+back to the ceiling, which leaves dense limited material louder; quiet material
+passes untouched (bit for bit). Latency `2*LA`, the same with the stage on or off.
 
 ### TruePeakDetector, CatchLimiter (`CatchLimiter.h`)
 
 TruePeakDetector estimates, for every sample, the largest magnitude of the
-4x-interpolated waveform around it (never less than the sample itself).
+interpolated waveform around it (never less than the sample itself): a
+polyphase Kaiser-windowed FIR, 8x by default with 64 taps per phase
+(`TruePeakTuning`). 4x or short filters read peaks near Nyquist up to about
+0.7 dB low.
 
 CatchLimiter: demand `max(0, 20 log10 peak)` where peak is the largest sample
-magnitude across channels (or the true-peak estimate when True Peak is on), one
-fixed LookaheadEnvelope, gain on the delayed signal, then a hard clip at
-`+-1.0`. After it no output sample exceeds 1.0, whatever came before.
+magnitude across channels (or, when True Peak is on, the true-peak estimate
+plus `truePeakMarginDb`), one fixed LookaheadEnvelope, gain on the delayed
+signal, then a hard clip at `+-1.0`. After it no output sample exceeds 1.0,
+whatever came before. The detector always runs, so the latency does not depend
+on the switch.
 
 ### SoftClip (`SoftClip.h`)
 
@@ -168,6 +211,13 @@ delayed clean path.
 Upward compression as a level-dependent gain: full `liftDb` of boost below a
 lower level, tapering to no boost near the ceiling. Peak detector linked across
 channels, look-ahead, fast attack, programme-dependent release.
+
+Two-stage release. Two followers chase the same static target with the same
+attack. The main one releases at `releaseFastSec` after short peaks and
+`releaseSlowSec` after sustained loud passages (`sustainSec` separates them);
+the quick one always at `releaseQuickSec`. The applied share is
+`quickShare x quick + (1 - quickShare) x main`, so the boost stays within
+`[0, liftDb]`. `quickShare = 0` is the one-stage release.
 
 ### DcBlocker (`DcBlocker.h`)
 

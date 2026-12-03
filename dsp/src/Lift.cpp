@@ -6,8 +6,10 @@
 //      the delay until it has left, and has the whole look-ahead to get out of its way.
 //   2. Static curve. The held level picks a share of the amount: all of it for quiet material, none
 //      near the ceiling, a cosine taper in between.
-//   3. Dynamics. The applied share follows that target: down with a fast attack, up with a release
-//      that is quick after a short peak and slow after a sustained loud passage.
+//   3. Dynamics. Two followers chase that target, both down with a fast attack. The main one comes
+//      back up with a release that is quick after a short peak and slow after a sustained loud
+//      passage; the quick one always with releaseQuickSec. The applied share is their blend,
+//      quickShare x quick + (1 - quickShare) x main.
 //   4. Gain. Boost in dB = effective amount x applied share, where the effective amount is the
 //      smoothed Amount times the on/off ramp.
 //
@@ -90,8 +92,14 @@ void Lift::prepare (double sampleRate, int numChannels, int /*maxBlockSize*/, co
     attackCoeff_ = onePoleCoeff (tuning.attackSec, sampleRate);
     releaseFastCoeff_ = onePoleCoeff (tuning.releaseFastSec, sampleRate);
     releaseSlowCoeff_ = onePoleCoeff (tuning.releaseSlowSec, sampleRate);
+    releaseQuickCoeff_ = onePoleCoeff (tuning.releaseQuickSec, sampleRate);
     sustainCoeff_ = onePoleCoeff (tuning.sustainSec, sampleRate);
     amountCoeff_ = onePoleCoeff (tuning.gainSmoothSec, sampleRate);
+
+    // A blend of two shares in 0..1 stays in 0..1, which keeps the boost within the amount.
+    // Not-a-number counts as 0.
+    quickShare_ = tuning.quickShare > 0.0f ? std::min (static_cast<double> (tuning.quickShare), 1.0) : 0.0;
+    mainShare_ = 1.0 - quickShare_;
 
     // A ramp of less than one sample is a switch on the next sample.
     fadeLength_ = std::max (1, secondsToSamples (tuning.switchFadeSec, sampleRate));
@@ -110,6 +118,7 @@ void Lift::reset()
     heldPeak_ = 0.0f;
     heldTaper_ = taperAt (levelOfPeak (heldPeak_), tuning_);
     share_ = heldTaper_;
+    shareQuick_ = heldTaper_;
     sustain_ = 1.0 - static_cast<double> (heldTaper_);
 
     boostDb_ = 0.0f;
@@ -163,6 +172,9 @@ void Lift::process (float* const* io, int numSamples) noexcept
     const double attackCoeff = attackCoeff_;
     const double releaseFastCoeff = releaseFastCoeff_;
     const double releaseRange = releaseSlowCoeff_ - releaseFastCoeff_;
+    const double releaseQuickCoeff = releaseQuickCoeff_;
+    const double quickShare = quickShare_;
+    const double mainShare = mainShare_;
     const double sustainCoeff = sustainCoeff_;
     const double amountCoeff = amountCoeff_;
 
@@ -171,6 +183,7 @@ void Lift::process (float* const* io, int numSamples) noexcept
     double fade = static_cast<double> (fadePos) / fadeLength;
     double amount = amount_;
     double share = share_;
+    double shareQuick = shareQuick_;
     double sustain = sustain_;
     float heldPeak = heldPeak_;
     float heldTaper = heldTaper_;
@@ -235,8 +248,17 @@ void Lift::process (float* const* io, int numSamples) noexcept
         if (share < kFlushBelow)
             share = 0.0;
 
+        // The quick part: the same attack, a release that ignores the history.
+        shareQuick += (target < shareQuick ? attackCoeff : releaseQuickCoeff) * (target - shareQuick);
+
+        if (shareQuick < kFlushBelow)
+            shareQuick = 0.0;
+
+        // With quickShare 0 this is 0 x quick + 1 x main: exactly the main share, as before the split.
+        const double applied = quickShare * shareQuick + mainShare * share;
+
         // --- Gain on the delayed signal ----------------------------------------------------------
-        const double boost = effectiveAmount * share;
+        const double boost = effectiveAmount * applied;
 
         if (boost >= kFlushBelow)
         {
@@ -265,6 +287,7 @@ void Lift::process (float* const* io, int numSamples) noexcept
     fadePos_ = fadePos;
     amount_ = amount;
     share_ = share;
+    shareQuick_ = shareQuick;
     sustain_ = sustain;
     heldPeak_ = heldPeak;
     heldTaper_ = heldTaper;
