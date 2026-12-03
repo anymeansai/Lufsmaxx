@@ -1,8 +1,8 @@
 // The engine (docs/DESIGN.md, "Limiter"). Per chunk of at most maxBlock samples:
 //
-//   in --+--> x gain --> DcBlocker --> Lift --> SoftClip --> MultibandStage --> CatchLimiter = y --+
-//        |              (faded in/out)                                                          |
-//        +--> dry delay (latency) ------------------------------------------------------- dry --+
+//   in --+--> x gain --> DcBlocker --> Lift --> SoftClip --> MultibandStage --> Punch --> CatchLimiter = y --+
+//        |              (faded in/out)                                                                   |
+//        +--> dry delay (latency) -------------------------------------------------------------- dry --+
 //
 //   normal = y * output gain
 //   delta  = y / gain - dry          (the gain the sample went in with, delayed with it)
@@ -13,6 +13,10 @@
 // is faded, so switching it removes or restores the offset gradually instead of in one step. The stages keep running while bypassed, so switching back finds
 // them exactly where uninterrupted processing would be. Every stage has a fixed latency, so the sum
 // is fixed too, and the dry path and the delayed gain meet the processed signal sample for sample.
+//
+// Punch sits after the limiter: it lifts attacks only where the multiband stage left the signal near
+// the ceiling (where limiting happened), and the catch limiter, which keeps the ceiling, takes the
+// lifted peaks back. Dense limited material comes out louder; quiet material passes untouched.
 
 #include "lufsmaxx/Limiter.h"
 
@@ -21,6 +25,7 @@
 #include <cstddef>
 #include <vector>
 
+#include "lufsmaxx/Punch.h"
 #include "lufsmaxx/Tuning.h"
 #include "lufsmaxx/util/DelayLine.h"
 #include "lufsmaxx/util/Math.h"
@@ -100,6 +105,7 @@ struct Limiter::Impl
     Lift lift;
     SoftClip softClip;
     MultibandStage multiband;
+    Punch punch;                    ///< tuned by tuning.multiband.punch
     CatchLimiter catchLimiter;
 
     DelayLine dry[kMaxChannels];
@@ -204,6 +210,7 @@ void Limiter::Impl::processChunk (float* const* io, int offset, int n, const Set
     lift.process (audio, n);
     softClip.process (audio, n);
     multiband.process (audio, n);
+    punch.process (audio, n);
     catchLimiter.process (audio, n);
 
     for (int b = 0; b < kNumBands; ++b)
@@ -265,10 +272,13 @@ void Limiter::prepare (double sampleRate, int numChannels, int maxBlockSize)
     m.lift.prepare (sampleRate, m.numChannels, m.maxBlock, t.lift);
     m.softClip.prepare (sampleRate, m.numChannels, m.maxBlock, t.softClip);
     m.multiband.prepare (sampleRate, m.numChannels, m.maxBlock, t.multiband);
+    m.punch.prepare (sampleRate, m.numChannels, m.maxBlock, t.multiband.punch);
     m.catchLimiter.prepare (sampleRate, m.numChannels, m.maxBlock, t.catchLimiter);
 
-    // The DC blocker has no latency. None of these depends on a setting.
-    m.latency = m.lift.latency() + m.softClip.latency() + m.multiband.latency() + m.catchLimiter.latency();
+    // The DC blocker has no latency. None of these depends on a setting: Punch delays by its
+    // look-ahead also while it is off.
+    m.latency = m.lift.latency() + m.softClip.latency() + m.multiband.latency() + m.punch.latency()
+              + m.catchLimiter.latency();
 
     for (int ch = 0; ch < kMaxChannels; ++ch)
         m.dry[ch].prepare (ch < m.numChannels ? m.latency : 0);
@@ -290,6 +300,7 @@ void Limiter::reset()
     m.lift.reset();
     m.softClip.reset();
     m.multiband.reset();
+    m.punch.reset();
     m.catchLimiter.reset();
 
     for (auto& d : m.dry)
@@ -332,9 +343,8 @@ void Limiter::process (float* const* io, int numSamples, const Settings& setting
     controls.stereoIndTransient = s.stereoIndTransient;
     controls.stereoIndSustain = s.stereoIndSustain;
     controls.truePeak = s.truePeak;
-    controls.punchOn = s.punchOn;
-    controls.punch = s.punch;
     m.multiband.setControls (controls);
+    m.punch.setParams (s.punchOn, s.punch);
     m.catchLimiter.setTruePeak (s.truePeak);
 
     // Longer calls go through in pieces of the prepared size; every stage is block-size invariant.

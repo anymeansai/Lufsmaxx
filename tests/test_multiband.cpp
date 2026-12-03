@@ -19,19 +19,19 @@ namespace {
 constexpr int kMaxBlock = 512;
 constexpr double kTwoPi = 6.283185307179586;
 
-/** latency = Lp + max (Lx + Lt + Le, Ls), all from the default tunings:
-      Lp = 2 * round (0.002 fs)                    punch look-ahead
+/** latency = max (Lx + Lt + Le, Ls), all from the default tunings (Punch runs after this stage, in
+    the engine):
       Lx = (taps - 1) / 2 + partition              1023 taps, 256 partition at 44.1/48k (x2 at 96k)
       Lt = 64 / 2                                  true-peak filter
       Le = 2 * round (0.004 fs)                    envelope bank
       Ls = R (Lb + N/2 + 2 N/4) + D                selector, analysing at fb = fs / R (R = 2 at 96k):
            N = nextPow2 (round (0.04 fb)), Lb = 2 * round (0.004 fb), D = 22 at 96k (decimation filter)
-    44.1k: 176 + max (767 + 32 + 352, 352 + 1024 + 1024) = 176 + 2400 = 2576
-    48k:   192 + max (767 + 32 + 384, 384 + 1024 + 1024) = 192 + 2432 = 2624
-    96k:   384 + max (1535 + 32 + 768, 2 (384 + 1024 + 1024) + 22) = 384 + 4886 = 5270 */
-struct Rate { double fs; int latency; int lp; int lx; int le; int factor; int selectorLe; int decimDelay; };
-constexpr Rate kRates[] = { { 44100.0, 2576, 176, 767, 352, 1, 352, 0 }, { 48000.0, 2624, 192, 767, 384, 1, 384, 0 },
-                            { 96000.0, 5270, 384, 1535, 768, 2, 384, 22 } };
+    44.1k: max (767 + 32 + 352, 352 + 1024 + 1024) = 2400
+    48k:   max (767 + 32 + 384, 384 + 1024 + 1024) = 2432
+    96k:   max (1535 + 32 + 768, 2 (384 + 1024 + 1024) + 22) = 4886 */
+struct Rate { double fs; int latency; int lx; int le; int factor; int selectorLe; int decimDelay; };
+constexpr Rate kRates[] = { { 44100.0, 2400, 767, 352, 1, 352, 0 }, { 48000.0, 2432, 767, 384, 1, 384, 0 },
+                            { 96000.0, 4886, 1535, 768, 2, 384, 22 } };
 constexpr int kTruePeakLatency = 32;
 
 /** A selector frame short enough that the band path is the longer one (the index waits instead). */
@@ -168,12 +168,11 @@ double reductionDb (const Rate& r, const std::vector<float>& in, const std::vect
 /** An impulse comes out exactly latency() later, whatever the controls; latency() never moves. */
 void testLatency (const Rate& r, int numCh)
 {
-    MultibandStage::Controls punchy;   punchy.punchOn = true; punchy.punch = 2.0f;
     MultibandStage::Controls peaky;    peaky.truePeak = true;
     MultibandStage::Controls apart;    apart.stereoIndSustain = 1.0f; apart.stereoIndTransient = 1.0f;
     MultibandStage::Controls slow;     slow.character = 10.0f; slow.style = 3;
     MultibandStage::Controls fast;     fast.character = 0.0f; fast.style = 0;
-    const MultibandStage::Controls cases[] = { allOff(), punchy, peaky, apart, slow, fast };
+    const MultibandStage::Controls cases[] = { allOff(), peaky, apart, slow, fast };
 
     MultibandStage st;
     st.prepare (r.fs, numCh, kMaxBlock, MultibandTuning {});
@@ -187,7 +186,7 @@ void testLatency (const Rate& r, int numCh)
         CHECK (st.latency() == r.latency);
 
         Signal x = zeros (numCh, at + r.latency + 2000);
-        for (auto& ch : x) ch[at] = 0.2f;      // 12 dB of punch still leaves it under the ceiling
+        for (auto& ch : x) ch[at] = 0.2f;      // under the ceiling: nothing to limit
         processRange (st, x, 0, length (x), 5);
 
         for (const auto& ch : x)
@@ -316,13 +315,13 @@ void testIndexAlignment (const Rate& r, int numCh, float frameSec)
     const int frame = nextPow2 (toSamples (frameSec, r.fs / r.factor));     // base-rate samples
     const int hop = r.factor * frame / 4;                                    // full-rate samples
     const int ls = r.factor * (r.selectorLe + frame / 2 + 2 * (frame / 4)) + r.decimDelay;
-    const int latency = r.lp + std::max (ls, r.lx + kTruePeakLatency + r.le);
+    const int latency = std::max (ls, r.lx + kTruePeakLatency + r.le);
 
     const Signal in = noiseSignal (r.fs, numCh, 1.0, 2.0f, 71);
     const int switchAt = toSamples (0.5, r.fs) + 37;
     const int n0 = (switchAt / hop + 1) * hop;          // the first Hard decision is held from here
     // It is the decision of the frame that ended one hop earlier; its centre, as an input sample:
-    const int vc = n0 - hop - r.factor * (frame / 2 + r.selectorLe) - r.decimDelay - r.lp;
+    const int vc = n0 - hop - r.factor * (frame / 2 + r.selectorLe) - r.decimDelay;
     const int mid = vc + latency;
 
     MultibandStage::Controls open, hard;
@@ -377,10 +376,10 @@ void testIndexAlignment (const Rate& r, int numCh, float frameSec)
     }
 }
 
-/** Hot material: the stage's own output stays inside the ceiling, whatever the smoothing, the punch
-    and the linking do to the band gains. The envelopes lower bands that pulled the sum back (the
-    allocator counted on those), so without the final repair a drum loop driven 20 dB into the stage
-    with Punch 200 % came out up to 9 dB over and left the work to the catch limiter. */
+/** Hot material: the stage's own output stays inside the ceiling, whatever the smoothing and the
+    linking do to the band gains. The envelopes lower bands that pulled the sum back (the allocator
+    counted on those), so without the final repair a drum loop driven 20 dB into the stage came out
+    well over the ceiling and left the work to the catch limiter. */
 void testHot()
 {
     MultibandTuning repaired;
@@ -389,14 +388,12 @@ void testHot()
     MultibandStage::Controls slowest;
     slowest.character = 10.0f;
     slowest.style = 0;
-    MultibandStage::Controls punchy;
-    punchy.punchOn = true;
-    punchy.punch = 2.0f;
-    punchy.stereoIndTransient = 0.6f;
-    punchy.stereoIndSustain = 0.2f;
+    MultibandStage::Controls partLinked;
+    partLinked.stereoIndTransient = 0.6f;
+    partLinked.stereoIndSustain = 0.2f;
 
     struct Case { const char* name; MultibandStage::Controls controls; };
-    const Case cases[] = { { "default controls", allOff() }, { "Character 10, Open", slowest }, { "Punch 200 %, part-linked", punchy } };
+    const Case cases[] = { { "default controls", allOff() }, { "Character 10, Open", slowest }, { "part-linked", partLinked } };
 
     double worstDb = -100.0;
     for (const Case& k : cases)
@@ -417,16 +414,14 @@ void testHot()
 }
 
 /** tuning.repairOvershoot 0 skips the repair pass. The stage's own output may then pass the ceiling
-    (the drum loop driven 20 dB in with Punch 200 % does), but the catch limiter that follows it in
+    (the drum loop driven 20 dB in, part-linked, does), but the catch limiter that follows it in
     the engine still lets no sample past 1. In between, each band's gain is the linear blend of 1 and
     its repaired gain, and the output, linear in the gains, is the same blend of the two outputs. */
 void testRepairSwitch()
 {
-    MultibandStage::Controls punchy;
-    punchy.punchOn = true;
-    punchy.punch = 2.0f;
-    punchy.stereoIndTransient = 0.6f;
-    punchy.stereoIndSustain = 0.2f;
+    MultibandStage::Controls partLinked;
+    partLinked.stereoIndTransient = 0.6f;
+    partLinked.stereoIndSustain = 0.2f;
 
     const auto tuned = [] (float amount)
     {
@@ -441,9 +436,9 @@ void testRepairSwitch()
         {
             const Signal in = drumLoop (r.fs, numCh, 1.5, 20.0, 7);
             bool metersOk = true;
-            const Signal none = run (r, in, punchy, 0, nullptr, tuned (0.0f));
-            const Signal half = run (r, in, punchy, 19, &metersOk, tuned (0.5f));
-            const Signal full = run (r, in, punchy, 0, nullptr, tuned (1.0f));
+            const Signal none = run (r, in, partLinked, 0, nullptr, tuned (0.0f));
+            const Signal half = run (r, in, partLinked, 19, &metersOk, tuned (0.5f));
+            const Signal full = run (r, in, partLinked, 0, nullptr, tuned (1.0f));
             CHECK (metersOk);
 
             Overshoot unrepaired, repaired;
@@ -476,7 +471,7 @@ void testRepairSwitch()
             CHECK_MSG (worstCaught <= 1.0, "fs %.0f, %d ch: %.7f after the catch limiter", r.fs, numCh, worstCaught);
         }
 
-    std::printf ("repair off: drum loop +20 dB, Punch 200 %%: stage up to %.2f dB over the ceiling, %.6f after the catch limiter\n",
+    std::printf ("repair off: drum loop +20 dB, part-linked: stage up to %.2f dB over the ceiling, %.6f after the catch limiter\n",
                  worstUnrepairedDb, worstCaught);
 }
 
@@ -532,7 +527,7 @@ void testBlocks (const Rate& r, int numCh)
     const int switchAt = toSamples (0.7, r.fs) + 101;
 
     MultibandStage::Controls first;
-    first.truePeak = true; first.punchOn = true; first.punch = 1.0f;
+    first.truePeak = true;
     first.stereoIndSustain = 0.3f; first.stereoIndTransient = 0.7f; first.character = 6.0f; first.style = 2;
     MultibandStage::Controls second;
     second.character = 1.0f; second.style = 0; second.stereoIndTransient = 1.0f;
@@ -573,7 +568,7 @@ void testBlocks (const Rate& r, int numCh)
 void testSilenceAndExtremes (const Rate& r, int numCh)
 {
     MultibandStage::Controls c;
-    c.truePeak = true; c.punchOn = true; c.punch = 2.0f;
+    c.truePeak = true;
 
     MultibandStage st;
     st.prepare (r.fs, numCh, kMaxBlock, MultibandTuning {});

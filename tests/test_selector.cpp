@@ -184,11 +184,14 @@ void testLatency (const Rate& r, int numCh)
 
 /** Random block sizes and a call far larger than maxBlockSize give bit-identical output, also across
     a change of controls and after reset(); no allocation in process(); the index stays finite and in
-    [floor, K-1], including for huge and zero input. */
-void testBlocksAndBounds (const Rate& r, int numCh, bool linked)
+    [lowest floor, K-1], including for huge and zero input. With floorMix > 0 the floor follows the
+    tonality of the programme, which changes from section to section. */
+void testBlocksAndBounds (const Rate& r, int numCh, bool linked, float floorMix)
 {
     SelectorTuning t;
     t.indexFloor = 0.5f;
+    t.floorTonalityMix = floorMix;
+    const float lowest = t.indexFloor * (1.0f - floorMix);
 
     Signal x = programme (r.fs, numCh, 2.0, 21);
     const int total = length (x);
@@ -221,12 +224,13 @@ void testBlocksAndBounds (const Rate& r, int numCh, bool linked)
     const std::vector<float> blocks = pass (7, 8, &allocations);
     const std::vector<float> again = pass (0, 0, nullptr);
 
-    CHECK_MSG (testutil::identical (whole, blocks), "fs %.0f, %d ch, linked %d", r.fs, numCh, static_cast<int> (linked));
+    CHECK_MSG (testutil::identical (whole, blocks), "fs %.0f, %d ch, linked %d, floor mix %.1f", r.fs, numCh,
+               static_cast<int> (linked), static_cast<double> (floorMix));
     CHECK (testutil::identical (whole, again));
     CHECK (allocations == 0);
 
     bool inRange = true;
-    for (float v : whole) inRange = inRange && std::isfinite (v) && v >= 0.5f && v <= static_cast<float> (kTop);
+    for (float v : whole) inRange = inRange && std::isfinite (v) && v >= lowest && v <= static_cast<float> (kTop);
     CHECK (inRange);
 
     // The index must actually have moved, or the checks above prove little.
@@ -262,6 +266,52 @@ void testToneVersusNoise (const Rate& r, int numCh)
     const double toneIndex = meanIndex (tone, r.fs, 1.0, 1.5);
     const double noiseIndex = meanIndex (noise, r.fs, 1.0, 1.5);
     CHECK_MSG (toneIndex > noiseIndex + 2.0, "fs %.0f, %d ch: tone %.2f, noise %.2f", r.fs, numCh, toneIndex, noiseIndex);
+}
+
+/** Tonal floor, with a tolerance so high that every candidate is clean enough: without a floor every
+    decision would be 0, so the index shows the floor in force. A 1 kHz tone and white noise, both 6 dB
+    over. Mix 0 is the constant floor on both, and the other floor settings change nothing, bit for
+    bit. Mix 1 keeps the tone at the floor and lets the noise go far below it; mix 0.5 puts the
+    noise at half the floor. */
+void testTonalFloor (const Rate& r, int numCh)
+{
+    SelectorTuning t;
+    t.toleranceDbAtZero = 200.0f;
+    t.indexFloor = 2.0f;
+
+    const Signal tone = sineSignal (r.fs, numCh, 1.5, 1000.0, 2.0f);
+    const Signal noise = noiseSignal (r.fs, numCh, 1.5, 2.0f, 41);
+    const auto settled = [&] (const std::vector<float>& out, bool lowest)
+    {
+        const auto a = out.begin() + toSamples (1.0, r.fs), b = out.begin() + toSamples (1.5, r.fs);
+        return static_cast<double> (lowest ? *std::min_element (a, b) : *std::max_element (a, b));
+    };
+
+    SelectorTuning other = t;
+    other.floorLowHz = 300.0f;
+    other.floorHighHz = 3000.0f;
+    other.floorNoiseFlatnessDb = -10.0f;
+    other.floorToneFlatnessDb = -12.0f;
+    other.floorSmoothSec = 0.01f;
+    other.floorTonalityExponent = 3.0f;
+
+    for (const Signal* x : { &tone, &noise })
+    {
+        const std::vector<float> constant = run (r, *x, 2.0f, 1, t);
+        CHECK (testutil::identical (constant, run (r, *x, 2.0f, 1, other)));
+        CHECK_MSG (settled (constant, true) == 2.0 && settled (constant, false) == 2.0, "fs %.0f, %d ch", r.fs, numCh);
+    }
+
+    t.floorTonalityMix = 1.0f;
+    const double toneLow = settled (run (r, tone, 2.0f, 1, t), true);
+    const double noiseHigh = settled (run (r, noise, 2.0f, 1, t), false);
+    CHECK_MSG (toneLow >= 2.0 - 1.0e-4 && noiseHigh < 0.2, "fs %.0f, %d ch: tone min %.4f, noise max %.4f", r.fs, numCh,
+               toneLow, noiseHigh);
+
+    t.floorTonalityMix = 0.5f;
+    const std::vector<float> half = run (r, noise, 2.0f, 1, t);
+    CHECK_MSG (settled (half, true) >= 1.0 && settled (half, false) < 1.1, "fs %.0f, %d ch: noise %.4f .. %.4f", r.fs, numCh,
+               settled (half, true), settled (half, false));
 }
 
 /** Higher Character never gives a lower index on the same material (0, 5, 10). */
@@ -332,11 +382,14 @@ int main()
         for (int numCh : { 1, 2 })
         {
             testLatency (r, numCh);
-            testBlocksAndBounds (r, numCh, true);
+            testBlocksAndBounds (r, numCh, true, 0.0f);
+            testBlocksAndBounds (r, numCh, true, 1.0f);
             if (numCh == 2)
-                testBlocksAndBounds (r, numCh, false);
+                for (float mix : { 0.0f, 1.0f })
+                    testBlocksAndBounds (r, numCh, false, mix);
             testNoLimiting (r, numCh);
             testToneVersusNoise (r, numCh);
+            testTonalFloor (r, numCh);
             testCharacter (r, numCh);
             testStyleCap (r, numCh);
         }

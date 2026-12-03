@@ -250,8 +250,9 @@ void testLatency()
         Lift lift; lift.prepare (fs, 2, kMaxBlock, t.lift);
         SoftClip clip; clip.prepare (fs, 2, kMaxBlock, t.softClip);
         MultibandStage multiband; multiband.prepare (fs, 2, kMaxBlock, t.multiband);
+        Punch punch; punch.prepare (fs, 2, kMaxBlock, t.multiband.punch);
         CatchLimiter catcher; catcher.prepare (fs, 2, kMaxBlock, t.catchLimiter);
-        const int expected = lift.latency() + clip.latency() + multiband.latency() + catcher.latency();
+        const int expected = lift.latency() + clip.latency() + multiband.latency() + punch.latency() + catcher.latency();
 
         const int latency = latencyAt (fs);
         CHECK_MSG (latency == expected, "latency %d, stages add up to %d at %.0f Hz", latency, expected, fs);
@@ -296,8 +297,9 @@ void testFittedTuning()
     Lift lift; lift.prepare (fs, 2, kMaxBlock, structDefaults.lift);
     SoftClip clip; clip.prepare (fs, 2, kMaxBlock, structDefaults.softClip);
     MultibandStage multiband; multiband.prepare (fs, 2, kMaxBlock, structDefaults.multiband);
+    Punch punch; punch.prepare (fs, 2, kMaxBlock, structDefaults.multiband.punch);
     CatchLimiter catcher; catcher.prepare (fs, 2, kMaxBlock, structDefaults.catchLimiter);
-    const int expected = lift.latency() + clip.latency() + multiband.latency() + catcher.latency();
+    const int expected = lift.latency() + clip.latency() + multiband.latency() + punch.latency() + catcher.latency();
     lim.prepare (fs, 2, kMaxBlock);
     CHECK_MSG (lim.latencySamples() == expected, "latency %d with the struct defaults, stages add up to %d",
                lim.latencySamples(), expected);
@@ -362,8 +364,9 @@ void testTruePeak()
                  worstDb[0], worstDb[1], worstDb[2]);
 }
 
-/** The multiband stage holds the ceiling itself, so the catch limiter is left (next to) nothing even
-    on a drum loop driven 20 dB in with Punch 200 % and part-linked channels. */
+/** The multiband stage holds the ceiling itself, so with Punch off the catch limiter is left (next to)
+    nothing even on a drum loop driven 20 dB in with part-linked channels. (Punch, after the stage, is
+    meant to give it work: see testPunch.) */
 void testCatchIdle()
 {
     for (const double fs : { 44100.0, 48000.0 })
@@ -372,8 +375,6 @@ void testCatchIdle()
         Settings s;
         s.gainDb = 20.0f;
         s.outputDb = 0.0f;
-        s.punchOn = true;
-        s.punch = 2.0f;
         s.stereoIndTransient = 0.6f;
 
         Limiter lim;
@@ -390,6 +391,106 @@ void testCatchIdle()
         CHECK_MSG (catchDb <= 0.001f && bandDb > 10.0f, "%.0f Hz: catch reduction up to %.4f dB, band reduction %.2f dB",
                    fs, static_cast<double> (catchDb), static_cast<double> (bandDb));
     }
+}
+
+/** Pink noise (Kellet's three-pole filter on white noise), the loudest sample peakDb. */
+Signal pinkNoise (double fs, int numCh, double seconds, double peakDb, uint32_t seed)
+{
+    Signal x = zeros (numCh, toSamples (seconds, fs));
+    for (int c = 0; c < numCh; ++c)
+    {
+        std::mt19937 rng (seed + static_cast<uint32_t> (c));
+        std::normal_distribution<double> white (0.0, 1.0);
+        double b0 = 0.0, b1 = 0.0, b2 = 0.0;
+        for (auto& v : x[static_cast<size_t> (c)])
+        {
+            const double w = white (rng);
+            b0 = 0.99765 * b0 + 0.0990460 * w;
+            b1 = 0.96300 * b1 + 0.2965164 * w;
+            b2 = 0.57000 * b2 + 1.0526913 * w;
+            v = static_cast<float> (b0 + b1 + b2 + 0.1848 * w);
+        }
+    }
+    scaleToPeak (x, peakDb);
+    return x;
+}
+
+/** Punch lifts attacks after the limiter, only near the ceiling, and the catch limiter takes the peaks
+    back, so dense limited material comes out louder (the reference: pink noise over the ceiling
+    +1.3 dB above its input level at Punch 100 %). Pink noise 4 dB over the ceiling: Punch 100 % raises
+    the output RMS against Punch off and no sample passes the Output level. Quiet material (a -20 dBFS
+    click on a -40 dB bed) comes out the same, bit for bit, with Punch on or off.
+
+    The detector constants are the fitted ones except sensitivityDb, 3 dB here: the fitted 8.31 dB was
+    fitted with Punch in front of the limiter, where noise peaks are not yet squashed, and does not
+    trigger on limited noise at all. With the shipped tuning the noise must at least not get quieter
+    (Punch in front of the limiter took 2.4 dB off it). */
+void testPunch()
+{
+    const double fs = 48000.0;
+    const Signal noise = pinkNoise (fs, 2, 2.0, 4.0, 91);
+
+    Tuning reacting = fittedTuning();
+    reacting.multiband.punch.sensitivityDb = 3.0f;
+
+    Settings off;
+    off.outputDb = -0.1f;
+    Settings on = off;
+    on.punchOn = true;
+    on.punch = 1.0f;
+
+    const int from = latencyAt (fs) + toSamples (0.5, fs);
+    const auto rmsDb = [&] (const Signal& x)
+    {
+        double sum = 0.0;
+        long count = 0;
+        for (const auto& ch : x)
+            for (int i = from; i < length (x); ++i, ++count)
+                sum += static_cast<double> (at (ch, i)) * at (ch, i);
+        return 10.0 * std::log10 (sum / static_cast<double> (count));
+    };
+    const auto peakOf = [] (const Signal& x) { return std::max (testutil::maxAbs (x[0]), testutil::maxAbs (x[1])); };
+
+    bool metersOk = true;
+    const Signal plain = render (fs, noise, off, 0, nullptr, reacting);
+    const Signal punched = render (fs, noise, on, 5, &metersOk, reacting);
+    const double liftDb = rmsDb (punched) - rmsDb (plain);
+    CHECK (metersOk);
+    CHECK_MSG (liftDb > 0.2, "pink noise +4 dB: Punch 100 %% changes the RMS by %+.3f dB", liftDb);
+    CHECK_MSG (peakOf (punched) <= level (on) * 1.000001, "pink noise +4 dB, Punch 100 %%: peak %.7f above the output level %.7f",
+               peakOf (punched), level (on));
+
+    // The catch limiter does the work Punch gives it, and none without it.
+    float catchDb[2] = {};
+    for (const bool punchOn : { false, true })
+    {
+        Limiter lim;
+        lim.setTuning (reacting);
+        lim.prepare (fs, 2, kMaxBlock);
+        Signal x = noise;
+        processRange (lim, x, toSamples (0.5, fs), length (x), punchOn ? on : off, 0);
+        catchDb[punchOn ? 1 : 0] = lim.meters().catchReductionDb;
+    }
+    CHECK_MSG (catchDb[0] <= 0.001f && catchDb[1] > 0.5f, "catch reduction %.4f dB with Punch off, %.4f dB on",
+               static_cast<double> (catchDb[0]), static_cast<double> (catchDb[1]));
+
+    // The shipped tuning: never quieter, never over.
+    const Signal fittedPlain = render (fs, noise, off);
+    const Signal fittedPunched = render (fs, noise, on, 6);
+    const double fittedLiftDb = rmsDb (fittedPunched) - rmsDb (fittedPlain);
+    CHECK_MSG (fittedLiftDb > -0.01, "fitted tuning: Punch 100 %% changes the RMS by %+.3f dB", fittedLiftDb);
+    CHECK (peakOf (fittedPunched) <= level (on) * 1.000001);
+
+    // Quiet material: the gate stays shut, however eager the detector.
+    Signal quiet = noiseSignal (fs, 2, 1.0, 0.01f, 93);
+    for (auto& ch : quiet) ch[static_cast<size_t> (toSamples (0.5, fs))] = 0.1f;
+    on.punch = 2.0f;
+    const Signal quietOff = render (fs, quiet, off, 0, nullptr, reacting);
+    const Signal quietOn = render (fs, quiet, on, 7, nullptr, reacting);
+    CHECK (testutil::identical (quietOff[0], quietOn[0]) && testutil::identical (quietOff[1], quietOn[1]));
+
+    std::printf ("punch: pink noise +4 dB, Punch 100 %%: RMS %+.2f dB against off (sensitivity 3 dB), %+.2f dB (fitted), "
+                 "peak %.4f dB re the output level\n", liftDb, fittedLiftDb, testutil::toDb (peakOf (punched) / level (on)));
 }
 
 /** Switching the DC filter on or off fades the offset in or out: no step in the output. A 100 Hz tone
@@ -711,6 +812,7 @@ int main()
     testCeiling();
     testTruePeak();
     testCatchIdle();
+    testPunch();
     testDcSwitch();
     testBypass();
     testDelta();

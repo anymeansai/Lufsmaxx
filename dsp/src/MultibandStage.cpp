@@ -1,16 +1,15 @@
 // MultibandStage: the four-band limiter. Per chunk of at most maxBlock_ samples:
 //
-//   1. Punch, in place on the input.
-//   2. SpeedSelector on the punched signal: one envelope-speed index per sample.
-//   3. Crossover: four linear-phase bands per channel that sum to the punched signal, delayed.
-//   4. Ceiling: 1.0, or with True Peak on, lowered where the interpolated band sum peaks above 1.
-//   5. BandAllocator per channel: how far each band must come down so the band sum fits the
+//   1. SpeedSelector on the input: one envelope-speed index per sample.
+//   2. Crossover: four linear-phase bands per channel that sum to the input, delayed.
+//   3. Ceiling: 1.0, or with True Peak on, lowered where the interpolated band sum peaks above 1.
+//   4. BandAllocator per channel: how far each band must come down so the band sum fits the
 //      ceiling. StereoLinker per band pulls the channels' demands together, the link blended
-//      between the sustain and transient amounts by a TransientDetector on the punched signal.
+//      between the sustain and transient amounts by a TransientDetector on the input.
 //      A second allocation on the linked bands adds whatever linking took outside the ceiling.
-//   6. One EnvelopeBank per band and channel turns its demand into candidate gain reductions;
+//   5. One EnvelopeBank per band and channel turns its demand into candidate gain reductions;
 //      the selector index blends them.
-//   7. The delayed bands times their gains. A repair allocation on these products, against the
+//   6. The delayed bands times their gains. A repair allocation on these products, against the
 //      ceiling of the same sample, then the sum.
 //
 // Every candidate of a bank is aligned and keeps the brick-wall guarantee, and a blend of them
@@ -19,7 +18,7 @@
 // leaves the bands that pull the sum back alone and lets the others use the room they make. The
 // envelopes lower those bands too wherever a neighbouring sample needed it (hold, attack, linking),
 // which takes the room away again, and the sum can then land well outside the ceiling on
-// transients. Step 7 allocates once more, on the bands exactly as they leave the gains, and applies
+// transients. Step 6 allocates once more, on the bands exactly as they leave the gains, and applies
 // whatever is missing per sample, with no envelope: only the bands pushing the overshoot come down,
 // by no more than it takes, and the stage's output stays inside the ceiling. Acting without an
 // envelope, it can distort, so tuning.repairOvershoot scales it: each band's gain moves linearly
@@ -84,7 +83,6 @@ void MultibandStage::prepare (double sampleRate, int numChannels, int maxBlockSi
     numChannels_ = std::clamp (numChannels, 1, kMaxChannels);
     maxBlock_ = std::max (1, maxBlockSize);
 
-    punch_.prepare (sampleRate, numChannels_, maxBlock_, tuning.punch);
     selector_.prepare (sampleRate, numChannels_, maxBlock_, tuning.family, tuning.selector, tuning.psycho);
     crossover_.prepare (sampleRate, numChannels_, maxBlock_, tuning.crossover);
     transient_.prepare (sampleRate, tuning.link);
@@ -98,11 +96,11 @@ void MultibandStage::prepare (double sampleRate, int numChannels, int maxBlockSi
 
     numCandidates_ = banks_.front().count();
 
-    // Latency. Times below are counted from the punched signal; Punch adds Lp in front of all of it.
+    // Latency. Times below are counted from the input.
     //
-    //   Index path. indexOut at time t describes punched sample t - Ls (Ls = selector latency).
+    //   Index path. indexOut at time t describes input sample t - Ls (Ls = selector latency).
     //
-    //   Band path. Crossover output at time t is punched sample t - Lx. The true-peak detector on
+    //   Band path. Crossover output at time t is input sample t - Lx. The true-peak detector on
     //   the band sum is Lt late, so the bands and the band sum are delayed by Lt to meet it: the
     //   allocator and the linker work on sample t - Lx - Lt. The bank's candidates are Le late, so
     //   the gain for sample u comes out at u + P, P = Lx + Lt + Le.
@@ -113,8 +111,7 @@ void MultibandStage::prepare (double sampleRate, int numChannels, int maxBlockSi
     //
     //   The bands (already Lt late) wait for their gains: Le plus whatever the demand waited.
     //
-    //   latency = Lp + max (Lx + Lt + Le, Ls). None of it depends on a control.
-    const int lp = punch_.latency();
+    //   latency = max (Lx + Lt + Le, Ls). None of it depends on a control.
     const int ls = selector_.latency();
     const int lx = crossover_.latency();
     const int lt = truePeak_[0].latency();
@@ -123,7 +120,7 @@ void MultibandStage::prepare (double sampleRate, int numChannels, int maxBlockSi
     const int demandWait = std::max (0, ls - bandPath);
     const int indexWait = std::max (0, bandPath - ls);
 
-    latency_ = lp + std::max (bandPath, ls);
+    latency_ = std::max (bandPath, ls);
 
     indexDelay_.prepare (indexWait);
     weightDelay_.prepare (lx + lt);
@@ -150,7 +147,6 @@ void MultibandStage::prepare (double sampleRate, int numChannels, int maxBlockSi
 
 void MultibandStage::reset()
 {
-    punch_.reset();
     selector_.reset();
     crossover_.reset();
     transient_.reset();
@@ -204,7 +200,6 @@ void MultibandStage::applyControls() noexcept
     const float below = tuning_.selectorLinkBelow;
     const bool linked = indSustain < below && indTransient < below;
 
-    punch_.setParams (controls_.punchOn, controls_.punch);
     selector_.setControls (controls_.character, controls_.style, linked);
 }
 
@@ -269,8 +264,7 @@ void MultibandStage::processChunk (float* const* io, int offset, int numSamples)
         for (int i = 0; i < n; ++i)
             audio[ch][i] = guarded (audio[ch][i]);
 
-    // ---- 1, 2, 3: punch, selector, split ---------------------------------------------------------
-    punch_.process (audio, n);
+    // ---- 1, 2: selector, split ------------------------------------------------------------------------
     selector_.process (audio, n, index);
     indexDelay_.process (index, index, n);
 
@@ -286,11 +280,11 @@ void MultibandStage::processChunk (float* const* io, int offset, int numSamples)
 
     crossover_.process (audio, bandArgs, n);
 
-    // The weight is taken from the punched signal before the output overwrites it.
+    // The weight is taken from the input before the output overwrites it.
     transient_.process (audio, numCh, n, weight);
     weightDelay_.process (weight, weight, n);
 
-    // ---- 4, 5: ceiling and allocation, per channel -------------------------------------------------
+    // ---- 3, 4: ceiling and allocation, per channel -------------------------------------------------
     const bool truePeak = truePeakOn_;
 
     for (int ch = 0; ch < numCh; ++ch)
@@ -314,7 +308,7 @@ void MultibandStage::processChunk (float* const* io, int offset, int numSamples)
             demand[b] = demandRow (b, ch);
         }
 
-        // The ceiling row is filled with True Peak off too (all 1), so the repair in step 7, which
+        // The ceiling row is filled with True Peak off too (all 1), so the repair in step 6, which
         // meets it demandWait + Le later, always reads the ceiling its sample was allocated against.
         float* const c = ceilingRow (ch);
         if (truePeak)
@@ -383,7 +377,7 @@ void MultibandStage::processChunk (float* const* io, int offset, int numSamples)
         }
     }
 
-    // ---- 6: envelopes and blend ----------------------------------------------------------------------
+    // ---- 5: envelopes and blend ----------------------------------------------------------------------
     for (int b = 0; b < kNumBands; ++b)
     {
         float largest = bandGr_[b];
@@ -410,7 +404,7 @@ void MultibandStage::processChunk (float* const* io, int offset, int numSamples)
         bandGr_[b] = largest;
     }
 
-    // ---- 7: delayed bands times their gains, repair, sum ----------------------------------------------
+    // ---- 6: delayed bands times their gains, repair, sum ----------------------------------------------
     for (int ch = 0; ch < numCh; ++ch)
     {
         // The ceiling travels as 1 - c, so the zeros a delay starts with read as ceiling 1.

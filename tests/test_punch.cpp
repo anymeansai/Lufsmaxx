@@ -1,4 +1,4 @@
-// Tests for Punch, the transient emphasis stage.
+// Tests for Punch, the transient lift that runs after the limiter and only acts near the ceiling.
 //
 // The applied boost is read from the audio. Where a test needs the gain at every sample, the second
 // channel carries a probe: the constant 2^-20 (-120 dB), far too small to move the detector. It
@@ -6,7 +6,7 @@
 // gain exactly.
 //
 // Expected boost curves come from a reference written straight from the specification in double
-// precision: log-ratio detector, brute-force hold, direct Hann-weighted sum. The module's output is
+// precision: log-ratio detector, brute-force level gate and hold, direct Hann-weighted sum. The module's output is
 // compared with itself only where that is the property under test (block sizes, reset, channels).
 
 #include "TestUtil.h"
@@ -91,11 +91,12 @@ double probeDb (const Audio& out, int i) { return 20.0 * std::log10 (static_cast
 //======================================================================================================
 // Signals
 
-/** Drum-like programme: a quiet sine bed with a decaying noise hit every 120 ms. */
+/** Drum-like programme, as the limiter leaves it: a quiet sine bed with a decaying noise hit every
+    120 ms that starts at the ceiling, where the gate is open. */
 std::vector<float> hits (int n, double fs, uint32_t seed)
 {
     auto x = testutil::sine (n, 220.0, fs, 0.03f);
-    const auto burst = testutil::noise (n, seed, 0.9f);
+    const auto burst = testutil::noise (n, seed, 1.0f);
     const int period = toSamples (0.12, fs);
     const double decay = 0.03 * fs;
     for (int i = 0; i < n; ++i)
@@ -126,24 +127,28 @@ Reference reference (const Audio& in, double fs, const PunchTuning& t, double am
     const int n = frames (in);
     const int hold = toSamples (t.holdSec, fs);
     const int len = 2 * toSamples (t.lookaheadSec, fs) + 1;
+    const auto gateOf = [&] (double peak)
+    {
+        return peak > 0.0 ? std::clamp ((20.0 * std::log10 (peak) - t.gateStartDb) / t.gateRangeDb, 0.0, 1.0) : 0.0;
+    };
     const double fastCoeff = onePoleCoeff (t.fastSec, fs);
     const double slowCoeff = onePoleCoeff (t.slowSec, fs);
 
     Reference r;
-    std::vector<double> raw (static_cast<size_t> (n)), held (static_cast<size_t> (n));
+    std::vector<double> level (static_cast<size_t> (n)), raw (static_cast<size_t> (n)), held (static_cast<size_t> (n));
     double fast = 0.0, slow = 0.0;
 
     for (int i = 0; i < n; ++i)
     {
-        double level = 0.0;
         for (const auto& ch : in)
-            level = std::max (level, std::abs (static_cast<double> (ch[i])));
-        fast += fastCoeff * (level - fast);
-        slow += slowCoeff * (level - slow);
+            level[i] = std::max (level[i], std::abs (static_cast<double> (ch[i])));
+        fast += fastCoeff * (level[i] - fast);
+        slow += slowCoeff * (level[i] - slow);
         if (fast < 1e-30) fast = 0.0;
         if (slow < 1e-30) slow = 0.0;
         const double d = 20.0 * std::log10 ((fast + 1e-9) / (slow + 1e-9));
-        raw[i] = amount * t.maxBoostDb * std::clamp ((d - t.sensitivityDb) / t.rangeDb, 0.0, 1.0);
+        const double gate = gateOf (*std::max_element (level.begin() + std::max (0, i - len + 1), level.begin() + i + 1));
+        raw[i] = amount * t.maxBoostDb * std::clamp ((d - t.sensitivityDb) / t.rangeDb, 0.0, 1.0) * gate;
         if (raw[i] > 0.0)
             r.lastActive = i;
     }
@@ -231,7 +236,7 @@ void testSteadySineIsDelayedCopy()
         for (const int numCh : { 1, 2 })
         {
             const int n = toSamples (1.0, rate.fs);
-            Audio in { testutil::sine (n, 1000.0, rate.fs, 0.5f) };
+            Audio in { testutil::sine (n, 1000.0, rate.fs, 0.9f) };     // near the ceiling: the gate is open
             if (numCh == 2)
                 in.push_back (testutil::sine (n, 1000.0, rate.fs, 0.3f, 1.0));
 
@@ -246,46 +251,97 @@ void testSteadySineIsDelayedCopy()
 }
 
 /** An onset from near silence: the boost follows the specification, is (almost) amount * maxBoostDb
-    on the attack, and is gone exactly hold + 2 * LA after the detector lets go. */
+    times the gate on the attack, and is gone exactly hold + 2 * LA after the detector lets go. At the
+    ceiling the gate is fully open; 3 dB under it, about half open. */
 void testOnsetBoost()
 {
     for (const auto& rate : kRates)
         for (const float amount : { 1.0f, 1.5f })
-        {
-            const double fs = rate.fs;
-            const int n = toSamples (0.5, fs), onset = toSamples (0.2, fs);
-            const int lat = 2 * rate.lookahead;
-            const Audio in { onsetSignal (n, onset, fs, 0.5f, 3), std::vector<float> (static_cast<size_t> (n), kProbe) };
+            for (const float amp : { 1.0f, 0.7f })
+            {
+                const double fs = rate.fs;
+                const int n = toSamples (0.5, fs), onset = toSamples (0.2, fs);
+                const int lat = 2 * rate.lookahead;
+                const Audio in { onsetSignal (n, onset, fs, amp, 3), std::vector<float> (static_cast<size_t> (n), kProbe) };
 
-            const PunchTuning t;
-            auto p = makePunch (fs, 2, true, amount, t);
-            const Audio out = run (p, in);
-            const Reference ref = reference (in, fs, t, amount);
-            const double full = amount * t.maxBoostDb;
+                const PunchTuning t;
+                auto p = makePunch (fs, 2, true, amount, t);
+                const Audio out = run (p, in);
+                const Reference ref = reference (in, fs, t, amount);
+                const double gate = std::clamp ((testutil::toDb (amp) - t.gateStartDb) / t.gateRangeDb, 0.0, 1.0);
+                const double full = amount * t.maxBoostDb * gate;
+                CHECK (gate > 0.4);
 
-            double worst = 0.0;
-            for (int i = lat; i < n; ++i)
-                worst = std::max (worst, std::abs (probeDb (out, i) - ref.boostDb[i]));
-            CHECK_MSG (worst < 1e-3, "fs %g amount %g: %.3g dB away from the specification", fs,
-                       static_cast<double> (amount), worst);
+                double worst = 0.0;
+                for (int i = lat; i < n; ++i)
+                    worst = std::max (worst, std::abs (probeDb (out, i) - ref.boostDb[i]));
+                CHECK_MSG (worst < 1e-3, "fs %g amount %g amp %g: %.3g dB away from the specification", fs,
+                           static_cast<double> (amount), static_cast<double> (amp), worst);
 
-            // The attack sample itself leaves with the full boost.
-            CHECK_NEAR (probeDb (out, onset + lat), full, 0.01);
+                // The attack sample itself leaves with the full (gated) boost.
+                CHECK_NEAR (probeDb (out, onset + lat), full, 0.01);
 
-            // The steady noise floor before the onset gets nothing (its own start, from silence, does).
-            bool quiet = true;
-            for (int i = toSamples (0.12, fs); i < onset; ++i)
-                quiet = quiet && out[1][i] == kProbe;
-            CHECK_MSG (quiet, "fs %g: boost before the onset", fs);
+                // Before the onset nothing gets a boost: the -80 dB noise floor is far under the gate,
+                // its own start from silence included.
+                bool quiet = true;
+                for (int i = lat; i < onset; ++i)
+                    quiet = quiet && out[1][i] == kProbe;
+                CHECK_MSG (quiet, "fs %g: boost before the onset", fs);
 
-            // The detector lets go within the release of the slow follower; hold and ramps later the
-            // output is the delayed input again, bit for bit.
-            const int end = ref.lastActive + toSamples (t.holdSec, fs) + lat;
-            CHECK (ref.lastActive > onset && ref.lastActive < onset + toSamples (0.15, fs));
-            CHECK (end + 1 < n);
-            CHECK_MSG (sameBits (out, delayed (in, lat), end + 1), "fs %g amount %g: boost outlives hold + ramps",
-                       fs, static_cast<double> (amount));
-        }
+                // The detector lets go within the release of the slow follower; hold and ramps later the
+                // output is the delayed input again, bit for bit.
+                const int end = ref.lastActive + toSamples (t.holdSec, fs) + lat;
+                CHECK (ref.lastActive > onset && ref.lastActive < onset + toSamples (0.15, fs));
+                CHECK (end + 1 < n);
+                CHECK_MSG (sameBits (out, delayed (in, lat), end + 1), "fs %g amount %g: boost outlives hold + ramps",
+                           fs, static_cast<double> (amount));
+            }
+}
+
+/** The level gate: a click from silence gets amount * maxBoostDb times
+    clamp ((level - gateStartDb) / gateRangeDb, 0, 1). A -20 dBFS click, far under the ceiling, is
+    left exactly as it was (a pure delay); lowering gateStartDb opens the gate for it. */
+void testGate()
+{
+    for (const auto& rate : kRates)
+    {
+        const double fs = rate.fs;
+        const int n = toSamples (0.3, fs), at = toSamples (0.1, fs), lat = 2 * rate.lookahead;
+        const float amount = 2.0f;
+
+        PunchTuning lowered;
+        lowered.gateStartDb = -30.0f;
+        lowered.gateRangeDb = 12.0f;
+
+        for (const PunchTuning& t : { PunchTuning {}, lowered })
+            for (const double clickDb : { -20.0, -6.5, -3.0, -1.0, 0.0 })
+            {
+                const auto click = static_cast<float> (std::pow (10.0, clickDb / 20.0));
+                Audio in (2, std::vector<float> (static_cast<size_t> (n), 0.0f));
+                in[0][static_cast<size_t> (at)] = click;
+                in[1][static_cast<size_t> (at)] = -0.5f * click;
+
+                auto p = makePunch (fs, 2, true, amount, t);
+                const Audio out = run (p, in);
+
+                const double gate = std::clamp ((testutil::toDb (click) - t.gateStartDb) / t.gateRangeDb, 0.0, 1.0);
+                const double expected = amount * t.maxBoostDb * gate;
+                const double got = testutil::toDb (static_cast<double> (out[0][at + lat]) / click);
+                CHECK_MSG (std::abs (got - expected) < 1e-3, "fs %g gate start %g, click %g dB: boost %.4f dB, expected %.4f",
+                           fs, static_cast<double> (t.gateStartDb), clickDb, got, expected);
+
+                if (gate == 0.0)
+                    CHECK_MSG (sameBits (out, delayed (in, lat)), "fs %g gate start %g, click %g dB: not a pure delay",
+                               fs, static_cast<double> (t.gateStartDb), clickDb);
+            }
+
+        // The case the gate is for, spelled out: a -20 dBFS click at Punch 200 %, default tuning.
+        Audio in (2, std::vector<float> (static_cast<size_t> (n), 0.0f));
+        in[0][static_cast<size_t> (at)] = 0.1f;
+        in[1][static_cast<size_t> (at)] = 0.1f;
+        auto p = makePunch (fs, 2, true, amount);
+        CHECK_MSG (sameBits (run (p, in), delayed (in, lat)), "fs %g: the -20 dBFS click was changed", fs);
+    }
 }
 
 /** 0 <= boost <= amount * maxBoostDb on busy material, and attacks get close to the maximum. */
@@ -476,6 +532,7 @@ int main()
     testInactiveIsPureDelay();
     testSteadySineIsDelayedCopy();
     testOnsetBoost();
+    testGate();
     testBoostBounds();
     testLinkedChannels();
     testBlockSizeInvariance();

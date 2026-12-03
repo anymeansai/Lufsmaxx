@@ -14,6 +14,10 @@
 // The rings are 2N long, so the next hop is written without touching the frame being analysed.
 // Which unit runs when depends only on the sample count since reset(), never on the block size, and
 // the decision only takes effect at a hop boundary, so the output stays block-size invariant.
+//
+// The floor can depend on how tonal the input is: the input unit of each channel adds its power
+// spectrum over the tonality band, the last one turns the sum into a spectral flatness and smooths
+// the tonality from it, and the decision at the end of the hop uses the floor that gives.
 
 #include "lufsmaxx/SpeedSelector.h"
 
@@ -44,6 +48,8 @@ constexpr double kEnergyGuard = 1.0e-20;    // keeps the level match finite when
 constexpr double kRatioGuard = 1.0e-12;     // a frame without distortion scores -120 dB instead of -inf
 constexpr float kMinMask = 1.0e-30f;        // the mask always holds internal noise; this only guards the division
 constexpr float kFlushBelow = 1.0e-30f;     // ring samples smaller than this are stored as exact zero
+constexpr double kPowerGuard = 1.0e-30;     // keeps the log of an empty bin finite in the flatness
+constexpr double kMaxExponent = 1.0e6;      // tonality exponent: any finite value >= 0 is fine
 
 // Inputs are analysed as if they stopped at 120 dB over the ceiling. Up to there every power sum
 // fits in float with room to spare even for the largest frame; beyond it the selector's answer
@@ -186,7 +192,26 @@ void SpeedSelector::prepare (double sampleRate, int numChannels, int maxBlockSiz
     //   Together: indexOut[n] describes input sample n - (R (Le + N/2 + 2H) + D).
     latency_ = factor_ * (bankLatency_ + frameSize_ / 2 + 2 * hopSize_) + decimDelay;
 
-    lowest_ = static_cast<float> (limited (static_cast<double> (selector.indexFloor), 0.0, numCandidates_ - 1));
+    // Floor. With tonality t in [0, 1] it is indexFloor * (1 - mix + mix * t^exponent), so it never
+    // leaves [indexFloor * (1 - mix), indexFloor] (in either order for a negative floor). Before any
+    // material has been analysed t is 1: the index starts where the constant floor would put it.
+    const double top = numCandidates_ - 1;
+    const auto indexFloor = static_cast<double> (selector.indexFloor);
+    floorMix_ = limited (static_cast<double> (selector.floorTonalityMix), 0.0, 1.0);
+    floorExponent_ = limited (static_cast<double> (selector.floorTonalityExponent), 0.0, kMaxExponent);
+    lowest_ = static_cast<float> (limited (std::min (indexFloor, indexFloor * (1.0 - floorMix_)), 0.0, top));
+    startIndex_ = static_cast<float> (limited (indexFloor, 0.0, top));
+
+    // Tonality band, in bins of the frame at fb; DC never counts. An empty band leaves t at 1.
+    const double binHz = baseRate / frameSize_;
+    tonalLo_ = static_cast<int> (std::ceil (limited (static_cast<double> (selector.floorLowHz) / binHz, 1.0, frameSize_ / 2)));
+    const auto tonalHi = static_cast<int> (std::floor (limited (static_cast<double> (selector.floorHighHz) / binHz, 0.0, frameSize_ / 2)));
+    tonalCount_ = std::max (0, tonalHi - tonalLo_ + 1);
+    tonalPower_.assign (static_cast<std::size_t> (std::max (1, tonalCount_)), 0.0f);
+
+    const double hopSec = hopSize_ / baseRate;
+    const auto smoothSec = static_cast<double> (selector.floorSmoothSec);
+    tonalCoeff_ = smoothSec > 0.0 ? std::exp (-hopSec / smoothSec) : 0.0;
 
     reset();
 }
@@ -206,8 +231,9 @@ void SpeedSelector::reset()
     decimPos_ = 0;
     decimPhase_ = 0;
     sinceDemand_ = frameSize_;
-    held_ = lowest_;
-    smoother_.reset (lowest_);
+    held_ = startIndex_;
+    smoother_.reset (startIndex_);
+    tonality_ = 1.0;
     activeLinked_ = linked_;
 
     frameStart_ = 0;
@@ -480,6 +506,7 @@ void SpeedSelector::runUnit (int unit) noexcept
                                                  + xIm_[static_cast<std::size_t> (b)] * xIm_[static_cast<std::size_t> (b)];
 
         psycho.maskingThreshold (power_.data(), mask_.data());
+        addTonality (c);
         return;
     }
 
@@ -510,6 +537,53 @@ void SpeedSelector::runUnit (int unit) noexcept
              / static_cast<double> (std::max (mask_[static_cast<std::size_t> (b)], kMinMask));
 
     ratioSum_[static_cast<std::size_t> (k)] += sum;
+}
+
+void SpeedSelector::addTonality (int channel) noexcept
+{
+    if (tonalCount_ == 0)
+        return;
+
+    const int count = tonalCount_;
+    const float* p = power_.data() + tonalLo_;
+    float* acc = tonalPower_.data();
+
+    if (channel == 0)
+        std::copy_n (p, count, acc);
+    else
+        for (int i = 0; i < count; ++i)
+            acc[i] += p[i];
+
+    if (channel < numChannels_ - 1)
+        return;
+
+    // Spectral flatness of the frame over the band: geometric over arithmetic mean of the power.
+    double sum = 0.0, logSum = 0.0;
+
+    for (int i = 0; i < count; ++i)
+    {
+        const auto v = static_cast<double> (acc[i]);
+        sum += v;
+        logSum += std::log (v + kPowerGuard);
+    }
+
+    // A silent frame says nothing about the material: the tonality stays as it was.
+    if (! (sum > kEnergyGuard))
+        return;
+
+    const double flatnessDb = (10.0 / std::log (10.0)) * (logSum / count - std::log (sum / count + kPowerGuard));
+    const auto noiseDb = static_cast<double> (tuning_.floorNoiseFlatnessDb);
+    const auto toneDb = static_cast<double> (tuning_.floorToneFlatnessDb);
+    const double t = toneDb != noiseDb ? limited ((flatnessDb - noiseDb) / (toneDb - noiseDb), 0.0, 1.0)
+                                       : (flatnessDb < toneDb ? 1.0 : 0.0);
+
+    tonality_ = t + tonalCoeff_ * (tonality_ - t);
+}
+
+double SpeedSelector::floorInForce() const noexcept
+{
+    // With mix 0 the factor is exactly 1: the constant floor, bit for bit.
+    return static_cast<double> (tuning_.indexFloor) * (1.0 - floorMix_ + floorMix_ * std::pow (tonality_, floorExponent_));
 }
 
 float SpeedSelector::decide() noexcept
@@ -555,7 +629,8 @@ float SpeedSelector::decide() noexcept
         f = best;
     }
 
-    f = std::max (f, static_cast<double> (tuning_.indexFloor));
+    const double floorNow = floorInForce();
+    f = std::max (f, floorNow);
 
     // Style: above the cap, slower candidates are reached only at capSlope of the rate.
     const auto style = static_cast<std::size_t> (style_);
@@ -568,7 +643,7 @@ float SpeedSelector::decide() noexcept
 
     // The floor is a hard bound, so the final clamp uses it. As long as the floor is at or below
     // the cap this is the plain clamp to [0, K-1].
-    return static_cast<float> (limited (f, lowest_, top));
+    return static_cast<float> (limited (f, limited (floorNow, 0.0, top), top));
 }
 
 } // namespace lufsmaxx

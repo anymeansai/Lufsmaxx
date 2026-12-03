@@ -22,10 +22,10 @@ struct MultibandTuning
     PsychoTuning psycho;
     AllocatorTuning allocator;
     LinkTuning link;
-    PunchTuning punch;
+    PunchTuning punch;              ///< for the engine's Punch stage, which runs after this one (kept here so tuning files keep their paths)
     TruePeakTuning truePeak;        ///< for the band-sum true-peak check
     float selectorLinkBelow = 0.005f; ///< the selector analyses the channels as one while both stereo independences are below this
-    /** How much of the per-sample repair pass (step 7 in MultibandStage.cpp) is applied, 0..1: each
+    /** How much of the per-sample repair pass (step 6 in MultibandStage.cpp) is applied, 0..1: each
         band's gain is 1 + repairOvershoot (repaired gain - 1). 1 keeps the stage's output inside the
         ceiling; 0 skips the pass, which has no envelope, and leaves the overshoot to the catch limiter. */
     float repairOvershoot = 1.0f;
@@ -51,8 +51,6 @@ public:
         float stereoIndTransient = 0.0f;
         float stereoIndSustain = 0.0f;
         bool truePeak = false;
-        bool punchOn = false;
-        float punch = 0.0f;
     };
 
     void prepare (double sampleRate, int numChannels, int maxBlockSize, const MultibandTuning& tuning);
@@ -69,7 +67,7 @@ public:
 private:
     // How the pieces fit together (the derivation of the latency is in MultibandStage.cpp):
     //
-    //   in -> Punch -+-> SpeedSelector ----------------------------------------------> [index delay] --+
+    //   in ----------+-> SpeedSelector ----------------------------------------------> [index delay] --+
     //                +-> Crossover -> [Lt] -> BandAllocator -> StereoLinker -> BandAllocator again      |
     //                |      |                    ^                  -> [demand delay] -> EnvelopeBank -> blend -> gain
     //                |      +-> band sum -> TruePeakDetector -> ceiling                (per band and channel)
@@ -92,7 +90,6 @@ private:
     MultibandTuning tuning_;
     Controls controls_;
 
-    Punch punch_;
     SpeedSelector selector_;
     Crossover crossover_;
     TransientDetector transient_;

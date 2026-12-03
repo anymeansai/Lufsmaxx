@@ -18,7 +18,20 @@ struct SelectorTuning
     float toleranceDbAtZero = 6.0f;     ///< tolerated noise-to-mask ratio (dB) at Character 0
     float toleranceDbPerUnit = -2.0f;   ///< change of that tolerance per Character unit
     float slowPenaltyDbPerStep = 0.6f;  ///< each slower candidate must be this much cleaner to win
-    float indexFloor = 0.0f;            ///< the index never goes below this
+    float indexFloor = 0.0f;            ///< the index never goes below this (scaled by tonality, below)
+
+    /** Tonal floor: the floor in force is indexFloor * (1 - mix + mix * t^floorTonalityExponent),
+        mix = floorTonalityMix (0: the constant floor, 1: fully tonality-dependent). t is the tonality
+        of the input: the spectral flatness (dB) of each frame between floorLowHz and floorHighHz,
+        mapped from floorNoiseFlatnessDb (t = 0) to floorToneFlatnessDb (t = 1), limited to [0, 1] and
+        smoothed over frames by a one-pole of floorSmoothSec. */
+    float floorTonalityMix = 0.0f;
+    float floorLowHz = 100.0f;
+    float floorHighHz = 8000.0f;
+    float floorNoiseFlatnessDb = -3.0f;
+    float floorToneFlatnessDb = -30.0f;
+    float floorSmoothSec = 0.1f;
+    float floorTonalityExponent = 1.0f;
 
     /** Style cap: indices above cap are compressed, f = cap + capSlope * (f - cap).
         cap = (K-1) * clamp(capBase[style] + capPerCharacter[style] * character, 0, 1). */
@@ -38,6 +51,9 @@ struct SelectorTuning
         v ("toleranceDbPerUnit", toleranceDbPerUnit); v ("slowPenaltyDbPerStep", slowPenaltyDbPerStep);
         v ("indexFloor", indexFloor); v ("capBase", capBase, 4); v ("capPerCharacter", capPerCharacter, 4);
         v ("capSlope", capSlope); v ("decimateBandHz", decimateBandHz); v ("decimateAttenuationDb", decimateAttenuationDb);
+        v ("floorTonalityMix", floorTonalityMix); v ("floorLowHz", floorLowHz); v ("floorHighHz", floorHighHz);
+        v ("floorNoiseFlatnessDb", floorNoiseFlatnessDb); v ("floorToneFlatnessDb", floorToneFlatnessDb);
+        v ("floorSmoothSec", floorSmoothSec); v ("floorTonalityExponent", floorTonalityExponent);
     }
 };
 
@@ -79,6 +95,11 @@ private:
     double transformRow (const float* row, float* re, float* im) noexcept;
     /** Fractional index from the per-candidate distortion sums in ratioSum_. */
     float decide() noexcept;
+    /** Called from each channel's input unit: adds its power spectrum between the tonal-floor bins to
+        tonalPower_; the last channel's then turns the sum into the frame's tonality and smooths it. */
+    void addTonality (int channel) noexcept;
+    /** The floor in force for the current tonality, before it is limited to [0, K-1]. */
+    double floorInForce() const noexcept;
 
     SelectorTuning tuning_;
     int numChannels_ = 0;
@@ -92,7 +113,13 @@ private:
     int numBands_ = 0;
     int numUnits_ = 0;              ///< channels * (K+1)
     int latency_ = 0;
-    float lowest_ = 0.0f;           ///< indexFloor limited to [0, K-1]; also the index before any decision
+    float lowest_ = 0.0f;           ///< the lowest floor any tonality can give, limited to [0, K-1]
+    float startIndex_ = 0.0f;       ///< indexFloor limited to [0, K-1]: the index before any decision
+    double floorMix_ = 0.0;         ///< floorTonalityMix limited to [0, 1]
+    double floorExponent_ = 1.0;    ///< floorTonalityExponent, at least 0
+    int tonalLo_ = 0;               ///< first bin of the tonality band (never DC)
+    int tonalCount_ = 0;            ///< bins in the tonality band; 0 leaves the tonality at 1
+    double tonalCoeff_ = 0.0;       ///< one-pole coefficient per hop of the tonality smoothing
 
     std::vector<float> decimTaps_;          ///< low-pass before taking every R-th sample (odd length; empty for R = 1)
     std::vector<float> decimHistory_;       ///< per channel the last taps inputs, stored twice so every window is contiguous
@@ -114,6 +141,7 @@ private:
     std::vector<float> bands_;              ///< numBands: distortion per band
     std::vector<double> ratioSum_;          ///< K: R_k, distortion-to-mask summed over bands and channels
     std::vector<double> score_;             ///< K: scratch for decide()
+    std::vector<float> tonalPower_;         ///< tonalCount_: input power over the tonality band, summed over channels
 
     // Controls as set, and the link mode in force for the current hop.
     float character_ = 2.0f;
@@ -128,6 +156,7 @@ private:
     int decimPhase_ = 0;            ///< full-rate samples since the last base-rate sample was taken, 0 .. R-1
     int sinceDemand_ = 0;           ///< base-rate samples since a positive demand last entered a bank (saturates at N)
     float held_ = 0.0f;             ///< the decision in force
+    double tonality_ = 1.0;         ///< smoothed tonality t; 1 until material has been analysed, held through silence
 
     // The frame being analysed during the current hop.
     int frameStart_ = 0;            ///< ring position of its oldest sample

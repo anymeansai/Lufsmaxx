@@ -1,20 +1,26 @@
-// Punch: transient emphasis. A short, bounded boost on attacks, one gain for all channels, applied to
-// the delayed signal.
+// Punch: transient lift after the limiter. A short, bounded boost on attacks, one gain for all channels,
+// applied to the delayed signal, and only where that signal is near the ceiling. The engine runs it
+// between MultibandStage and CatchLimiter: material the limiter brought to the ceiling gets its attacks
+// lifted and the catch limiter takes the peaks back, which leaves dense material louder; material well
+// below the ceiling (nothing was limited) passes untouched.
 //
 // Per sample:
 //   1. Detector. The largest |x| across channels, on the undelayed input, feeds a fast and a slow
 //      one-pole follower. On an attack the fast one runs ahead; their ratio in dB, taken from
 //      sensitivityDb over a span of rangeDb, is the transient strength 0..1.
-//   2. Raw boost. Strength x amount x maxBoostDb, in dB. Zero while the stage is off.
-//   3. Hold. The largest raw boost of the last holdSec. The detector lets go within a few fast time
+//   2. Gate. The same largest |x|, held over the last 2*LA+1 samples (the window the smoothing spans),
+//      in dB re the ceiling: from gateStartDb over a span of gateRangeDb it opens from 0 to 1.
+//   3. Raw boost. Strength x gate x amount x maxBoostDb, in dB. Zero while the stage is off.
+//   4. Hold. The largest raw boost of the last holdSec. The detector lets go within a few fast time
 //      constants; the hold decides how much of the attack is lifted.
-//   4. Smoothing. A Hann-weighted mean over 2*LA+1 samples turns the held steps into ramps, so the
+//   5. Smoothing. A Hann-weighted mean over 2*LA+1 samples turns the held steps into ramps, so the
 //      gain has no corners. The audio is 2*LA late: the ramp is complete when the attack arrives.
-//   5. Gain. The delayed samples are multiplied by 10^(boost/20), or copied when the boost is zero.
+//   6. Gain. The delayed samples are multiplied by 10^(boost/20) >= 1, or copied when the boost is zero.
 //
-// The followers never stop, also while the stage is off, so switching on behaves as if the detector
-// had been listening all along. On/off and amount changes need no ramp of their own: they change the
-// raw boost, which reaches the audio through the same hold and smoothing as everything else.
+// The followers and the gate's level never stop, also while the stage is off, so switching on behaves
+// as if the detector had been listening all along. On/off and amount changes need no ramp of their
+// own: they change the raw boost, which reaches the audio through the same hold and smoothing as
+// everything else.
 
 #include "lufsmaxx/Punch.h"
 
@@ -68,7 +74,9 @@ void Punch::prepare (double sampleRate, int numChannels, int /*maxBlockSize*/, c
     for (int ch = 0; ch < kMaxChannels; ++ch)
         delay_[ch].prepare (ch < numCh_ ? latency_ : 0);
 
-    // The window covers the current sample and the hold time behind it.
+    // The gate's level spans the smoothing window; the hold covers the current sample and the hold time
+    // behind it.
+    level_.prepare (latency_ + 1);
     hold_.prepare (secondsToSamples (tuning.holdSec, sampleRate) + 1);
     smooth_.prepare (latency_ + 1);
 
@@ -85,6 +93,13 @@ void Punch::prepare (double sampleRate, int numChannels, int /*maxBlockSize*/, c
     startRatio_ = dbToRatio (sensitivityDb_);
     fullRatio_ = dbToRatio (sensitivityDb_ + range);
 
+    // The gate the same way: a range that is not positive makes it a switch at gateStartDb.
+    const double gateRange = tuning.gateRangeDb > 0.0f ? static_cast<double> (tuning.gateRangeDb) : 0.0;
+    gateStartDb_ = tuning.gateStartDb;
+    gatePerDb_ = gateRange > 0.0 ? 1.0 / gateRange : 0.0;
+    gateStartLevel_ = dbToRatio (gateStartDb_);
+    gateFullLevel_ = dbToRatio (gateStartDb_ + gateRange);
+
     reset();
 }
 
@@ -93,6 +108,7 @@ void Punch::reset()
     for (auto& d : delay_)
         d.reset();
 
+    level_.reset();
     hold_.reset();
     smooth_.reset();
 
@@ -126,6 +142,10 @@ void Punch::process (float* const* io, int numSamples) noexcept
     const double strengthPerDb = strengthPerDb_;
     const double startRatio = startRatio_;
     const double fullRatio = fullRatio_;
+    const double gateStartDb = gateStartDb_;
+    const double gatePerDb = gatePerDb_;
+    const double gateStartLevel = gateStartLevel_;
+    const double gateFullLevel = gateFullLevel_;
 
     // Boost in dB for a full transient with the settings of this block.
     const float fullBoostDb = on_ ? amount_ * maxBoostDb_ : 0.0f;
@@ -153,33 +173,42 @@ void Punch::process (float* const* io, int numSamples) noexcept
                 peak = magnitude;
         }
 
-        const double level = std::min (peak, kLargestLevel);
+        const float level = std::min (peak, kLargestLevel);
 
-        fast += fastCoeff * (level - fast);
-        slow += slowCoeff * (level - slow);
+        fast += fastCoeff * (static_cast<double> (level) - fast);
+        slow += slowCoeff * (static_cast<double> (level) - slow);
 
         if (fast < kFlushBelow) fast = 0.0;
         if (slow < kFlushBelow) slow = 0.0;
 
+        // The gate's level: the peak over the window the smoothing will spread this sample's boost over.
+        const double held = level_.push (level);
+
         // --- Raw boost -----------------------------------------------------------------------------
         float raw = 0.0f;
 
-        if (fullBoostDb > 0.0f)
+        // Material at or below the gate's start was not limited: no boost, whatever the detector says.
+        if (fullBoostDb > 0.0f && held > gateStartLevel)
         {
             const double quick = fast + kDetectorFloor;
             const double steady = slow + kDetectorFloor;
 
             // Steady material sits below the start ratio and a clear attack above the full ratio, so
-            // the logarithm is only needed for the samples in between.
+            // the logarithm is only needed for the samples in between. The same holds for the gate.
+            double strength = 0.0;
+
             if (quick >= steady * fullRatio)
-            {
-                raw = fullBoostDb;
-            }
+                strength = 1.0;
             else if (quick > steady * startRatio)
+                strength = std::clamp ((20.0 * std::log10 (quick / steady) - sensitivityDb) * strengthPerDb, 0.0, 1.0);
+
+            if (strength > 0.0)
             {
-                const double differenceDb = 20.0 * std::log10 (quick / steady);
-                const double strength = std::clamp ((differenceDb - sensitivityDb) * strengthPerDb, 0.0, 1.0);
-                raw = static_cast<float> (static_cast<double> (fullBoostDb) * strength);
+                const double gate = held >= gateFullLevel
+                                      ? 1.0
+                                      : std::clamp ((20.0 * std::log10 (held) - gateStartDb) * gatePerDb, 0.0, 1.0);
+
+                raw = static_cast<float> (static_cast<double> (fullBoostDb) * strength * gate);
             }
         }
 
