@@ -3,11 +3,14 @@
 
 #include "TestUtil.h"
 
+#include <cstdlib>
+
 #include "lufsmaxx/Limiter.h"
 #include "lufsmaxx/Tuning.h"
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <limits>
 
 using namespace lufsmaxx;
@@ -183,7 +186,7 @@ void processRange (Limiter& lim, Signal& x, int begin, int end, const Settings& 
 }
 
 Signal render (double fs, const Signal& in, const Settings& s, uint32_t blockSeed = 0, bool* metersOk = nullptr,
-               const Tuning& tuning = {})
+               const Tuning& tuning = fittedTuning())
 {
     Limiter lim;
     lim.setTuning (tuning);
@@ -243,7 +246,7 @@ void testLatency()
 
     for (const double fs : { 44100.0, 48000.0, 96000.0, 192000.0 })
     {
-        const Tuning t;
+        const Tuning& t = fittedTuning();     // what a Limiter starts from
         Lift lift; lift.prepare (fs, 2, kMaxBlock, t.lift);
         SoftClip clip; clip.prepare (fs, 2, kMaxBlock, t.softClip);
         MultibandStage multiband; multiband.prepare (fs, 2, kMaxBlock, t.multiband);
@@ -270,6 +273,35 @@ void testLatency()
             }
         }
     }
+}
+
+/** A Limiter starts from fittedTuning(), which is not the struct defaults; setTuning() replaces it. */
+void testFittedTuning()
+{
+    const Tuning& fitted = fittedTuning();
+    const Tuning structDefaults;
+    CHECK (&fitted == &fittedTuning());     // one instance, built once
+    CHECK (fitted.multiband.selector.indexFloor != structDefaults.multiband.selector.indexFloor);
+    CHECK (fitted.multiband.crossover.freqHz[1] != structDefaults.multiband.crossover.freqHz[1]);
+    CHECK (fitted.softClip.halfbandTaps1 != structDefaults.softClip.halfbandTaps1);
+    CHECK (fitted.multiband.family.count == structDefaults.multiband.family.count);
+
+    Limiter lim;
+    CHECK (std::memcmp (&lim.tuning(), &fitted, sizeof (Tuning)) == 0);
+    lim.setTuning (structDefaults);
+    CHECK (std::memcmp (&lim.tuning(), &structDefaults, sizeof (Tuning)) == 0);
+
+    // The struct defaults give the latency their stages add up to, which differs from the fitted one.
+    const double fs = 48000.0;
+    Lift lift; lift.prepare (fs, 2, kMaxBlock, structDefaults.lift);
+    SoftClip clip; clip.prepare (fs, 2, kMaxBlock, structDefaults.softClip);
+    MultibandStage multiband; multiband.prepare (fs, 2, kMaxBlock, structDefaults.multiband);
+    CatchLimiter catcher; catcher.prepare (fs, 2, kMaxBlock, structDefaults.catchLimiter);
+    const int expected = lift.latency() + clip.latency() + multiband.latency() + catcher.latency();
+    lim.prepare (fs, 2, kMaxBlock);
+    CHECK_MSG (lim.latencySamples() == expected, "latency %d with the struct defaults, stages add up to %d",
+               lim.latencySamples(), expected);
+    CHECK (lim.latencySamples() != latencyAt (fs));
 }
 
 /** No sample above the Output level, for random settings and hot material. */
@@ -326,7 +358,7 @@ void testTruePeak()
             }
     }
 
-    std::printf ("true peak, default tuning, worst re the output level: noise %.3f dB, tones %.3f dB, drum loop %.3f dB\n",
+    std::printf ("true peak, fitted tuning, worst re the output level: noise %.3f dB, tones %.3f dB, drum loop %.3f dB\n",
                  worstDb[0], worstDb[1], worstDb[2]);
 }
 
@@ -431,7 +463,7 @@ void testBypass()
     const Signal in = drumLoop (fs, 2, 1.5, 8.0, 13);
     const Settings s = everythingOn();
     const int latency = latencyAt (fs);
-    const int fade = toSamples (Tuning {}.bypassFadeSec, fs);
+    const int fade = toSamples (fittedTuning().bypassFadeSec, fs);
     const int block = 240, on = 24000, off = 48000;     // block boundaries
 
     const Signal reference = render (fs, in, s);
@@ -660,8 +692,12 @@ void testCpu()
     std::printf ("timing: stereo, every option on: %.1fx real time at 48 kHz, %.1fx at 192 kHz; worst 128-sample call at 192 kHz %.2f of real time\n",
                  factor[0], factor[1], peakLoad);
 #ifdef NDEBUG
-    CHECK_MSG (factor[0] >= 10.0, "only %.1fx real time at 48 kHz", factor[0]);
-    CHECK_MSG (peakLoad < 0.5, "a 128-sample call at 192 kHz takes %.2f of real time", peakLoad);
+    // Shared CI machines time too noisily for a hard limit; they set LUFSMAXX_SKIP_TIMING and only print.
+    if (std::getenv ("LUFSMAXX_SKIP_TIMING") == nullptr)
+    {
+        CHECK_MSG (factor[0] >= 10.0, "only %.1fx real time at 48 kHz", factor[0]);
+        CHECK_MSG (peakLoad < 0.5, "a 128-sample call at 192 kHz takes %.2f of real time", peakLoad);
+    }
 #endif
 }
 
@@ -670,6 +706,7 @@ void testCpu()
 int main()
 {
     testLatency();
+    testFittedTuning();
     testTransparency();
     testCeiling();
     testTruePeak();

@@ -2098,13 +2098,14 @@ void testCli()
 
         const CliResult tuning = cli ({ "--print-tuning" });
         CHECK (tuning.status == 0 && tuning.err.empty());
-        CHECK (tuning.out == toJson (Tuning()).dump (2) + "\n");     // pretty, one value per line, newline at the end
+        CHECK (tuning.out == toJson (fittedTuning()).dump (2) + "\n");     // pretty, one value per line, newline at the end
         CHECK (parsed (tuning.out).isObject() && parsed (tuning.out).keyAt (0) == "dc");
-        Tuning fromCli, defaults;
+        Tuning fromCli, defaults = fittedTuning(), structDefaults;
         scramble (fromCli, 3);
         std::vector<std::string> errors;
         CHECK (fromJson (parsed (tuning.out), fromCli, errors));
-        CHECK (firstDifference (fromCli, defaults).empty());       // what it prints is exactly the default tuning
+        CHECK (firstDifference (fromCli, defaults).empty());       // what it prints is exactly the engine's (fitted) tuning
+        CHECK (! firstDifference (defaults, structDefaults).empty());   // which is not the struct defaults
 
         const CliResult settings = cli ({ "--print-settings" });
         CHECK (settings.status == 0 && settings.err.empty());
@@ -2116,14 +2117,14 @@ void testCli()
         CHECK (firstDifference (settingsFromCli, defaultSettings).empty());
 
         const CliResult list = cli ({ "--list-tunables" });
-        CHECK (list.status == 0 && parsed (list.out).size() == listTunables (Tuning()).size());
+        CHECK (list.status == 0 && parsed (list.out).size() == listTunables (fittedTuning()).size());
         CHECK (parsed (list.out).contains ("multiband.crossover.freqHz.1"));
 
         // --set applies to what is printed; "settings." addresses the settings.
         const CliResult changed = cli ({ "--print-tuning", "--set", "multiband.crossover.freqHz.1=900", "--set=softClip.kneePoly[2]=0.5",
                                         "--set", "settings.gainDb=6" });
         CHECK (changed.status == 0);
-        Tuning expected;
+        Tuning expected = fittedTuning();
         expected.multiband.crossover.freqHz[1] = 900.0f;
         expected.softClip.kneePoly[2] = 0.5f;
         CHECK (changed.out == toJson (expected).dump (2) + "\n");
@@ -2231,11 +2232,16 @@ void testCli()
         CHECK (quieter.status == 0 && readWav (wet2.path, fromFile, error) && identicalBuffers (fromFile, expected));
         CHECK (parsed (quieter.out).find ("peak_out_dbfs")->asNumber() <= -12.0 + 1e-4);
 
-        // A tuning file is accepted (and the default tuning written out changes nothing).
-        tuningFile.write (toJson (Tuning()).dump());
+        // A tuning file is accepted (and the engine's own fitted tuning written out changes nothing,
+        // while the struct defaults written out do change the output).
+        tuningFile.write (toJson (fittedTuning()).dump());
         const CliResult tuned = cli ({ "--in", dry.path, "--out", wet2.path, "--tuning", tuningFile.path, "--quiet" });
         CHECK_MSG (tuned.status == 0, "%s", tuned.err.c_str());
         CHECK (wet2.read() == reference);
+        tuningFile.write (toJson (Tuning()).dump());
+        const CliResult structDefaults = cli ({ "--in", dry.path, "--out", wet2.path, "--tuning", tuningFile.path, "--quiet" });
+        CHECK_MSG (structDefaults.status == 0, "%s", structDefaults.err.c_str());
+        CHECK (wet2.read() != reference);
 
         // 24-bit PCM in, 32-bit float out, in place of the input file if asked.
         const Kind pcm24 = kKinds[1];

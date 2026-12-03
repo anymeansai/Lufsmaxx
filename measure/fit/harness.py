@@ -17,7 +17,9 @@ CLI:
     python3 measure/fit/harness.py holdout [--tuning ...] [--set ...]
 
 Tuning layers (later wins): the renderer's defaults (--print-tuning) < the tuning files given, in
-order (`files=` / --tuning; e.g. measure/fit/fitted-*.json) < the trial overrides. A tuning file is
+order (`files=` / --tuning; e.g. measure/fit/fitted-*.json) < the trial overrides. Since the fit is
+baked in (measure/fit/bake.py), the renderer's defaults ARE the fitted tuning; give
+measure/fit/struct-defaults.json as the first file to start from the generic struct defaults. A tuning file is
 one JSON object: dotted tunable paths as --list-tunables prints them ("softClip.kneePoly.3": 0.1),
 nested objects like --print-tuning, or a mix; top-level keys starting with "_" are notes and are
 ignored. Unknown paths raise KeyError. An override "settings.<field>" changes that LufsMaxx setting

@@ -9,7 +9,7 @@
 namespace lufsmaxx {
 
 /** Every constant that shapes the sound, in one place.
-    Defaults are generic engineering values; fitted values replace them (see measure/).
+    Defaults are generic engineering values; the fitted values are in fittedTuning() (see measure/fit/).
     Each struct has visit() so tools can read and write tunings as JSON. */
 struct Tuning
 {
@@ -30,5 +30,10 @@ struct Tuning
         v ("gainSmoothSec", gainSmoothSec);
     }
 };
+
+/** The tuning fitted to the reference renders (measure/fit/fitted-tuning.json, baked into
+    dsp/src/FittedTuning.cpp by measure/fit/bake.py). Limiter starts from it; setTuning() replaces it.
+    Module tests and anything that constructs Tuning{} get the generic struct defaults instead. */
+const Tuning& fittedTuning() noexcept;
 
 } // namespace lufsmaxx

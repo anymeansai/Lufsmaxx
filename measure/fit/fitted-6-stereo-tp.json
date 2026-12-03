@@ -1,0 +1,7 @@
+{
+ "_job": "fitted-6-stereo-tp: stereo linking and true-peak margin, fitted on stereo and truepeak renders (layers 1, 2 underneath)",
+ "_note": "Only catchLimiter.truePeakMarginDb is set. multiband.link.* cannot be identified: every render has stereoIndTransient == stereoIndSustain, so the transient weight drops out of the linker (verified: stereo and base renders bit-identical for any link.* values); left at defaults. selectorLinkBelow: only <=1 vs >1 matters for the stereo render; 1.5 (selector linked at 100 % independence) scores worse (stereo 0.830 -> 0.882), so the default 0.005 stays. Margin: the reference lands each frequency at a different true peak (1 kHz -0.017, 5 kHz -0.181, 12 kHz -0.055 dB re ceiling; mix +0.216 dBTP), one margin cannot match all; full-kit truepeak score is flat (0.582-0.584) for 0..0.065, 0.055 matches isp_fs4 exactly. Margin >= ~0.068 flips noise_step settle_down_ms 0 -> 5 ms (truepeak 0.583 -> 0.711).",
+ "_truepeak_full_kit_before": 0.5828,
+ "_truepeak_full_kit_after": 0.583,
+ "catchLimiter.truePeakMarginDb": 0.055
+}

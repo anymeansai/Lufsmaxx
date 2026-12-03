@@ -38,6 +38,8 @@ jobs:
         run: cmake --build build
 
       - name: DSP tests
+        env:
+          LUFSMAXX_SKIP_TIMING: "1"
         run: ctest --test-dir build --output-on-failure
 
   macos:
@@ -61,17 +63,21 @@ jobs:
           "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
 
       - name: Build
-        run: cmake --build build --target LufsMaxx_VST3 test_engine_smoke
+        run: cmake --build build
 
       - name: DSP tests
+        env:
+          LUFSMAXX_SKIP_TIMING: "1"
         run: ctest --test-dir build --output-on-failure
 
-      - name: Check the bundle
+      - name: Sign (ad hoc) and check the bundle
         run: |
           VST3="build/plugin/LufsMaxx_artefacts/Release/VST3/LufsMaxx.vst3"
           test -d "$VST3"
           lipo -archs "$VST3/Contents/MacOS/LufsMaxx"
-          codesign -dv "$VST3" 2>&1 | head -5 || true
+          codesign --force --deep --sign - "$VST3"
+          codesign --verify --deep --strict "$VST3"
+          codesign -dv "$VST3" 2>&1 | head -5
 
       - name: Validate with pluginval
         run: |
@@ -83,10 +89,10 @@ jobs:
 
       - name: Package
         run: |
-          mkdir -p dist
-          ditto -c -k --keepParent \
-            "build/plugin/LufsMaxx_artefacts/Release/VST3/LufsMaxx.vst3" \
-            "dist/LufsMaxx-macOS-VST3.zip"
+          mkdir -p dist/LufsMaxx
+          cp -R "build/plugin/LufsMaxx_artefacts/Release/VST3/LufsMaxx.vst3" dist/LufsMaxx/
+          cp packaging/INSTALL-macOS.txt dist/LufsMaxx/
+          (cd dist && ditto -c -k --keepParent LufsMaxx LufsMaxx-macOS-VST3.zip)
 
       - uses: actions/upload-artifact@v4
         with:

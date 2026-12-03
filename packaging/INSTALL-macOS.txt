@@ -1,0 +1,11 @@
+LufsMaxx for macOS (VST3)
+
+1. Quit your DAW.
+2. Copy LufsMaxx.vst3 to:  /Library/Audio/Plug-Ins/VST3/
+   (or ~/Library/Audio/Plug-Ins/VST3/ for your user only)
+3. Open Terminal and run (this clears the download flag macOS puts on files from the internet):
+   xattr -dr com.apple.quarantine /Library/Audio/Plug-Ins/VST3/LufsMaxx.vst3
+4. Start your DAW and rescan plug-ins. LufsMaxx is under AnyMeans Audio.
+5. Enter your licence key (XXXXX-XXXXX-XXXXX-XXXXX) when asked.
+
+Questions: support@anymeansaudio.com

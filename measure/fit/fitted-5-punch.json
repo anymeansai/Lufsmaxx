@@ -1,0 +1,18 @@
+{
+ "_job": "fitted-5-punch: punch (transient emphasis) fitted on the transient render, segments bursts_1k bursts_80 dense_bursts noise_step chord_step stereo_link lowburst_highbed mix; layered on fitted-1-crossover and fitted-2-core",
+ "_note_reference": "Reference punch only acts where the limiter reduces gain: zero change on sync impulses, sweep, lowlevel_* (null < -140 dB). Around 1 kHz bursts: bed boost rises from 15 ms before onset (gain_top +2.1..2.3 dB), peaks +4..7 dB just after the burst, gone after ~50 ms; dense train bed +4.3 dB sustained; loud noise +2 dB.",
+ "_note_fit": "Our detector is level-independent, so any onset from silence also triggers. Short followers (0.11 / 2.1 ms) and sensitivity 8.3 dB keep steady tones (1 kHz, 60-80 Hz) below trigger; hold 26 ms gives the post-burst lift; maxBoost 2.5 dB is the compromise between the lift on beds and the unwanted boost on onsets. Look-ahead 7.5 ms (2*LA = 15 ms) is the measured pre-rise; 14 ms scored only 0.009 better and doubles the added latency.",
+ "_score_8seg_before": 2.599,
+ "_score_8seg_after": 1.504,
+ "_score_full_kit_before": 2.477,
+ "_score_full_kit_after": 1.339,
+ "_holdout_null_db_before": -3.343,
+ "_holdout_null_db_after": -3.373,
+ "multiband.punch.fastSec": 0.0001125,
+ "multiband.punch.holdSec": 0.026,
+ "multiband.punch.lookaheadSec": 0.0075,
+ "multiband.punch.maxBoostDb": 2.5,
+ "multiband.punch.rangeDb": 4.26,
+ "multiband.punch.sensitivityDb": 8.31,
+ "multiband.punch.slowSec": 0.002066
+}

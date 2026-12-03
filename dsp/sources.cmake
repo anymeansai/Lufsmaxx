@@ -15,6 +15,7 @@ set(LUFSMAXX_DSP_SOURCES
     CatchLimiter.cpp
     MultibandStage.cpp
     Loudness.cpp
+    FittedTuning.cpp
     util/Fft.cpp
     util/Window.cpp
     util/Oversampler.cpp)

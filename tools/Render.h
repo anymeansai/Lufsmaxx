@@ -193,11 +193,11 @@ bool renderThrough (Engine& engine, const Settings& settings, const AudioBuffer&
     return true;
 }
 
-/** Everything one render needs. The defaults are the engine's defaults. */
+/** Everything one render needs. The defaults are the engine's defaults (the tuning is fittedTuning()). */
 struct RenderOptions
 {
     Settings settings;
-    Tuning tuning;
+    Tuning tuning = fittedTuning();
     BlockPlan blocks;
     bool compensate = true;
 };

@@ -1,0 +1,6 @@
+{
+ "_job": "fitted-8-joint: short joint check after merging layers 1-7 (all 8 renders, full kit).",
+ "_finding": "Merged, every render matched its own fit except char10: 0.958 after the lift fit, 1.051 with the punch layer. The cause is the punch look-ahead (2 -> 7.5 ms). It adds latency in front of the speed selector even with punch off, which moves the selector's hop grid against the signal. In char10 that flips one quantised reading, chord_step settle_up_ms 0 -> 15 ms (reference 0). No other render or segment moved by more than 0.01.",
+ "_scan": "punch.lookaheadSec over all 8 renders, overall score: 7.0 ms 0.9038 (char5 chord_step flips), 7.1 ms 0.9040 (same), 7.2 ms 0.8899, 7.3 ms 0.8897, 7.4 ms 0.8898, 7.5 ms 0.9028 (char10 flips), 7.8 ms 0.9052, 8.0 ms 0.9094. 7.3 ms is the middle of the good range. Transient changes by 0.0006; the pre-rise is 14.6 ms against the measured 15 ms.",
+ "multiband.punch.lookaheadSec": 0.0073
+}

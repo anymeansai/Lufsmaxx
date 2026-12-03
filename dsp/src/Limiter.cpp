@@ -93,7 +93,7 @@ constexpr int kNumRows = kDcWeightRow + 1;
 
 struct Limiter::Impl
 {
-    Tuning tuning;
+    Tuning tuning = fittedTuning();     ///< the fitted constants until setTuning() replaces them
     MeterFrame meters;
 
     DcBlocker dc;

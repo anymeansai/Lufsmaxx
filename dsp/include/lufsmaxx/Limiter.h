@@ -29,7 +29,7 @@ public:
     Limiter (const Limiter&) = delete;
     Limiter& operator= (const Limiter&) = delete;
 
-    /** Optional: replace the built-in constants. Call before prepare(). */
+    /** Optional: replace the built-in constants (fittedTuning()). Call before prepare(). */
     void setTuning (const Tuning& tuning);
     const Tuning& tuning() const noexcept;
 
