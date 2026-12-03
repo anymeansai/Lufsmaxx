@@ -1,0 +1,12 @@
+{
+ "_job": "fitted-4-lift: lift static curve and timing, fitted on the upward render (liftDb 10), segments lowlevel_steps steps_1k sweep_low lowlevel_bursts bursts_1k bursts_80 dense_bursts noise_step chord_step mix",
+ "_note": "Static curve least-squares on the step gains (RMS 0.03 dB). Timing: two Nelder-Mead runs over lookahead/attack/releaseFast/releaseSlow/sustain (log params), 90 evals each; kept the better (1.638 vs 1.651 on the 10 segments). The reference shows a two-stage release (about 21 ms fast part, about 270 ms slow part) and negative lift after loud bursts; this one-state model cannot do either, so both releases settle slow.",
+ "lift.attackSec": 0.00068,
+ "lift.curve": 0.838,
+ "lift.fullBelowDb": -14.95,
+ "lift.lookaheadSec": 0.0101,
+ "lift.noneAboveDb": 3.03,
+ "lift.releaseFastSec": 0.197,
+ "lift.releaseSlowSec": 0.43,
+ "lift.sustainSec": 0.171
+}
