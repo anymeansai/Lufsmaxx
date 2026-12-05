@@ -43,9 +43,9 @@ in --[x gain]--> DcBlocker --> Lift --> SoftClip --> MultibandStage --> Punch --
 | Stage | What it does | Latency |
 |---|---|---|
 | DcBlocker | first-order high-pass, optional | 0 |
-| Lift | raises quiet material by up to `liftDb`, leaves loud material alone | look-ahead, fixed |
+| Lift | raises quiet material by up to `liftDb`; can also cut around loud material | look-ahead, fixed |
 | SoftClip | 4x oversampled wave-shaper with a mix control | oversampler delay, fixed |
-| MultibandStage | 4 linear-phase bands share one ceiling; per-band look-ahead envelopes | split + selector + envelope look-ahead |
+| MultibandStage | 4 linear-phase bands share one ceiling; per-band look-ahead envelopes; Punch drive | split + selector + envelope look-ahead + drive look-ahead (tuning only) |
 | Punch | bounded boost on attacks, only where the signal is near the ceiling | look-ahead, fixed |
 | CatchLimiter | wideband linked look-ahead limiter, then a hard clip at 1.0 | envelope look-ahead + true-peak filter |
 
@@ -121,6 +121,18 @@ limited to `[0, 1]` and smoothed per hop by a one-pole of `floorSmoothSec`.
 Steady tones then keep the floor that keeps them free of ripple, while noise and
 dense music can use the fast candidates. `mix = 0` is the constant floor.
 
+Sustain lift (round 3). The longer limiting goes on, the slower the candidates the
+index is held to, and more so at a higher Character. At the end of every hop a
+follower `s` (0..1) moves towards 1 with `sustainRiseSec` if the hop held any
+limiting, towards 0 with `sustainFallSec` if it did not. The floor in force is
+raised by `sustainLift * (character / 10)^sustainLiftCurve * s * w`, where `w` is
+the tonal-floor weight above (`1 - mix + mix * t^floorTonalityExponent`), so noise
+gets no lift. Unlike the floor, the lift is a soft bound: the Style cap compresses
+it like any other decision. This gives the release that grows after long bursts
+and with Character on tonal material; the audibility scores cannot ask for it
+themselves, because a faster release always leaves less gain change behind once
+the loud part has ended. `sustainLift = 0` is no lift, bit for bit.
+
 Cost. Above 50 kHz the analysis runs at the base rate `fb = fs / rateFactor(fs)`
 (44.1 or 48 kHz) after a decimation filter; only the index output runs at the
 full rate, so the cost per second is the same at every sample rate. The
@@ -162,9 +174,34 @@ sample, in the bands that push, with no envelope. `repairOvershoot` (0..1)
 blends it in: 1 keeps the stage's output inside the ceiling, 0 leaves the rest
 to the catch limiter.
 
+Punch drive (round 3, `PunchDrive` in `Punch.h`, tuned under `multiband.punch.drive*`).
+The part of Punch that acts inside the band stage, with the engine's Punch switch
+and amount. Its input is the largest band-sum magnitude across channels (after the
+true-peak ceiling). Per sample:
+
+1. Overshoot `o = max(0, 20 log10 level)`, held over `driveHoldSec`: `h`.
+2. Memory `m` follows `h`, up with `driveRiseSec`, down with `driveReleaseSec`.
+3. Raw boost `amount * min(driveMaxDb, |h - m|)`: zero for steady limiting and for
+   material that is not limited, large where the limiting changes (an attack, the
+   gaps between the peaks of a loud low tone, the end of a loud passage).
+4. Hann mean over `2*Ld+1` samples (`Ld = driveLookaheadSec`); the bands and the
+   ceiling wait `Ld` to meet it.
+
+The boost is one linear gain for every band of every channel, applied before the
+allocator. A band that must come down takes its boost straight back (its demand
+grows by the boost); the others keep it. So while one band is limited the rest of
+the spectrum comes up, and when the limiting stops everything stays louder for a
+moment. The output stays inside the ceiling all the same. `driveMaxDb = 0` removes
+the drive and its delay. Otherwise the band path is `Lx + Lt + Ld + Le`, Punch on or
+off (it depends on the tuning only); the stage's latency is the longer of that and
+the selector's, so `Ld` adds latency only where the band path is the longer one
+(with the round 3 tuning it is not: 3483 samples at 48 kHz, as before).
+
 ### Punch (`Punch.h`)
 
-Transient emphasis after the band stage, before the catch limiter. Per sample:
+Transient emphasis after the band stage, before the catch limiter. (Since round 3
+Punch also has a drive inside the band stage; see MultibandStage. The amount
+scales both parts linearly in dB.) Per sample:
 
 1. Detector: the largest `|x|` across channels feeds a fast and a slow one-pole
    follower; their ratio in dB, from `sensitivityDb` over `rangeDb`, is the
@@ -217,7 +254,23 @@ attack. The main one releases at `releaseFastSec` after short peaks and
 `releaseSlowSec` after sustained loud passages (`sustainSec` separates them);
 the quick one always at `releaseQuickSec`. The applied share is
 `quickShare x quick + (1 - quickShare) x main`, so the boost stays within
-`[0, liftDb]`. `quickShare = 0` is the one-stage release.
+`[0, liftDb]` (before any cut, below). `quickShare = 0` is the one-stage release.
+
+Cut and ease (round 3). The lift can also cut around loud material. The static
+target is the taper (1 for quiet material, 0 near the ceiling) minus
+`cutShare x cut`, where `cut` rises from 0 at `noneAboveDb` to 1 at
+`noneAboveDb + cutRangeDb` (a half cosine, so the curve leaves `noneAboveDb`
+without a corner). Both followers chase this target, so the share runs from
+`-cutShare` to 1 and the gain stays within `[-cutShare x liftDb, liftDb]`. While
+the level stays in the cut range a negative share is eased: an ease measure follows
+the cut part of the held level with `cutEaseSec`, and the cut is scaled by
+`1 - cutEase x ease`. The cut is therefore deepest at the onset of loud material,
+gives part of itself back while it lasts, and takes it again when the level drops,
+before the release brings the boost back. The sustain measure reads the taper
+alone, so it stays within 0..1. `cutShare = 0` is boost only, bit for bit.
+
+The boost and the cut are `liftDb x share` in dB. (The reference scales one
+amount-independent share in linear gain instead; see FIT-REPORT, round 3.)
 
 ### DcBlocker (`DcBlocker.h`)
 

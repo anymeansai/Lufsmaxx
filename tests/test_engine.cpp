@@ -502,6 +502,9 @@ void testPunchDrive()
     const double fs = 48000.0;
     const Signal noise = pinkNoise (fs, 2, 2.0, 4.0, 95);
 
+    // The shipped tuning has a drive of its own, so the comparison is against an explicit no-drive tuning.
+    Tuning plainTuning = fittedTuning();
+    plainTuning.multiband.punch.driveMaxDb = 0.0f;
     Tuning driven = fittedTuning();
     driven.multiband.punch.driveMaxDb = 6.0f;
     driven.multiband.punch.driveLookaheadSec = 0.01f;
@@ -522,7 +525,10 @@ void testPunchDrive()
     float* ptr[2] = { x[0], x[1] };
     a.process (ptr, 64, on);
     b.process (ptr, 64, off);
-    CHECK (a.latencySamples() == b.latencySamples() && a.latencySamples() >= latencyAt (fs));
+    Limiter undriven;
+    undriven.setTuning (plainTuning);
+    undriven.prepare (fs, 2, kMaxBlock);
+    CHECK (a.latencySamples() == b.latencySamples() && a.latencySamples() >= undriven.latencySamples());
 
     const int from = a.latencySamples() + toSamples (0.5, fs);
     const auto rmsDb = [&] (const Signal& y)
@@ -536,7 +542,7 @@ void testPunchDrive()
     };
 
     bool metersOk = true;
-    const Signal plain = render (fs, noise, on);
+    const Signal plain = render (fs, noise, on, 0, nullptr, plainTuning);
     const Signal whole = render (fs, noise, on, 0, nullptr, driven);
     const Signal chopped = render (fs, noise, on, 12, &metersOk, driven);
     const double liftDb = rmsDb (whole) - rmsDb (plain);

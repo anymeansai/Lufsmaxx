@@ -1,11 +1,189 @@
 # LufsMaxx fit report
 
-LufsMaxx's tuning constants are fitted to 8 renders of the test signal through the reference
-limiter. Round 1 was the first fit. Round 2 refits the tuning after three engine changes.
+LufsMaxx's tuning constants are fitted to renders of the test signal through the reference
+limiter: 8 renders in rounds 1 and 2, 23 in round 3. Round 1 was the first fit. Round 2 refits the
+tuning after three engine changes. Round 3 adds 15 renders and three engine mechanisms, and refits.
 
 Scores come from `measure/fit/harness.py` (the same as `compare.py`). A score of 0 means identical
 measurements. Null depth is the level of LufsMaxx minus reference, relative to the reference.
 All numbers are for the full kit, uncropped, 48 kHz.
+
+## Round 3
+
+### Result
+
+Round 2 is the round 2 baked tuning (`git show 447f402:measure/fit/fitted-tuning.json`), round 3
+the new bake. Both run on the round 3 engine (the new mechanisms are off in round 2's tuning).
+Mix null is the null depth of the `mix` segment (music-like material) in dB.
+
+| Group | Render | Round 2 | Round 3 | Mix null, round 2 | Mix null, round 3 |
+|---|---|---:|---:|---:|---:|
+| core | base | 0.497 | 0.440 | -22.0 | -22.9 |
+| core | char0 | 0.652 | 0.446 | -22.1 | -23.1 |
+| core | char2.5 | 0.485 | 0.454 | -19.8 | -19.7 |
+| core | char5 | 0.542 | 0.493 | -18.2 | -18.6 |
+| core | char7.5 | 0.552 | 0.522 | -17.9 | -19.7 |
+| core | char10 | 0.893 | 0.596 | -20.8 | -21.6 |
+| core | gain6 | 0.963 | 0.957 | -12.4 | -11.8 |
+| core | truepeak | 0.645 | 0.445 | -22.7 | -23.5 |
+| core | tp_char10 | 0.933 | 0.654 | -21.5 | -21.9 |
+| softclip | softclip | 0.048 | 0.047 | -35.6 | -36.8 |
+| softclip | softclipL50 | 0.593 | 0.593 | -25.9 | -26.8 |
+| softclip | softclipM | 0.458 | 0.041 | -25.8 | -37.1 |
+| softclip | softclipH | 0.988 | 0.057 | -21.8 | -37.5 |
+| lift | upward3 | 0.822 | 0.773 | -22.4 | -23.4 |
+| lift | upward6 | 0.983 | 0.687 | -20.9 | -23.3 |
+| lift | upward | 1.454 | 1.009 | -15.1 | -22.7 |
+| punch | transient50 | 0.920 | 0.503 | -20.6 | -21.2 |
+| punch | transient | 0.990 | 0.696 | -19.6 | -20.0 |
+| punch | transient200 | 1.433 | 0.987 | -17.0 | -17.5 |
+| stereo | stereo | 0.585 | 0.528 | -22.6 | -23.5 |
+| stereo | stereoT100 | 0.551 | 0.458 | -22.5 | -23.1 |
+| stereo | stereoS100 | 0.682 | 0.567 | -22.0 | -23.3 |
+| stereo | stereo50 | 0.628 | 0.568 | -22.4 | -23.3 |
+| **core** | | **0.708** | **0.578** | | |
+| **softclip** | | **0.620** | **0.299** | | |
+| **lift** | | **1.119** | **0.834** | | |
+| **punch** | | **1.137** | **0.756** | | |
+| **stereo** | | **0.613** | **0.532** | | |
+| **all 23 (RMS)** | | **0.813** | **0.601** | | |
+
+- Every render is better or level; softclipL50 moves by less than 0.001 (0.593). The 8 batch-1
+  renders alone: 0.806 (round 2) to 0.589.
+- The mix nulls deeper in 21 of 23 renders. gain6 (-12.4 to -11.8 dB) and char2.5 (-19.8 to -19.7)
+  are slightly shallower; upward gains 7.6 dB, softclipM and softclipH 11 and 16 dB.
+- Worse segments inside a better render (each a trade-off its own fitter accepted):
+  upward3 chord_step 0.96 to 1.86, upward xover_mid and xover_high 0.2 to 0.7-0.8 and
+  noise_step 1.53 to 2.06, char7.5 bursts_1k 0.76 to 1.23.
+
+### Hold-out (music, never fitted against)
+
+| | Round 2 | Round 3 | Reference |
+|---|---:|---:|---:|
+| Null, both channels (dB) | -3.45 | -3.37 | |
+| Null L / R (dB) | -3.55 / -3.35 | -3.47 / -3.27 | |
+| 1 s windows, median / 90th percentile / worst (dB) | -2.19 / -0.62 / +0.36 | -2.10 / -0.54 / +0.44 | |
+| Integrated loudness (LUFS) | -3.21 | -3.00 | -2.97 |
+| True peak (dBTP) | +3.55 | +3.87 | +3.95 |
+
+- Loudness is now 0.03 LU from the reference (round 2: 0.24 LU), true peak 0.08 dB (round 2: 0.40).
+- The null is 0.08 dB shallower. Layer by layer (each added to the ones before): core -3.45 to
+  -3.45, soft clip, lift and stereo no change, Punch -3.45 to -3.37 dB and -3.18 to -3.00 LUFS. With
+  the drive switched off (driveMaxDb 0) the merged tuning gives -3.45 dB and -3.19 LUFS. So the Punch
+  drive brings the level to the reference's but does not put it in the same places.
+- No joint refinement was done: the hold-out is never fitted against, and no group got worse.
+
+### Joint check and bake
+
+- Merged (layers 1 to 7), every one of the 23 renders equals its own fitter's result to 3
+  decimals, and every group equals its layer's score (core 0.578, softclip 0.299, lift 0.834, punch
+  0.756, stereo 0.532). No feature layer moves another group: each render switches on one feature,
+  and the Punch drive and link timing leave Punch-off and equal-independence renders bit for bit
+  unchanged. So no joint refinement was needed. Layer 8 set nothing and is deleted; its round 1 and
+  round 2 notes are in the sections below.
+- In `fitted-tuning.json`, 80 of 140 values differ from the struct defaults (round 2: 59 of 127).
+- After the bake into `dsp/src/FittedTuning.cpp`:
+  - `bake.py check` passes.
+  - A render with no `--tuning` equals one with `--tuning measure/fit/fitted-tuning.json` bit for
+    bit: whole kit at base settings, whole kit with everything on (True Peak, Character 7, Tight,
+    Lift 8 dB, soft clip High 80 %, Punch 150 %, independence 60 / 30 %, Gain +3, DC filter), and
+    the hold-out music at its settings with random block sizes against blocks of 512.
+  - The harness with no tuning file gives the round 3 column exactly (all 23: 0.600759).
+  - ctest 17 of 17 (`LUFSMAXX_SKIP_TIMING=1`), fit harness tests 10 of 10.
+  - `test_engine`'s Punch drive test compared its 6 dB drive with the shipped tuning, which now has
+    a drive of its own (4.3 dB): it now compares with driveMaxDb 0 explicitly (+0.50 dB on hot noise).
+- Latency is unchanged: 3483 samples at 48 kHz (72.6 ms); 3371 / 6932 / 13807 at 44.1 / 96 / 192
+  kHz. The drive's 20.6 ms look-ahead lies inside the selector's latency, which is the longer path.
+- Soft clip High has a knee start of exactly 0. The engine reads 0 as "no linear part", the bake
+  writes 0.0, and the plug-in starts from the same `fittedTuning()`; softclipH scores 0.057 with it.
+
+### What changed in the engine (round 3)
+
+Three mechanisms, all off at their struct defaults (`docs/DESIGN.md` has the details):
+
+1. **Sustain lift in the speed selector** (`multiband.selector.sustain*`). The longer limiting
+   lasts, the slower the release, more so at a higher Character, on tonal material only.
+   Fitted: lift 7, curve 3.25, rise 0.212 s, fall 0.3 s; plus slow release 2.83 to 81.6 ms.
+2. **Lift cut and ease** (`lift.cut*`). The lift also cuts around loud material (up to 0.477 of
+   the amount, over 2.68 dB above `noneAboveDb`), gives part of the cut back while the level stays
+   loud (0.671, 22.4 ms), and comes back in two stages (quick share 0.446 at 65 ms).
+3. **Punch drive inside the band stage** (`multiband.punch.drive*`). While one band is limited the
+   others come up, and everything stays up for a moment when the limiting stops. Fitted: up to
+   4.3 dB at 100 %, hold 0.15 ms, rise 0.28 ms, release 17 ms, look-ahead 20.6 ms. The boost after
+   the band stage was refitted with it: 3.5 dB, hold 29.4 ms.
+
+Refitted with no engine change: Character law (tolerance -4.95 - 1.325 c dB), soft clip drives and
+a new shared degree-10 knee (Mid +3.67 dB, High +6.02 dB, measured), stereo link detector
+(1.2 / 50 / 140 ms, ratio 2.5 to 3.55).
+
+### What still differs, and how audible it probably is
+
+Ranked by how likely a listener is to hear it in a level-matched blind A/B. "Audible" here is a
+judgement from the size of the difference; no listening test was run.
+
+1. **Heavier limiting (Gain +6 dB).** On the mix LufsMaxx comes out 0.8 LU louder than the
+   reference (-4.47 against -5.29 LUFS) with 1.1 dB less crest (4.93 against 6.07 dB): the
+   reference limits harder on average but keeps more peaks. Chord settle 55 ms against 10.
+   Likely audible as a denser, flatter sound when the limiter is pushed. Not addressed by any layer.
+2. **Release after bursts at low Character** (bursts_1k and dense_bursts 0.8 to 1.3 in every
+   limiter render). The reference releases a lone 100 or 400 ms burst within 1 ms and a dense train
+   slowly (0.1 dB recovery 11.7 ms); LufsMaxx does the opposite (6.3 ms and 1.8 ms). Possibly audible
+   on drum-heavy material as more grit on dense passages and a short dip after isolated hits.
+3. **Character 10** (char10 0.596, tp_char10 0.654). Loud noise and chords release faster than in
+   the reference (chord release 5 ms against 35 ms; noise settle). Possibly audible as a little
+   more movement on sustained tonal material at the top Character settings. The char10 gain rests
+   on one quantised reading (see the `_fragile` note in `fitted-2-core.json`).
+4. **Lift.** After loud 1 kHz bursts the reference's gain is back within 1 ms and then holds still
+   for about 50 ms; LufsMaxx's comes back gradually (3 dB in 28 ms at Lift 3 dB) with no hold. After
+   a loud noise step the reference settles at once, LufsMaxx 20 ms late (Lift 10 dB). The reference
+   scales the lift in linear gain, LufsMaxx in dB, so the cut under a 60 Hz burst is a little too
+   deep at 3 dB (-0.61 against -0.53 dB) and too shallow at 10 dB (-1.81 against -3.19 dB). Likely
+   audible at 6 to 10 dB as a different "breathing" on quiet-loud material.
+5. **Punch at 100 to 200 %.** The reference lifts other bands under a steady loud bass (2 to 4 dB)
+   and the other channel (+3.7 dB) but not a bed in the same channel; one linked drive cannot.
+   After long bursts the reference is +7 dB at 1 ms, LufsMaxx +3 dB. Likely audible at 200 % as a
+   different tonal balance under sustained bass; small at 50 %.
+6. **Stereo independence with sustain independence above 0.** When one channel limits alone, the
+   reference hard-clips it (left 60 Hz burst -8.07 dB); LufsMaxx limits it smoothly (-9.62 dB). The
+   other channel dips 6.1 dB against the reference's 3.7. Audible only on material where one
+   channel is much louder than the other, as a 1.5 dB level difference and less distortion.
+7. **Smaller, probably inaudible:** softclipL50 (the band limiter after a half-mix soft clip; chord
+   settle 5 ms against 0), the base mix 0.2 LU quieter, soft clip float32 ripple of up to 1.2e-5
+   near the ceiling (about -100 dB).
+8. **Hold-out music.** Loudness and true peak now match closely, but the null (-3.37 dB) and the
+   1 s windows (median -2.10 dB) show the per-sample gain still differs from the reference's. Whether
+   that is audible on music is not known from these measurements; it is the main open question for a
+   blind A/B.
+
+### Proposed engine changes (from the round 3 fitters, none made)
+
+1. **Tonal tolerance** (core). Two tunables, default 0: tolerance = A + B c + t (A_tonal +
+   B_tonal c), with t the tonality the selector already computes for the tonal floor (pink noise
+   0.08, mix 0.76, chord and tones 1). One straight tolerance line follows the noise but not the
+   tonal and mixed material. The chord would still need more (sustain lift or cap at mid Character).
+2. **`lift.linearShare`** (lift), 0 to 1, default 0. At 1: gain = 1 + (10^(amount/20) - 1) x fade x
+   share, instead of 10^(amount x fade x share / 20); `staticGainDb` the same. The gain stays above 0
+   while cutShare < 0.46. Then refit the lift on all three amounts. Measured: the reference's share
+   agrees between 3, 6 and 10 dB to 0.003 when computed this way.
+3. **Sustain-only stereo link, and the free channel sets the speed** (stereo), two parts.
+   (a) `MultibandStage::applyControls`: analyse linked when sustain independence is below
+   `selectorLinkBelow`, whatever the transient independence. (b) SpeedSelector, unlinked analysis:
+   a channel with no demand in the frame takes the fastest candidate with no floor and no sustain
+   lift. Estimated stereo group 0.532 to 0.441. Open: with both channels limiting, take the min or
+   the mean (today) of the channels; the kit cannot tell them apart.
+4. **Punch drive per band or per channel** (punch), raised as an open question: a drive lift that
+   depends on band level, or a catch limiter that is not linked across channels, so that quiet other
+   bands and the other channel come up without the loud channel's own bed. Also: the drive's
+   symmetric smoothing halves a step (post-burst +3 dB against +7).
+5. **Soft clip** (no change proposed). Open: keep the degree-10 knee (float32 ripple about -100 dB)
+   or go back to a lower degree (Mid and High then null at only -95 to -107 dB).
+
+### Files
+
+- `measure/fit/fitted-1-crossover.json` to `fitted-7-styles.json`: the layers, with notes and each
+  fitter's before and after scores. `round3-*.json` hold the first fits of the three mechanisms;
+  their values are merged into layers 2, 4 and 5 and are no longer read by the bake.
+- `measure/fit/fitted-tuning.json` and `dsp/src/FittedTuning.cpp`: the bake. Project version 0.4.0.
 
 ## Round 2
 
