@@ -280,7 +280,7 @@ struct LufsMaxxEditor::Content final : public juce::Component
         g.drawText ("LufsMaxx", juce::Rectangle<float> (48.0f, 12.0f, 100.0f, 24.0f), juce::Justification::centredLeft, false);
         g.setFont (companyFont);
         g.setColour (Style::textDim);
-        g.drawText ("AnyMeans Audio", juce::Rectangle<float> (134.0f, 13.0f, 96.0f, 24.0f), juce::Justification::centredLeft, false);
+        g.drawText ("AnyMeans", juce::Rectangle<float> (134.0f, 13.0f, 96.0f, 24.0f), juce::Justification::centredLeft, false);
 
         paintStatus (g);
 

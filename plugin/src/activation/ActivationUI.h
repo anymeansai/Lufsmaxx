@@ -61,7 +61,7 @@ private:
     juce::TextEditor keyField;
     juce::Label status;
     AccentButton activateButton { "Activate" };
-    ui::FlatButton buyButton { "Buy a licence", "Buy a licence\tOpens the AnyMeans Audio store in your browser" };
+    ui::FlatButton buyButton { "Buy a licence", "Buy a licence\tOpens the AnyMeans store in your browser" };
     juce::Font nameFont, bodyFont, captionFont, smallFont;
     bool formatting = false;
 

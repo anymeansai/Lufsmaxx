@@ -13,9 +13,9 @@ endif()
 
 juce_add_plugin(LufsMaxx
     VERSION "${CMAKE_PROJECT_VERSION}"
-    COMPANY_NAME "AnyMeans Audio"
-    BUNDLE_ID "com.anymeansaudio.lufsmaxx"
-    PLUGIN_MANUFACTURER_CODE AnyM
+    COMPANY_NAME "AnyMeans"
+    BUNDLE_ID "com.anymeans.lufsmaxx"
+    PLUGIN_MANUFACTURER_CODE Anym
     PLUGIN_CODE LfMx
     FORMATS ${LUFSMAXX_FORMATS}
     PRODUCT_NAME "LufsMaxx"

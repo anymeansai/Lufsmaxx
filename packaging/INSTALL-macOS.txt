@@ -8,7 +8,7 @@ Manual install:
    (or /Library/Audio/Plug-Ins/VST3/ for all users)
 3. Open Terminal and run (this clears the download flag macOS puts on files from the internet):
    xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/LufsMaxx.vst3
-4. Start your DAW and rescan plug-ins. LufsMaxx is under AnyMeans Audio.
+4. Start your DAW and rescan plug-ins. LufsMaxx is under AnyMeans.
 5. Enter your licence key (XXXXX-XXXXX-XXXXX-XXXXX) when asked.
 
 Questions: support@anymeansaudio.com

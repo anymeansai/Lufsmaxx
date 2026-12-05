@@ -237,7 +237,20 @@ juce::File LicenceManager::defaultSettingsFile()
     folder = folder.getChildFile ("Application Support");
    #endif
 
-    return folder.getChildFile ("AnyMeans Audio").getChildFile ("LufsMaxx").getChildFile ("activation.xml");
+    // Same folder as the other AnyMeans plug-ins: <app data>/Anymeans/LufsMaxx.activation.
+    const auto file = folder.getChildFile ("Anymeans").getChildFile ("LufsMaxx.activation");
+
+    // Versions up to 0.4.0 kept the activation in "AnyMeans Audio/LufsMaxx/activation.xml".
+    // Copy it over once so an activated computer stays activated after the update.
+    if (! file.existsAsFile())
+    {
+        const auto old = folder.getChildFile ("AnyMeans Audio").getChildFile ("LufsMaxx").getChildFile ("activation.xml");
+
+        if (old.existsAsFile() && file.getParentDirectory().createDirectory().wasOk())
+            old.copyFileTo (file);
+    }
+
+    return file;
 }
 
 //==============================================================================

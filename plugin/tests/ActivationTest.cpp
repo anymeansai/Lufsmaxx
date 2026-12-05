@@ -148,7 +148,7 @@ struct Fixture
     {
         folder = juce::File::getSpecialLocation (juce::File::tempDirectory)
                      .getNonexistentChildFile ("lufsmaxx-activation-test", "");
-        file = folder.getChildFile ("AnyMeans Audio").getChildFile ("LufsMaxx").getChildFile ("activation.xml");
+        file = folder.getChildFile ("Anymeans").getChildFile ("LufsMaxx.activation");
     }
 
     ~Fixture()   { folder.deleteRecursively(); }

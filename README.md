@@ -1,6 +1,6 @@
 # LufsMaxx
 
-Mastering limiter plug-in by AnyMeans Audio. VST3 for macOS (Apple Silicon and Intel).
+Mastering limiter plug-in by AnyMeans. VST3 for macOS (Apple Silicon and Intel).
 
 ![LufsMaxx](docs/screenshots/main.png)
 

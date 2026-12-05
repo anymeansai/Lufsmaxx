@@ -94,7 +94,7 @@ public:
         empty. The raw ID never leaves this function. */
     static juce::String machineIdForThisComputer();
 
-    /** <user application data>/AnyMeans Audio/LufsMaxx/activation.xml (on macOS under
+    /** <user application data>/Anymeans/LufsMaxx.activation (on macOS under
         ~/Library/Application Support). */
     static juce::File defaultSettingsFile();
 

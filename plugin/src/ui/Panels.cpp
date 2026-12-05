@@ -173,7 +173,7 @@ void AboutPanel::paint (juce::Graphics& g)
     area.removeFromTop (8.0f);
     g.setFont (companyFont);
     g.setColour (Style::text);
-    g.drawText ("AnyMeans Audio", area.removeFromTop (20.0f), juce::Justification::centredLeft, false);
+    g.drawText ("AnyMeans", area.removeFromTop (20.0f), juce::Justification::centredLeft, false);
 
     area.removeFromTop (14.0f);
     g.setColour (Style::outline);
