@@ -4,13 +4,30 @@ Mastering limiter plug-in by AnyMeans Audio. VST3 for macOS (Apple Silicon and I
 
 ![LufsMaxx](docs/screenshots/main.png)
 
-## Install (macOS)
+## Install
 
-1. Download `LufsMaxx-macOS-VST3.zip` from the latest successful **Build** run under the
-   repository's Actions tab (artifact `LufsMaxx-macOS-VST3`). Unzip it.
-2. Copy `LufsMaxx.vst3` to `/Library/Audio/Plug-Ins/VST3/`.
-3. In Terminal: `xattr -dr com.apple.quarantine /Library/Audio/Plug-Ins/VST3/LufsMaxx.vst3`
-4. Restart the DAW and rescan plug-ins. Enter your licence key when asked.
+Downloads are on the repository's **Releases** page, under **Assets**. Every successful build replaces the release for the current version.
+
+### macOS: installer
+
+Download `LufsMaxx-<version>-macOS.pkg` and open it. It installs the VST3 (`LufsMaxx.vst3`) into `/Library/Audio/Plug-Ins/VST3/`. Then rescan plug-ins in your DAW and enter your licence key when LufsMaxx asks for it.
+
+The installer is not notarised by Apple, so macOS will not open it with a double-click the first time. Either right-click it and choose **Open**, or (macOS 15 and later) try to open it, then go to **System Settings > Privacy & Security** and click **Open Anyway**.
+
+<!-- Windows (later): "### Windows: installer" for LufsMaxx-<version>-Windows-Setup.exe, as in Crème. -->
+<!-- Audio Unit (later): add LufsMaxx.component and /Library/Audio/Plug-Ins/Components/ above. -->
+
+### Manual install (macOS)
+
+Download `LufsMaxx-VST3-macOS.zip`, unzip it, and copy `LufsMaxx.vst3` to `~/Library/Audio/Plug-Ins/VST3/` (or `/Library/Audio/Plug-Ins/VST3/` for all users).
+
+Then rescan plug-ins in your DAW and enter your licence key when LufsMaxx asks for it.
+
+A manually copied plug-in keeps the download quarantine flag. If the DAW refuses to load it, clear the flag once:
+
+```sh
+xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/LufsMaxx.vst3
+```
 
 ## Controls
 
@@ -44,8 +61,9 @@ ctest --test-dir build
 ```
 
 macOS universal: add `"-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"`. GitHub Actions builds,
-signs (ad hoc), validates (pluginval) and zips the Mac VST3 on every commit whose message
-contains `[mac]`, and on `v*` tags.
+signs (ad hoc), validates (pluginval), packages (zip and `.pkg` installer) and publishes the
+Mac VST3 to the Releases page on every push to a `claude/**` branch, on `v*` tags and on
+manual runs.
 
 ## Repository
 

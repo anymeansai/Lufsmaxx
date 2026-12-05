@@ -22,7 +22,7 @@ struct MultibandTuning
     PsychoTuning psycho;
     AllocatorTuning allocator;
     LinkTuning link;
-    PunchTuning punch;              ///< for the engine's Punch stage, which runs after this one (kept here so tuning files keep their paths)
+    PunchTuning punch;              ///< for the engine's Punch stage, which runs after this one (kept here so tuning files keep their paths), and for its drive, which runs in here
     TruePeakTuning truePeak;        ///< for the band-sum true-peak check
     float selectorLinkBelow = 0.005f; ///< the selector analyses the channels as one while both stereo independences are below this
     /** How much of the per-sample repair pass (step 6 in MultibandStage.cpp) is applied, 0..1: each
@@ -51,6 +51,8 @@ public:
         float stereoIndTransient = 0.0f;
         float stereoIndSustain = 0.0f;
         bool truePeak = false;
+        bool punchOn = false;       ///< Punch's drive (tuning.punch.drive*), with the engine's Punch switch
+        float punch = 0.0f;         ///< and amount (0..2)
     };
 
     void prepare (double sampleRate, int numChannels, int maxBlockSize, const MultibandTuning& tuning);
@@ -68,12 +70,17 @@ private:
     // How the pieces fit together (the derivation of the latency is in MultibandStage.cpp):
     //
     //   in ----------+-> SpeedSelector ----------------------------------------------> [index delay] --+
-    //                +-> Crossover -> [Lt] -> BandAllocator -> StereoLinker -> BandAllocator again      |
-    //                |      |                    ^                  -> [demand delay] -> EnvelopeBank -> blend -> gain
-    //                |      +-> band sum -> TruePeakDetector -> ceiling                (per band and channel)
-    //                +-> TransientDetector -> [Lx + Lt] -> StereoLinker weight
+    //                +-> Crossover -> [Lt] -> [Ld] x drive -> BandAllocator -> StereoLinker -> BandAllocator again
+    //                |      |                    ^       ^          -> [demand delay] -> EnvelopeBank -> blend -> gain
+    //                |      +-> band sum -> TruePeakDetector -> ceiling -> [Ld]       (per band and channel)
+    //                |             +-> PunchDrive (linked, Ld late)
+    //                +-> TransientDetector -> [Lx + Lt + Ld] -> StereoLinker weight
     //
-    //   Bands, late by Lt + demand delay + Le, times the gains -> repair allocation -> summed -> out.
+    //   Bands, late by Lt + Ld + demand delay + Le, times the gains -> repair allocation -> summed -> out.
+    //
+    // Ld is the drive's look-ahead (0 while tuning.punch.driveMaxDb is 0, and then nothing of the
+    // drive runs). The drive boosts all bands before the allocator sees them, so a band that is
+    // limited takes its boost straight back and the others keep it.
     //
     // The second allocation (stereo only) runs on the bands as the linked demands leave them and adds
     // what linking took outside the ceiling. The repair allocation runs on the bands as the blended
@@ -100,7 +107,10 @@ private:
     DelayLine bandDelay_[kNumBands][kMaxChannels];  ///< bands, late by demand delay + Le, to meet their gains
     DelayLine ceilingDelay_[kMaxChannels];      ///< 1 - ceiling, late by demand delay + Le, for the repair (zeros = ceiling 1)
     DelayLine indexDelay_;                      ///< index, late by the band path's lead
-    DelayLine weightDelay_;                     ///< transient weight, late by Lx + Lt, to meet the demand
+    DelayLine weightDelay_;                     ///< transient weight, late by Lx + Lt + Ld, to meet the demand
+    PunchDrive drive_;                          ///< Punch's boost of the bands before the allocator
+    DelayLine driveBandDelay_[kNumBands][kMaxChannels]; ///< bands, late by Ld, to meet the drive
+    DelayLine driveCeilingDelay_[kMaxChannels]; ///< 1 - ceiling, late by Ld with them (zeros = ceiling 1)
     std::vector<EnvelopeBank> banks_;           ///< [band * numChannels_ + channel]
     std::vector<float> scratch_;                ///< rows of maxBlock_, see processChunk()
 

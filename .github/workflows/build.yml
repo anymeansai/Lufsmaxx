@@ -1,25 +1,28 @@
 name: Build
 
 # Linux tests run on every push.
-# The macOS build costs 10x runner minutes on a private repo, so it only runs when
-#   - the commit message contains [mac], or
-#   - a version tag (v*) is pushed, or
-#   - the workflow is started by hand.
+# The macOS build (VST3, installer, release) runs on every push to a claude/** branch, on
+# version tags (v*) and when the workflow is started by hand.
+# Each successful macOS branch build updates the release for the current version (the
+# version number in CMakeLists.txt) on the repository's Releases page.
 on:
   push:
     branches: [main, 'claude/**']
     tags: ['v*']
   workflow_dispatch:
 
-concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: true
+permissions:
+  contents: read
 
 jobs:
   linux:
     name: Linux build + DSP tests
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    # A newer push to the same branch cancels this build.
+    concurrency:
+      group: linux-${{ github.ref }}
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
 
@@ -43,13 +46,18 @@ jobs:
         run: ctest --test-dir build --output-on-failure
 
   macos:
-    name: macOS VST3 (universal)
+    name: macOS VST3 + installer (universal)
     if: >-
-      github.event_name != 'push'
-      || startsWith(github.ref, 'refs/tags/')
-      || contains(github.event.head_commit.message, '[mac]')
+      github.event_name == 'workflow_dispatch'
+      || startsWith(github.ref, 'refs/tags/v')
+      || startsWith(github.ref, 'refs/heads/claude/')
     runs-on: macos-15
     timeout-minutes: 60
+    concurrency:
+      group: macos-${{ github.ref }}
+      cancel-in-progress: true
+    env:
+      VST3: build/plugin/LufsMaxx_artefacts/Release/VST3/LufsMaxx.vst3
     steps:
       - uses: actions/checkout@v4
 
@@ -70,9 +78,11 @@ jobs:
           LUFSMAXX_SKIP_TIMING: "1"
         run: ctest --test-dir build --output-on-failure
 
+      # JUCE signs the bundle before it writes moduleinfo.json into it, which leaves the
+      # signature's seal broken. Sign again (ad hoc) now that the bundle is complete, and
+      # check the signature before anything is validated or packaged.
       - name: Sign (ad hoc) and check the bundle
         run: |
-          VST3="build/plugin/LufsMaxx_artefacts/Release/VST3/LufsMaxx.vst3"
           test -d "$VST3"
           lipo -archs "$VST3/Contents/MacOS/LufsMaxx"
           codesign --force --deep --sign - "$VST3"
@@ -85,24 +95,168 @@ jobs:
           unzip -q pluginval.zip
           ./pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --validate-in-process \
             --output-dir pluginval-logs \
-            "build/plugin/LufsMaxx_artefacts/Release/VST3/LufsMaxx.vst3"
+            "$VST3"
 
-      - name: Package
+      - name: Package zip
         run: |
           mkdir -p dist/LufsMaxx
-          cp -R "build/plugin/LufsMaxx_artefacts/Release/VST3/LufsMaxx.vst3" dist/LufsMaxx/
+          ditto "$VST3" dist/LufsMaxx/LufsMaxx.vst3
           cp packaging/INSTALL-macOS.txt dist/LufsMaxx/
-          (cd dist && ditto -c -k --keepParent LufsMaxx LufsMaxx-macOS-VST3.zip)
+          (cd dist && ditto -c -k --keepParent LufsMaxx LufsMaxx-VST3-macOS.zip)
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload zip
+        uses: actions/upload-artifact@v4
         with:
-          name: LufsMaxx-macOS-VST3
-          path: dist/LufsMaxx-macOS-VST3.zip
+          name: LufsMaxx-VST3-macOS
+          path: dist/LufsMaxx-VST3-macOS.zip
           if-no-files-found: error
 
-      - uses: actions/upload-artifact@v4
+      # A standard macOS installer that puts the VST3 in /Library/Audio/Plug-Ins/VST3.
+      # It is not signed with a Developer ID or notarised, so macOS asks before opening it.
+      # AU (later): add LufsMaxx.component under /Library/Audio/Plug-Ins/Components in the
+      # payload, expect two bundles below, and add a postinstall script that restarts
+      # AudioComponentRegistrar (as Crème does).
+      - name: Build installer
+        run: |
+          version=$(sed -n 's/^project(LufsMaxx VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          test -n "$version"
+          root="$RUNNER_TEMP/pkgroot"
+          plist="$RUNNER_TEMP/components.plist"
+          pkg="dist/LufsMaxx-$version-macOS.pkg"
+          mkdir -p "$root/Library/Audio/Plug-Ins/VST3"
+          ditto "$VST3" "$root/Library/Audio/Plug-Ins/VST3/LufsMaxx.vst3"
+          codesign --verify --strict "$root/Library/Audio/Plug-Ins/VST3/LufsMaxx.vst3"
+
+          # Always install into the system plug-in folder (never "relocate" onto a copy found
+          # elsewhere on the disk), and allow installing over a newer version. One entry per bundle.
+          pkgbuild --analyze --root "$root" "$plist"
+          cat "$plist"
+          index=0
+          while /usr/libexec/PlistBuddy -c "Print :$index:RootRelativeBundlePath" "$plist" > /dev/null 2>&1; do
+            # pkgbuild lists "relocatable" only for the kinds of bundle that can be relocated.
+            if /usr/libexec/PlistBuddy -c "Print :$index:BundleIsRelocatable" "$plist" > /dev/null 2>&1; then
+              /usr/libexec/PlistBuddy -c "Set :$index:BundleIsRelocatable false" "$plist"
+            fi
+            /usr/libexec/PlistBuddy -c "Set :$index:BundleIsVersionChecked false" "$plist"
+            index=$((index + 1))
+          done
+          test "$index" -eq 1
+
+          pkgbuild --root "$root" --component-plist "$plist" \
+            --identifier com.anymeansaudio.lufsmaxx.pkg --version "$version" --install-location / "$pkg"
+          echo "PKG=$pkg" >> "$GITHUB_ENV"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      # Prove it: install it on this machine and validate the installed copy.
+      - name: Test installer
+        run: |
+          sudo installer -pkg "$PKG" -target /
+          installed="/Library/Audio/Plug-Ins/VST3/LufsMaxx.vst3"
+          test -f "$installed/Contents/MacOS/LufsMaxx"
+          lipo "$installed/Contents/MacOS/LufsMaxx" -verify_arch arm64 x86_64
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$installed/Contents/Info.plist")" = "$VERSION"
+          codesign --verify --strict "$installed"
+          ./pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --validate-in-process --validate "$installed"
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: LufsMaxx-Installer-macOS
+          path: dist/*.pkg
+          if-no-files-found: error
+
+      - name: Upload pluginval logs
+        uses: actions/upload-artifact@v4
         if: always()
         with:
           name: pluginval-logs
           path: pluginval-logs
           if-no-files-found: ignore
+
+  # Windows (later): a "windows" job that builds the VST3 and an Inno Setup installer
+  # (LufsMaxx-<version>-Windows-Setup.exe) and uploads them as LufsMaxx-*-Windows artifacts.
+  # Add it to the release job's "needs" and "if" below.
+
+  # Publishes the builds on the repository's Releases page, so they can be downloaded from
+  # a browser. Each successful branch build updates the release for the current version.
+  release:
+    name: Publish release
+    needs: [macos]
+    # Windows (later): !cancelled() && (needs.macos.result == 'success' || needs.windows.result == 'success'),
+    # so that one platform never holds back the other's download.
+    if: >-
+      ${{ !cancelled() && needs.macos.result == 'success'
+      && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      && github.ref_type == 'branch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Every branch publishes to the same release: one at a time, and never cancelled halfway.
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: LufsMaxx-*
+          merge-multiple: true
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version=$(sed -n 's/^project(LufsMaxx VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          test -n "$version"
+          tag="v$version"
+          ls -l dist
+          if [ ! -f "dist/LufsMaxx-$version-macOS.pkg" ]; then echo "::warning::No macOS installer in this build."; fi
+          # Windows (later): warn when dist/LufsMaxx-$version-Windows-Setup.exe is missing.
+          ls dist/* > /dev/null
+
+          cat > notes.md <<EOF
+          LufsMaxx $version, built from commit ${GITHUB_SHA::7}. VST3 for macOS (Apple Silicon and Intel).
+
+          **macOS:** download \`LufsMaxx-$version-macOS.pkg\` and open it. It is not notarised by Apple, so the first time right-click it and choose **Open**, or (macOS 15 and later) try to open it, then go to **System Settings > Privacy & Security** and click **Open Anyway**. It installs the VST3 into \`/Library/Audio/Plug-Ins/VST3\`.
+
+          **Manual install:** download \`LufsMaxx-VST3-macOS.zip\`, unzip it and copy \`LufsMaxx.vst3\` into \`~/Library/Audio/Plug-Ins/VST3\`.
+
+          Then rescan plug-ins in your DAW and enter your licence key when LufsMaxx asks for it.
+          EOF
+
+          # Never take the existing download away before the new one is up: an existing
+          # release is updated in place (assets replaced one by one, then the notes and
+          # the tag), and only a missing one is created from scratch.
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh release upload "$tag" dist/* --clobber
+
+            # Files left over from a build that made more than this one does are out of
+            # date: take them off. A platform that did not build this time keeps its files.
+            for asset in $(gh release view "$tag" --json assets --jq '.assets[].name'); do
+              if [ ! -e "dist/$asset" ]; then
+                platform=""
+                case "$asset" in
+                  *macOS*) platform=macOS ;;
+                  *Windows*) platform=Windows ;;
+                  *Linux*) platform=Linux ;;
+                esac
+                if [ -z "$platform" ] || ls dist/*"$platform"* > /dev/null 2>&1; then
+                  gh release delete-asset "$tag" "$asset" --yes
+                fi
+              fi
+            done
+
+            gh release edit "$tag" --title "LufsMaxx $version" --notes-file notes.md --latest
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$tag" -f sha="$GITHUB_SHA" -F force=true > /dev/null \
+              || echo "::warning::Could not move tag $tag to $GITHUB_SHA; the release assets are up to date."
+          else
+            # GitHub refuses to let a workflow tag a commit whose workflow files differ from
+            # the default branch's (an older build being re-run, for instance). Tagging the
+            # branch itself is always allowed, so fall back to that.
+            gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "LufsMaxx $version" --notes-file notes.md --latest \
+              || gh release create "$tag" dist/* --target "$GITHUB_REF_NAME" --title "LufsMaxx $version" --notes-file notes.md --latest
+          fi

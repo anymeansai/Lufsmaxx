@@ -241,4 +241,79 @@ void Punch::process (float* const* io, int numSamples) noexcept
     gain_ = gain;
 }
 
+//======================================================================================================
+// PunchDrive: the boost MultibandStage applies to its bands before limiting them (see Punch.h).
+//
+// The overshoot o (dB over the ceiling) of the linked band sum is held for driveHoldSec: h. A memory m
+// follows h, rising with driveRiseSec and falling with driveReleaseSec. |h - m| is the size of the last
+// change in the limiting: at an attack h runs ahead of m, when the limiting eases m stays behind and
+// fades. Steady limiting (also of a tone whose peaks come faster than the hold) and no limiting at all
+// give zero. The raw boost, amount x min (driveMaxDb, |h - m|), is Hann-smoothed over
+// 2 L + 1 samples, which makes the output L late; the stage delays its bands by L, so the boost is
+// centred on the event and begins L before it.
+
+void PunchDrive::prepare (double sampleRate, const PunchTuning& tuning)
+{
+    // Not-a-number and negative maxima count as no drive.
+    active_ = tuning.driveMaxDb > 0.0f;
+    maxBoostDb_ = active_ ? tuning.driveMaxDb : 0.0f;
+    lookahead_ = active_ ? secondsToSamples (tuning.driveLookaheadSec, sampleRate) : 0;
+
+    hold_.prepare (active_ ? secondsToSamples (tuning.driveHoldSec, sampleRate) + 1 : 1);
+    smooth_.prepare (2 * lookahead_ + 1);
+
+    riseCoeff_ = onePoleCoeff (tuning.driveRiseSec, sampleRate);
+    fallCoeff_ = onePoleCoeff (tuning.driveReleaseSec, sampleRate);
+
+    reset();
+}
+
+void PunchDrive::reset()
+{
+    hold_.reset();
+    smooth_.reset();
+    memory_ = 0.0;
+}
+
+void PunchDrive::setParams (bool on, float amount) noexcept
+{
+    on_ = on;
+    amount_ = limitAmount (amount);
+}
+
+void PunchDrive::process (const float* level, float* boostDb, int numSamples) noexcept
+{
+    if (! active_)
+    {
+        std::fill_n (boostDb, std::max (0, numSamples), 0.0f);
+        return;
+    }
+
+    const double rise = riseCoeff_;
+    const double fall = fallCoeff_;
+    const double limit = maxBoostDb_;
+    // The amount reaches the audio through the smoothing like every other change, so on/off and
+    // amount changes need no ramp of their own. As in Punch, the state runs on while the stage is off.
+    const double amount = on_ ? static_cast<double> (amount_) : 0.0;
+    const float boostCeilingDb = kMaxAmount * maxBoostDb_;
+    double memory = memory_;
+
+    for (int i = 0; i < numSamples; ++i)
+    {
+        // Not-a-number fails the test and counts as no overshoot; infinity is held at the largest float.
+        const float v = level[i];
+        const float overshoot = v > 1.0f ? 20.0f * std::log10 (std::min (v, kLargestLevel)) : 0.0f;
+        const double held = static_cast<double> (hold_.push (overshoot));
+
+        memory += (held > memory ? rise : fall) * (held - memory);
+        if (memory < kFlushBelow)
+            memory = 0.0;
+
+        const double raw = amount * std::min (limit, std::abs (held - memory));
+        boostDb[i] = std::clamp (smooth_.push (static_cast<float> (raw)), 0.0f, boostCeilingDb);
+    }
+
+    memory_ = memory;
+}
+
 } // namespace lufsmaxx

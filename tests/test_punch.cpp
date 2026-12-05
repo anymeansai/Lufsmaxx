@@ -526,6 +526,183 @@ void testSilenceAndExtremes()
 
 } // namespace
 
+namespace {
+
+//======================================================================================================
+// PunchDrive: the boost MultibandStage applies to its bands before limiting them.
+
+PunchTuning driveTuning()
+{
+    PunchTuning t;
+    t.driveMaxDb = 6.0f;
+    t.driveHoldSec = 0.001f;
+    t.driveRiseSec = 0.003f;
+    t.driveReleaseSec = 0.012f;
+    t.driveLookaheadSec = 0.005f;
+    return t;
+}
+
+/** The drive straight from its specification, in double precision: brute-force hold, one-pole
+    memory (with the module's float coefficients), direct Hann-weighted sum, output late by L. */
+std::vector<double> driveReference (const std::vector<float>& level, double fs, const PunchTuning& t, double amount)
+{
+    const int n = static_cast<int> (level.size());
+    const int hold = toSamples (t.driveHoldSec, fs) + 1;
+    const int la = toSamples (t.driveLookaheadSec, fs);
+    const int len = 2 * la + 1;
+    const double rise = onePoleCoeff (t.driveRiseSec, fs);
+    const double fall = onePoleCoeff (t.driveReleaseSec, fs);
+
+    std::vector<double> overshoot (static_cast<size_t> (n)), raw (static_cast<size_t> (n)), out (static_cast<size_t> (n), 0.0);
+    for (int i = 0; i < n; ++i)
+        overshoot[static_cast<size_t> (i)] = level[static_cast<size_t> (i)] > 1.0f ? 20.0 * std::log10 (static_cast<double> (level[static_cast<size_t> (i)])) : 0.0;
+
+    double memory = 0.0;
+    for (int i = 0; i < n; ++i)
+    {
+        double held = 0.0;
+        for (int k = std::max (0, i - hold + 1); k <= i; ++k)
+            held = std::max (held, overshoot[static_cast<size_t> (k)]);
+        memory += (held > memory ? rise : fall) * (held - memory);
+        raw[static_cast<size_t> (i)] = amount * std::min (static_cast<double> (t.driveMaxDb), std::abs (held - memory));
+    }
+
+    for (int i = 0; i < n; ++i)
+        for (int m = 0; m < len && m <= i; ++m)
+            out[static_cast<size_t> (i)] += (1.0 - std::cos (2.0 * kPiRef * (m + 0.5) / len)) / len * raw[static_cast<size_t> (i - m)];
+    return out;
+}
+
+/** Linked level of a loud passage, a quiet gap, a short peak and silence: every shape the drive meets. */
+std::vector<float> driveLevels (double fs)
+{
+    std::vector<float> x;
+    const auto add = [&] (double seconds, float v) { x.insert (x.end(), static_cast<size_t> (toSamples (seconds, fs)), v); };
+    add (0.05, 0.5f);       // under the ceiling: nothing
+    add (0.15, 2.0f);       // 6 dB over for long: an attack, then steady limiting
+    add (0.12, 0.3f);       // the limiting stops: the boost fades
+    add (0.002, 4.0f);      // a short peak
+    add (0.1, 0.1f);
+    return x;
+}
+
+/** Inactive without a maximum; with one, the output matches the specification, comes back to zero during
+    steady limiting, rises before an attack (look-ahead) and fades after the limiting stops. */
+void testDrive()
+{
+    for (const auto& rate : kRates)
+    {
+        PunchDrive off;
+        off.prepare (rate.fs, PunchTuning {});
+        off.setParams (true, 1.0f);
+        std::vector<float> buf (300, 3.0f);
+        off.process (buf.data(), buf.data(), 300);
+        CHECK (! off.active() && off.lookahead() == 0);
+        CHECK (std::all_of (buf.begin(), buf.end(), [] (float v) { return v == 0.0f; }));
+
+        const PunchTuning t = driveTuning();
+        const std::vector<float> level = driveLevels (rate.fs);
+        const int n = static_cast<int> (level.size());
+        const int la = toSamples (t.driveLookaheadSec, rate.fs);
+
+        PunchDrive d;
+        d.prepare (rate.fs, t);
+        d.setParams (true, 1.3f);
+        CHECK (d.active() && d.lookahead() == la);
+        std::vector<float> out (level.size());
+        d.process (level.data(), out.data(), n);
+
+        const std::vector<double> ref = driveReference (level, rate.fs, t, 1.3);
+        double worst = 0.0;
+        for (int i = 0; i < n; ++i)
+            worst = std::max (worst, std::abs (out[static_cast<size_t> (i)] - ref[static_cast<size_t> (i)]));
+        CHECK_MSG (worst < 2.0e-4, "fs %g: drive differs from the reference by %.3g dB", rate.fs, worst);
+
+        // out[i] is the boost for input sample i - la.
+        const auto boostAt = [&] (double seconds) { return out[static_cast<size_t> (toSamples (seconds, rate.fs) + la)]; };
+        CHECK (boostAt (0.05 - 0.9 * t.driveLookaheadSec) > 0.0f);        // rises before the attack
+        CHECK (boostAt (0.05 - 1.1 * t.driveLookaheadSec) == 0.0f);       // but not earlier than L
+        CHECK (boostAt (0.19) < 1.0e-3f);                                 // steady limiting: none
+        const float after = boostAt (0.205);
+        const float later = boostAt (0.205 + t.driveReleaseSec);
+        CHECK_MSG (after > 3.0f && later < after && later > 0.25f * after, "fs %g: %.3f then %.3f dB", rate.fs, after, later);
+        CHECK (*std::max_element (out.begin(), out.end()) <= 1.3f * t.driveMaxDb + 1.0e-4f);
+        CHECK (*std::min_element (out.begin(), out.end()) >= 0.0f);
+
+        // Random blocks give the same bits across amount and switch changes, without allocating.
+        const auto chopped = [&] (uint32_t seed, long* allocs)
+        {
+            PunchDrive p;
+            p.prepare (rate.fs, t);
+            std::vector<float> o = level;
+            const int cuts[] = { 0, n / 3, n / 2, n };
+            for (int part = 0; part < 3; ++part)
+            {
+                p.setParams (part < 2, part == 0 ? 2.0f : 0.7f);
+                testutil::forRandomBlocks (cuts[part + 1] - cuts[part], kMaxBlock, seed + static_cast<uint32_t> (part),
+                                           [&] (int offset, int len)
+                {
+                    AllocGuard guard;
+                    float* const io = o.data() + cuts[part] + offset;
+                    p.process (io, io, len);
+                    if (allocs != nullptr) *allocs += guard.count();
+                });
+            }
+            return o;
+        };
+        long allocs = 0;
+        const std::vector<float> a = chopped (0, &allocs);
+        CHECK (allocs == 0);
+        CHECK (a == chopped (9, nullptr) && a == chopped (10, nullptr));
+    }
+}
+
+/** Off or amount 0 gives zeros; extreme levels stay bounded; silence brings the state back to reset(). */
+void testDriveExtremes()
+{
+    const double fs = 48000.0;
+    const PunchTuning t = driveTuning();
+    std::vector<float> level = driveLevels (fs);
+    const int n = static_cast<int> (level.size());
+
+    for (const float amount : { 0.0f, 1.0f })
+    {
+        PunchDrive d;
+        d.prepare (fs, t);
+        d.setParams (amount > 0.0f ? false : true, amount);
+        std::vector<float> out (level.size(), 1.0f);
+        d.process (level.data(), out.data(), n);
+        CHECK (std::all_of (out.begin(), out.end(), [] (float v) { return v == 0.0f; }));
+    }
+
+    std::vector<float> wild = level;
+    wild[1000] = std::numeric_limits<float>::infinity();
+    wild[2000] = std::numeric_limits<float>::quiet_NaN();
+    wild[3000] = 1.0e30f;
+    wild.insert (wild.end(), static_cast<size_t> (toSamples (2.0, fs)), 0.0f);     // a long silence
+
+    PunchDrive d;
+    d.prepare (fs, t);
+    d.setParams (true, 2.0f);
+    std::vector<float> out (wild.size());
+    d.process (wild.data(), out.data(), static_cast<int> (wild.size()));
+    bool bounded = true;
+    for (float v : out) bounded = bounded && v >= 0.0f && v <= 2.0f * t.driveMaxDb;
+    CHECK (bounded);
+    CHECK (out.back() == 0.0f);
+
+    // After the silence the drive answers exactly as a fresh one.
+    std::vector<float> again (level.size()), fresh (level.size());
+    d.process (level.data(), again.data(), n);
+    PunchDrive f;
+    f.prepare (fs, t);
+    f.setParams (true, 2.0f);
+    f.process (level.data(), fresh.data(), n);
+    CHECK (again == fresh);
+}
+
+} // namespace
+
 int main()
 {
     testLatency();
@@ -538,5 +715,7 @@ int main()
     testBlockSizeInvariance();
     testNoAllocation();
     testSilenceAndExtremes();
+    testDrive();
+    testDriveExtremes();
     return testutil::finish ("test_punch");
 }

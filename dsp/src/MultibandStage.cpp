@@ -3,6 +3,8 @@
 //   1. SpeedSelector on the input: one envelope-speed index per sample.
 //   2. Crossover: four linear-phase bands per channel that sum to the input, delayed.
 //   3. Ceiling: 1.0, or with True Peak on, lowered where the interpolated band sum peaks above 1.
+//      Punch's drive (tuning.punch.driveMaxDb > 0): one boost per sample from the band sums of all
+//      channels; the bands and the ceiling wait Ld for it, then every band is boosted by it.
 //   4. BandAllocator per channel: how far each band must come down so the band sum fits the
 //      ceiling. StereoLinker per band pulls the channels' demands together, the link blended
 //      between the sustain and transient amounts by a TransientDetector on the input.
@@ -23,6 +25,11 @@
 // by no more than it takes, and the stage's output stays inside the ceiling. Acting without an
 // envelope, it can distort, so tuning.repairOvershoot scales it: each band's gain moves linearly
 // from 1 (no repair; the catch limiter after the stage takes what is left) to the repaired gain.
+//
+// The drive is applied before the allocator, so the stage limits the boosted bands like any others:
+// a band that needs reducing takes its boost straight back (its demand grows by the boost), while a
+// band that fits keeps it. While one band is limited the rest come up, and once the limiting stops
+// all of them stay up for a moment. The output stays inside the ceiling all the same.
 
 #include "lufsmaxx/MultibandStage.h"
 
@@ -73,7 +80,8 @@ constexpr int kPeakRow = kSumRow + 1;                   // its true peak
 constexpr int kCeilingRows = kPeakRow + 1;              // [channel]: the ceiling handed to the allocator
 constexpr int kIndexRow = kCeilingRows + kMaxChannels;  // selector index, aligned
 constexpr int kWeightRow = kIndexRow + 1;               // transient weight, aligned
-constexpr int kNumRows = kWeightRow + 1;
+constexpr int kDriveRow = kWeightRow + 1;               // largest band-sum magnitude, then the drive's gain
+constexpr int kNumRows = kDriveRow + 1;
 
 } // namespace
 
@@ -94,6 +102,8 @@ void MultibandStage::prepare (double sampleRate, int numChannels, int maxBlockSi
     for (auto& tp : truePeak_)
         tp.prepare (sampleRate, tuning.truePeak);
 
+    drive_.prepare (sampleRate, tuning.punch);
+
     numCandidates_ = banks_.front().count();
 
     // Latency. Times below are counted from the input.
@@ -102,36 +112,40 @@ void MultibandStage::prepare (double sampleRate, int numChannels, int maxBlockSi
     //
     //   Band path. Crossover output at time t is input sample t - Lx. The true-peak detector on
     //   the band sum is Lt late, so the bands and the band sum are delayed by Lt to meet it: the
-    //   allocator and the linker work on sample t - Lx - Lt. The bank's candidates are Le late, so
-    //   the gain for sample u comes out at u + P, P = Lx + Lt + Le.
+    //   allocator and the linker work on sample t - Lx - Lt - Ld (Ld: the drive's look-ahead; the
+    //   bands wait for its boost). The bank's candidates are Le late, so the gain for sample u comes
+    //   out at u + P, P = Lx + Lt + Ld + Le.
     //
     //   The index for u must blend the gain for u. If Ls > P the demand waits Ls - P before it
     //   enters the banks, and the gain for u comes out at u + Ls together with its index. If P > Ls
     //   the index waits P - Ls instead. Either way the gain for u is ready at u + max (P, Ls).
     //
-    //   The bands (already Lt late) wait for their gains: Le plus whatever the demand waited.
+    //   The bands (already Lt + Ld late) wait for their gains: Le plus whatever the demand waited.
     //
-    //   latency = max (Lx + Lt + Le, Ls). None of it depends on a control.
+    //   latency = max (Lx + Lt + Ld + Le, Ls). None of it depends on a control (Ld only on the tuning).
     const int ls = selector_.latency();
     const int lx = crossover_.latency();
     const int lt = truePeak_[0].latency();
+    const int ld = drive_.lookahead();
     const int le = banks_.front().latency();
-    const int bandPath = lx + lt + le;
+    const int bandPath = lx + lt + ld + le;
     const int demandWait = std::max (0, ls - bandPath);
     const int indexWait = std::max (0, bandPath - ls);
 
     latency_ = std::max (bandPath, ls);
 
     indexDelay_.prepare (indexWait);
-    weightDelay_.prepare (lx + lt);
+    weightDelay_.prepare (lx + lt + ld);
 
     for (int ch = 0; ch < kMaxChannels; ++ch)
     {
         sumAlign_[ch].prepare (lt);
+        driveCeilingDelay_[ch].prepare (ld);
 
         for (int b = 0; b < kNumBands; ++b)
         {
             bandAlign_[b][ch].prepare (lt);
+            driveBandDelay_[b][ch].prepare (ld);
             demandDelay_[b][ch].prepare (demandWait);
             bandDelay_[b][ch].prepare (demandWait + le);
         }
@@ -150,6 +164,7 @@ void MultibandStage::reset()
     selector_.reset();
     crossover_.reset();
     transient_.reset();
+    drive_.reset();
 
     for (auto& bank : banks_)
         bank.reset();
@@ -159,10 +174,12 @@ void MultibandStage::reset()
         truePeak_[ch].reset();
         sumAlign_[ch].reset();
         ceilingDelay_[ch].reset();
+        driveCeilingDelay_[ch].reset();
 
         for (int b = 0; b < kNumBands; ++b)
         {
             bandAlign_[b][ch].reset();
+            driveBandDelay_[b][ch].reset();
             demandDelay_[b][ch].reset();
             bandDelay_[b][ch].reset();
         }
@@ -201,6 +218,7 @@ void MultibandStage::applyControls() noexcept
     const bool linked = indSustain < below && indTransient < below;
 
     selector_.setControls (controls_.character, controls_.style, linked);
+    drive_.setParams (controls_.punchOn, controls_.punch);
 }
 
 float MultibandStage::bandReductionDb (int band) const noexcept
@@ -284,8 +302,10 @@ void MultibandStage::processChunk (float* const* io, int offset, int numSamples)
     transient_.process (audio, numCh, n, weight);
     weightDelay_.process (weight, weight, n);
 
-    // ---- 3, 4: ceiling and allocation, per channel -------------------------------------------------
+    // ---- 3, 4: ceiling, drive and allocation ------------------------------------------------------------
     const bool truePeak = truePeakOn_;
+    const bool drive = drive_.active();
+    float* const driveRow = rows + kDriveRow * stride;
 
     for (int ch = 0; ch < numCh; ++ch)
     {
@@ -299,14 +319,13 @@ void MultibandStage::processChunk (float* const* io, int offset, int numSamples)
         truePeak_[ch].process (sum, peak, n);
         sumAlign_[ch].process (sum, sum, n);
 
-        const float* bands[kNumBands];
-        float* demand[kNumBands];
+        // The drive listens to the largest band-sum magnitude across the channels.
+        if (drive)
+            for (int i = 0; i < n; ++i)
+                driveRow[i] = ch == 0 ? std::abs (sum[i]) : std::max (driveRow[i], std::abs (sum[i]));
+
         for (int b = 0; b < kNumBands; ++b)
-        {
             bandAlign_[b][ch].process (bandRow (b, ch), bandRow (b, ch), n);
-            bands[b] = bandRow (b, ch);
-            demand[b] = demandRow (b, ch);
-        }
 
         // The ceiling row is filled with True Peak off too (all 1), so the repair in step 6, which
         // meets it demandWait + Le later, always reads the ceiling its sample was allocated against.
@@ -328,6 +347,49 @@ void MultibandStage::processChunk (float* const* io, int offset, int numSamples)
         else
         {
             std::fill_n (c, n, 1.0f);
+        }
+    }
+
+    // The drive's boost for the samples Ld back, as a linear gain shared by all channels. The bands
+    // and the ceiling wait Ld to meet it (the ceiling travels as 1 - c, as in step 6).
+    if (drive)
+    {
+        drive_.process (driveRow, driveRow, n);
+
+        for (int i = 0; i < n; ++i)
+            driveRow[i] = driveRow[i] > 0.0f ? dbToLin (driveRow[i]) : 1.0f;
+
+        for (int ch = 0; ch < numCh; ++ch)
+        {
+            float* const c = ceilingRow (ch);
+            for (int i = 0; i < n; ++i)
+                c[i] = 1.0f - c[i];
+
+            driveCeilingDelay_[ch].process (c, c, n);
+
+            for (int i = 0; i < n; ++i)
+                c[i] = 1.0f - c[i];
+
+            for (int b = 0; b < kNumBands; ++b)
+            {
+                float* const band = bandRow (b, ch);
+                driveBandDelay_[b][ch].process (band, band, n);
+
+                for (int i = 0; i < n; ++i)
+                    if (driveRow[i] != 1.0f)
+                        band[i] *= driveRow[i];
+            }
+        }
+    }
+
+    for (int ch = 0; ch < numCh; ++ch)
+    {
+        const float* bands[kNumBands];
+        float* demand[kNumBands];
+        for (int b = 0; b < kNumBands; ++b)
+        {
+            bands[b] = bandRow (b, ch);
+            demand[b] = demandRow (b, ch);
         }
 
         BandAllocator::process (bands, ceiling[ch], demand, n, tuning_.allocator);

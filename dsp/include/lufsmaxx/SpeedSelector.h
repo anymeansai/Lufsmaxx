@@ -33,6 +33,19 @@ struct SelectorTuning
     float floorSmoothSec = 0.1f;
     float floorTonalityExponent = 1.0f;
 
+    /** Sustain lift: the longer limiting goes on, the slower the candidates the index is held to, and
+        more so at a higher Character. The floor is raised by
+        sustainLift * (character / 10)^sustainLiftCurve * s * w,
+        where w is the floor's own tonality weight (1 - mix + mix * t^floorTonalityExponent, so noise
+        gets no lift when mix is 1) and s (0..1) follows whether each hop held any limiting: towards 1
+        with sustainRiseSec while hops do, towards 0 with sustainFallSec while they do not. Unlike the
+        floor, the lift is a soft bound: the Style cap compresses it like any decision.
+        sustainLift = 0 (the default) gives no lift. */
+    float sustainLift = 0.0f;
+    float sustainLiftCurve = 1.0f;
+    float sustainRiseSec = 0.1f;
+    float sustainFallSec = 0.5f;
+
     /** Style cap: indices above cap are compressed, f = cap + capSlope * (f - cap).
         cap = (K-1) * clamp(capBase[style] + capPerCharacter[style] * character, 0, 1). */
     float capBase[4] = { 1.0f, 0.6f, 0.35f, 0.15f };
@@ -54,6 +67,8 @@ struct SelectorTuning
         v ("floorTonalityMix", floorTonalityMix); v ("floorLowHz", floorLowHz); v ("floorHighHz", floorHighHz);
         v ("floorNoiseFlatnessDb", floorNoiseFlatnessDb); v ("floorToneFlatnessDb", floorToneFlatnessDb);
         v ("floorSmoothSec", floorSmoothSec); v ("floorTonalityExponent", floorTonalityExponent);
+        v ("sustainLift", sustainLift); v ("sustainLiftCurve", sustainLiftCurve);
+        v ("sustainRiseSec", sustainRiseSec); v ("sustainFallSec", sustainFallSec);
     }
 };
 
@@ -98,8 +113,14 @@ private:
     /** Called from each channel's input unit: adds its power spectrum between the tonal-floor bins to
         tonalPower_; the last channel's then turns the sum into the frame's tonality and smooths it. */
     void addTonality (int channel) noexcept;
+    /** The floor's tonality weight w = 1 - mix + mix * t^exponent, in [0, 1]. */
+    double tonalWeight() const noexcept;
     /** The floor in force for the current tonality, before it is limited to [0, K-1]. */
     double floorInForce() const noexcept;
+    /** liftScale_ for the controls and tuning in force. */
+    void updateLiftScale() noexcept;
+    /** The sustain lift in force, >= 0: sustainLift * (character / 10)^sustainLiftCurve * s * w. */
+    double liftInForce() const noexcept;
 
     SelectorTuning tuning_;
     int numChannels_ = 0;
@@ -120,6 +141,11 @@ private:
     int tonalLo_ = 0;               ///< first bin of the tonality band (never DC)
     int tonalCount_ = 0;            ///< bins in the tonality band; 0 leaves the tonality at 1
     double tonalCoeff_ = 0.0;       ///< one-pole coefficient per hop of the tonality smoothing
+    double liftMax_ = 0.0;          ///< sustainLift limited to [0, K-1]
+    double liftCurve_ = 1.0;        ///< sustainLiftCurve, at least 0
+    double liftScale_ = 0.0;        ///< liftMax_ * (character / 10)^liftCurve_ for the controls in force
+    double sustainRise_ = 0.0;      ///< sustain follower: share of the way kept per hop while hops hold limiting
+    double sustainFall_ = 0.0;      ///< the same while they do not
 
     std::vector<float> decimTaps_;          ///< low-pass before taking every R-th sample (odd length; empty for R = 1)
     std::vector<float> decimHistory_;       ///< per channel the last taps inputs, stored twice so every window is contiguous
@@ -157,6 +183,7 @@ private:
     int sinceDemand_ = 0;           ///< base-rate samples since a positive demand last entered a bank (saturates at N)
     float held_ = 0.0f;             ///< the decision in force
     double tonality_ = 1.0;         ///< smoothed tonality t; 1 until material has been analysed, held through silence
+    double sustain_ = 0.0;          ///< sustain follower s, 0..1: how long limiting has been going on
 
     // The frame being analysed during the current hop.
     int frameStart_ = 0;            ///< ring position of its oldest sample

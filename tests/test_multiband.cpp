@@ -631,6 +631,61 @@ void printTiming()
 
 } // namespace
 
+namespace {
+
+/** Punch's drive. Without a maximum (the default tuning) Punch changes nothing here, bit for bit. With
+    one: the bands wait Ld (latency max (Lx + Lt + Ld + Le, Ls)); a loud 60 Hz tone on the left lifts a
+    quiet 3 kHz tone on the right (linked, unlimited), the left tone stays limited, everything stays
+    inside the ceiling, amount 0 is bit-exact with Punch off, and random blocks give the same bits. */
+void testDrive (const Rate& r)
+{
+    Signal in = zeros (2, toSamples (1.2, r.fs));
+    addSine (in[0], 60.0, r.fs, 3.16f);
+    addSine (in[1], 3000.0, r.fs, 0.0316f);
+    const int window = 30 * toSamples (1.0 / 60.0, r.fs);
+
+    MultibandStage::Controls off;
+    MultibandStage::Controls on;
+    on.punchOn = true;
+    on.punch = 1.0f;
+    MultibandStage::Controls none = on;
+    none.punch = 0.0f;
+
+    CHECK (testutil::identical (run (r, in, on)[1], run (r, in, off)[1]));
+
+    MultibandTuning t;
+    t.punch.driveMaxDb = 6.0f;
+    t.punch.driveLookaheadSec = 0.03f;
+    const int ld = toSamples (0.03, r.fs);
+    const int expected = std::max (r.lx + kTruePeakLatency + ld + r.le, r.latency);     // r.latency = max (Lx + Lt + Le, Ls)
+
+    MultibandStage st;
+    st.prepare (r.fs, 2, kMaxBlock, t);
+    CHECK_MSG (st.latency() == expected, "fs %.0f: latency %d, expected %d", r.fs, st.latency(), expected);
+
+    bool metersOk = true;
+    const Signal plain = run (r, in, off, 0, nullptr, t);
+    const Signal driven = run (r, in, on, 0, &metersOk, t);
+    const Signal chopped = run (r, in, on, 21, nullptr, t);
+    CHECK (metersOk);
+    CHECK (testutil::identical (driven[0], chopped[0]) && testutil::identical (driven[1], chopped[1]));
+    const Signal zeroAmount = run (r, in, none, 0, nullptr, t);
+    CHECK (testutil::identical (zeroAmount[0], plain[0]) && testutil::identical (zeroAmount[1], plain[1]));
+
+    const int from = length (in) - st.latency() - window;
+    const double lift = testutil::toDb (amplitude (driven[1], from + st.latency(), window, 3000.0, r.fs)
+                                        / amplitude (plain[1], from + st.latency(), window, 3000.0, r.fs));
+    const double loud = reductionDb ({ r.fs, st.latency(), 0, 0, 0, 0, 0 }, in[0], driven[0], 60.0, window);
+    CHECK_MSG (lift > 1.0 && lift <= 6.0 + 1.0e-3, "fs %.0f: the quiet right tone rises %.2f dB", r.fs, lift);
+    CHECK_MSG (loud > 8.0, "fs %.0f: the loud left tone comes down only %.2f dB", r.fs, loud);
+
+    double peak = 0.0;
+    for (const auto& ch : driven) peak = std::max (peak, testutil::maxAbs (ch));
+    CHECK_MSG (peak <= 1.0 + kRounding, "fs %.0f: peak %.7f", r.fs, peak);
+}
+
+} // namespace
+
 int main()
 {
     for (const Rate& r : kRates)
@@ -650,6 +705,7 @@ int main()
             testSilenceAndExtremes (r, numCh);
         }
         testStereoLink (r);
+        testDrive (r);
     }
 
     testHot();

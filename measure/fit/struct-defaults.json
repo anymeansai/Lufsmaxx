@@ -14,7 +14,11 @@
     "gainSmoothSec": 0.03,
     "switchFadeSec": 0.02,
     "quickShare": 0,
-    "releaseQuickSec": 0.02
+    "releaseQuickSec": 0.02,
+    "cutShare": 0,
+    "cutRangeDb": 6,
+    "cutEase": 0,
+    "cutEaseSec": 0.03
   },
   "softClip": {
     "drive": [1.25, 1.5, 2],
@@ -65,7 +69,11 @@
       "floorNoiseFlatnessDb": -3,
       "floorToneFlatnessDb": -30,
       "floorSmoothSec": 0.1,
-      "floorTonalityExponent": 1
+      "floorTonalityExponent": 1,
+      "sustainLift": 0,
+      "sustainLiftCurve": 1,
+      "sustainRiseSec": 0.1,
+      "sustainFallSec": 0.5
     },
     "psycho": {
       "fullScaleDbSpl": 92,
@@ -106,7 +114,12 @@
       "sensitivityDb": 3,
       "rangeDb": 9,
       "gateStartDb": -6,
-      "gateRangeDb": 6
+      "gateRangeDb": 6,
+      "driveMaxDb": 0,
+      "driveHoldSec": 0.001,
+      "driveRiseSec": 0.003,
+      "driveReleaseSec": 0.012,
+      "driveLookaheadSec": 0.01
     },
     "truePeak": {
       "oversample": 8,

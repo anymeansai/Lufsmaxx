@@ -493,6 +493,61 @@ void testPunch()
                  "peak %.4f dB re the output level\n", liftDb, fittedLiftDb, testutil::toDb (peakOf (punched) / level (on)));
 }
 
+/** Punch's drive (tuning.multiband.punch.driveMaxDb > 0), in the engine: the latency grows by the
+    drive's look-ahead (where the band path is the longer one) and does not depend on the Punch switch;
+    hot noise comes out louder than with Punch on and no drive, and never above the Output level; random
+    blocks give the same bits. */
+void testPunchDrive()
+{
+    const double fs = 48000.0;
+    const Signal noise = pinkNoise (fs, 2, 2.0, 4.0, 95);
+
+    Tuning driven = fittedTuning();
+    driven.multiband.punch.driveMaxDb = 6.0f;
+    driven.multiband.punch.driveLookaheadSec = 0.01f;
+
+    Settings on;
+    on.outputDb = -0.1f;
+    on.punchOn = true;
+    on.punch = 1.0f;
+    Settings off = on;
+    off.punchOn = false;
+
+    Limiter a, b;
+    a.setTuning (driven);
+    a.prepare (fs, 2, kMaxBlock);
+    b.setTuning (driven);
+    b.prepare (fs, 2, kMaxBlock);
+    float x[2][64] = {};
+    float* ptr[2] = { x[0], x[1] };
+    a.process (ptr, 64, on);
+    b.process (ptr, 64, off);
+    CHECK (a.latencySamples() == b.latencySamples() && a.latencySamples() >= latencyAt (fs));
+
+    const int from = a.latencySamples() + toSamples (0.5, fs);
+    const auto rmsDb = [&] (const Signal& y)
+    {
+        double sum = 0.0;
+        long count = 0;
+        for (const auto& ch : y)
+            for (int i = from; i < length (y); ++i, ++count)
+                sum += static_cast<double> (at (ch, i)) * at (ch, i);
+        return 10.0 * std::log10 (sum / static_cast<double> (count));
+    };
+
+    bool metersOk = true;
+    const Signal plain = render (fs, noise, on);
+    const Signal whole = render (fs, noise, on, 0, nullptr, driven);
+    const Signal chopped = render (fs, noise, on, 12, &metersOk, driven);
+    const double liftDb = rmsDb (whole) - rmsDb (plain);
+    const double peak = std::max (testutil::maxAbs (whole[0]), testutil::maxAbs (whole[1]));
+    CHECK (metersOk);
+    CHECK (testutil::identical (whole[0], chopped[0]) && testutil::identical (whole[1], chopped[1]));
+    CHECK_MSG (liftDb > 0.2, "pink noise +4 dB: the drive changes the RMS by %+.3f dB", liftDb);
+    CHECK_MSG (peak <= level (on) * 1.000001, "peak %.7f above the output level %.7f", peak, level (on));
+    std::printf ("punch drive: pink noise +4 dB, Punch 100 %%, drive up to 6 dB: RMS %+.2f dB against no drive\n", liftDb);
+}
+
 /** Switching the DC filter on or off fades the offset in or out: no step in the output. A 100 Hz tone
     with a DC offset, the filter switched at two moments; the largest sample-to-sample change stays
     near the tone's own (a hard switch jumped by the whole offset, 0.05). */
@@ -813,6 +868,7 @@ int main()
     testTruePeak();
     testCatchIdle();
     testPunch();
+    testPunchDrive();
     testDcSwitch();
     testBypass();
     testDelta();

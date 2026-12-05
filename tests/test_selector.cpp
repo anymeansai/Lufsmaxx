@@ -191,6 +191,9 @@ void testBlocksAndBounds (const Rate& r, int numCh, bool linked, float floorMix)
     SelectorTuning t;
     t.indexFloor = 0.5f;
     t.floorTonalityMix = floorMix;
+    t.sustainLift = floorMix > 0.0f ? 2.0f : 0.0f;     // with the tonal floor, the sustain lift too
+    t.sustainRiseSec = 0.05f;
+    t.sustainFallSec = 0.2f;
     const float lowest = t.indexFloor * (1.0f - floorMix);
 
     Signal x = programme (r.fs, numCh, 2.0, 21);
@@ -335,6 +338,63 @@ void testCharacter (const Rate& r, int numCh)
     CHECK (ordered);
 }
 
+/** Sustain lift, with a tolerance so high that every candidate is clean enough, so the index shows
+    the floor plus the lift. Tonal floor mix 1, floor 1, lift 3 at Character 10, curve 2, rise 0.25 s, fall 0.05 s.
+      - A lift of 0 is the plain floor, bit for bit, whatever the lift's other settings.
+      - A 1 kHz tone 6 dB over settles at 1 + 3 (c / 10)^2, at Character 10 and 5; white noise gets none.
+      - The lift grows while limiting goes on: lower 0.1 s into the tone than at its end.
+      - After a pause it starts again from where its follower fell to.
+      - Style Hard compresses the lift above its cap, but never takes the index below the floor. */
+void testSustainLift (const Rate& r, int numCh)
+{
+    SelectorTuning t;
+    t.toleranceDbAtZero = 200.0f;
+    t.indexFloor = 1.0f;
+    t.floorTonalityMix = 1.0f;
+
+    const Signal tone = sineSignal (r.fs, numCh, 1.5, 1000.0, 2.0f);
+    const Signal noise = noiseSignal (r.fs, numCh, 1.5, 2.0f, 51);
+    const auto at = [&] (const std::vector<float>& out, double seconds) { return static_cast<double> (out[static_cast<size_t> (toSamples (seconds, r.fs))]); };
+
+    SelectorTuning other = t;
+    other.sustainLiftCurve = 3.0f;
+    other.sustainRiseSec = 0.01f;
+    other.sustainFallSec = 0.0f;
+    const std::vector<float> plain = run (r, tone, 10.0f, 0, t);
+    CHECK (testutil::identical (plain, run (r, tone, 10.0f, 0, other)));
+
+    t.sustainLift = 3.0f;
+    t.sustainLiftCurve = 2.0f;
+    t.sustainRiseSec = 0.25f;
+    t.sustainFallSec = 0.05f;
+
+    const std::vector<float> c10 = run (r, tone, 10.0f, 0, t);
+    const std::vector<float> c5 = run (r, tone, 5.0f, 0, t);
+    const std::vector<float> n10 = run (r, noise, 10.0f, 0, t);
+    const double noiseMax = *std::max_element (n10.begin() + toSamples (1.0, r.fs), n10.end());
+    CHECK_MSG (std::abs (at (c10, 1.45) - 4.0) < 0.02 && std::abs (at (c5, 1.45) - 1.75) < 0.02 && noiseMax < 0.2,
+               "fs %.0f, %d ch: tone %.4f (c10), %.4f (c5), noise max %.4f", r.fs, numCh, at (c10, 1.45), at (c5, 1.45), noiseMax);
+    CHECK_MSG (at (c10, 0.2) < at (c10, 1.45) - 0.5, "fs %.0f, %d ch: %.4f at 0.2 s, %.4f at 1.45 s", r.fs, numCh,
+               at (c10, 0.2), at (c10, 1.45));
+
+    // Tone, 0.4 s of silence, tone again: the follower falls with 0.05 s, so the second tone starts
+    // from far less lift than the first one ended with.
+    Signal gap = tone;
+    for (auto& ch : gap)
+        std::fill (ch.begin() + toSamples (0.7, r.fs), ch.begin() + toSamples (1.1, r.fs), 0.0f);
+    const std::vector<float> resumed = run (r, gap, 10.0f, 0, t);
+    CHECK_MSG (at (resumed, 0.65) > 3.0 && at (resumed, 1.15) < at (resumed, 0.65) - 1.0,
+               "fs %.0f, %d ch: %.4f before the pause, %.4f after", r.fs, numCh, at (resumed, 0.65), at (resumed, 1.15));
+
+    // Style Hard at Character 10: cap = 7 * (0.15 + 0.2) = 2.45, so 1 + 3 lands at 2.45 + 0.5 * 1.55.
+    const double hard = at (run (r, tone, 10.0f, 3, t), 1.45);
+    CHECK_MSG (std::abs (hard - 3.225) < 0.02, "fs %.0f, %d ch: hard %.4f", r.fs, numCh, hard);
+    t.indexFloor = 3.0f;
+    t.sustainLift = 0.0f;
+    const double floorOnly = at (run (r, tone, 10.0f, 3, t), 1.45);
+    CHECK_MSG (std::abs (floorOnly - 3.0) < 1.0e-5, "fs %.0f, %d ch: floor under Hard %.6f", r.fs, numCh, floorOnly);
+}
+
 /** Style Hard at Character 0 keeps the index at or below cap + capSlope * (K-1 - cap), on material
     that goes above it under style Open. */
 void testStyleCap (const Rate& r, int numCh)
@@ -391,6 +451,7 @@ int main()
             testToneVersusNoise (r, numCh);
             testTonalFloor (r, numCh);
             testCharacter (r, numCh);
+            testSustainLift (r, numCh);
             testStyleCap (r, numCh);
         }
 

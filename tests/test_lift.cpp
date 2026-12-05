@@ -232,6 +232,17 @@ double refTaper (double levelDb, const LiftTuning& t)
     return 0.5 + 0.5 * std::cos (kPiRef * std::pow (u, static_cast<double> (t.curve)));
 }
 
+/** Cut part of the static curve: 0 up to noneAboveDb, 1 from noneAboveDb + cutRangeDb on, a half cosine between. */
+double refCut (double levelDb, const LiftTuning& t)
+{
+    const double lo = t.noneAboveDb, range = t.cutRangeDb;
+    if (levelDb <= lo) return 0.0;
+    if (range <= 0.0 || levelDb >= lo + range) return 1.0;
+    return 0.5 - 0.5 * std::cos (kPiRef * (levelDb - lo) / range);
+}
+
+double refShare (float share) { return share > 0.0f ? std::min (static_cast<double> (share), 1.0) : 0.0; }
+
 double refCoeff (double tau, double fs) { return tau > 0.0 ? 1.0 - std::exp (-1.0 / (tau * fs)) : 1.0; }
 
 struct Reference
@@ -250,7 +261,8 @@ Reference reference (const Audio& in, double fs, double amountDb, const LiftTuni
     const double slow = refCoeff (t.releaseSlowSec, fs);
     const double sustainCoeff = refCoeff (t.sustainSec, fs);
     const double quick = refCoeff (t.releaseQuickSec, fs);
-    const double q = t.quickShare > 0.0f ? std::min (static_cast<double> (t.quickShare), 1.0) : 0.0;
+    const double easeCoeff = refCoeff (t.cutEaseSec, fs);
+    const double q = refShare (t.quickShare), d = refShare (t.cutShare), e = refShare (t.cutEase);
 
     std::vector<double> peak (static_cast<size_t> (n), 0.0);
     for (const auto& ch : in)
@@ -262,8 +274,9 @@ Reference reference (const Audio& in, double fs, double amountDb, const LiftTuni
     r.boostDb.assign (static_cast<size_t> (n), 0.0);
 
     const double silenceTaper = refTaper (-120.0, t);
-    double boostMain = amountDb * silenceTaper, boostQuick = boostMain;
+    double boostMain = amountDb * (silenceTaper - d * refCut (-120.0, t)), boostQuick = boostMain;
     double sustain = 1.0 - silenceTaper;
+    double ease = refCut (-120.0, t);
 
     for (int i = 0; i < n; ++i)
     {
@@ -273,14 +286,18 @@ Reference reference (const Audio& in, double fs, double amountDb, const LiftTuni
             held = std::max (held, peak[k]);
 
         const double level = held > 0.0 ? std::max (-120.0, 20.0 * std::log10 (held)) : -120.0;
-        const double taper = refTaper (level, t);
-        const double target = amountDb * taper;
+        const double taper = refTaper (level, t), cut = refCut (level, t);
+        const double target = amountDb * (taper - d * cut);
 
         sustain += sustainCoeff * ((1.0 - taper) - sustain);
+        ease += easeCoeff * (cut - ease);
         // Two followers of the same target with the same attack, blended.
         boostMain += (target < boostMain ? attack : fast + sustain * (slow - fast)) * (target - boostMain);
         boostQuick += (target < boostQuick ? attack : quick) * (target - boostQuick);
-        const double boost = q * boostQuick + (1.0 - q) * boostMain;
+        double boost = q * boostQuick + (1.0 - q) * boostMain;
+        // A cut is eased while the level stays loud.
+        if (boost < 0.0)
+            boost *= 1.0 - e * ease;
 
         const double gain = std::pow (10.0, boost / 20.0);
         for (size_t ch = 0; ch < in.size(); ++ch)
@@ -621,6 +638,14 @@ void testTuningFields()
         { "quickShare 1",        [] (LiftTuning& t) { t.quickShare = 1.0f; } },
         { "releaseQuickSec",     [] (LiftTuning& t) { t.quickShare = 0.5f; t.releaseQuickSec = 0.004f; } },
         { "releaseQuickSec 0",   [] (LiftTuning& t) { t.quickShare = 0.3f; t.releaseQuickSec = 0.0f; } },
+        { "cutShare",            [] (LiftTuning& t) { t.cutShare = 0.4f; } },
+        { "cutShare 1",          [] (LiftTuning& t) { t.cutShare = 1.0f; } },
+        { "cutRangeDb",          [] (LiftTuning& t) { t.cutShare = 0.4f; t.cutRangeDb = 1.5f; } },
+        { "cutRangeDb 0",        [] (LiftTuning& t) { t.cutShare = 0.4f; t.cutRangeDb = 0.0f; } },
+        { "cutEase",             [] (LiftTuning& t) { t.cutShare = 0.5f; t.cutEase = 0.6f; } },
+        { "cutEaseSec",          [] (LiftTuning& t) { t.cutShare = 0.5f; t.cutEase = 0.6f; t.cutEaseSec = 0.004f; } },
+        { "cutEaseSec 0",        [] (LiftTuning& t) { t.cutShare = 0.5f; t.cutEase = 0.6f; t.cutEaseSec = 0.0f; } },
+        { "cut with quickShare", [] (LiftTuning& t) { t.cutShare = 0.5f; t.cutEase = 0.6f; t.quickShare = 0.4f; } },
     };
 
     const double fs = 48000.0;
@@ -1170,6 +1195,256 @@ void testQuickRelease()
 }
 
 //======================================================================================================
+// Cut: with cutShare > 0 loud material is cut as well, the cut eases while the level stays loud and
+// comes back when it drops
+
+LiftTuning cutTuning()
+{
+    LiftTuning t;
+    t.cutShare = 0.5f;
+    t.cutRangeDb = 4.0f;
+    t.cutEase = 0.6f;
+    t.cutEaseSec = 0.03f;
+    return t;
+}
+
+void testCut()
+{
+    const double fs = 48000.0;
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+
+    // cutShare 0 (the default) is the lift that only boosts: whatever the other cut fields hold, not a
+    // bit changes, also with the quick part. A share that is not one reads as 0.
+    {
+        LiftTuning quick;
+        quick.quickShare = 0.3f;
+        const Audio in = programme (toSamples (0.8, fs), 2, fs, 1800);
+        for (const LiftTuning& base : { LiftTuning {}, quick })
+        {
+            Lift plain = makeLift (fs, 2, base, true, 10.0f);
+            const Audio expected = run (plain, in);
+            for (int variant = 0; variant < 5; ++variant)
+            {
+                LiftTuning t = base;
+                if (variant == 0) { t.cutRangeDb = 0.0f; t.cutEase = 1.0f; t.cutEaseSec = 0.0f; }
+                if (variant == 1) { t.cutRangeDb = 30.0f; t.cutEase = 0.5f; t.cutEaseSec = 2.0f; }
+                if (variant == 2) t.cutShare = -0.5f;
+                if (variant == 3) t.cutShare = nan;
+                if (variant == 4) { t.cutRangeDb = nan; t.cutEase = nan; t.cutEaseSec = nan; }
+                Lift lift = makeLift (fs, 2, t, true, 10.0f);
+                CHECK_MSG (sameBits (runRandom (lift, in, kMaxBlock, 1801), expected), "cutShare 0, variant %d: output changed", variant);
+            }
+        }
+        LiftTuning t;
+        t.cutRangeDb = 0.0f; t.cutEase = 1.0f;
+        bool same = true;
+        for (int step = 0; step <= 1136; ++step)
+        {
+            const float level = -130.0f + 0.125f * static_cast<float> (step);
+            same = same && Lift::staticGainDb (level, 7.0f, t) == Lift::staticGainDb (level, 7.0f, LiftTuning {});
+        }
+        CHECK_MSG (same, "cutShare 0: staticGainDb changed");
+    }
+
+    // Static curve. The default taper ends at -1 dB; with a 6 dB range the cut part is 1/2 half way
+    // (+2 dB) and 0.5 - 0.5 cos (pi/4) = 0.1464466 a quarter of the way (+0.5 dB).
+    {
+        LiftTuning t;
+        t.cutShare = 0.4f;
+        CHECK (Lift::staticGainDb (-1.0f, 10.0f, t) == 0.0f);       // taper and cut meet at noneAboveDb
+        CHECK_NEAR (Lift::staticGainDb (2.0f, 10.0f, t), -2.0, 2e-5);
+        CHECK_NEAR (Lift::staticGainDb (0.5f, 10.0f, t), -0.585786, 2e-5);
+        for (float level : { 5.0f, 6.0f, 12.0f, 120.0f })
+            CHECK_NEAR (Lift::staticGainDb (level, 10.0f, t), -4.0, 1e-6);
+        CHECK_NEAR (Lift::staticGainDb (12.0f, 3.0f, t), -1.2, 1e-6);    // a share of the amount
+        CHECK (Lift::staticGainDb (12.0f, 0.0f, t) == 0.0f);
+        CHECK (Lift::staticGainDb (-10.5f, 10.0f, t) == Lift::staticGainDb (-10.5f, 10.0f, LiftTuning {}));
+
+        // A steady level leaves the ease measure at the cut part c: the gain is -A d c (1 - e c).
+        t.cutEase = 0.5f;
+        CHECK_NEAR (Lift::staticGainDb (2.0f, 10.0f, t), -1.5, 2e-5);
+        CHECK_NEAR (Lift::staticGainDb (12.0f, 10.0f, t), -2.0, 1e-6);
+        LiftTuning step = t;
+        step.cutRangeDb = 0.0f;
+        CHECK (Lift::staticGainDb (-1.0f, 10.0f, step) == 0.0f);
+        CHECK_NEAR (Lift::staticGainDb (-0.99f, 10.0f, step), -2.0, 1e-6);
+
+        // Sweeps: equal to the closed form, within -d A .. A, and continuous where the range is positive.
+        LiftTuning big = t;
+        big.cutShare = 3.0f;    // limited to 1
+        for (const LiftTuning& u : { t, cutTuning(), big })
+            for (float amount : { 0.5f, 10.0f })
+            {
+                const double d = refShare (u.cutShare), e = refShare (u.cutEase);
+                double worst = 0.0, largestStep = 0.0;
+                bool bounded = true;
+                float previous = Lift::staticGainDb (-130.0f, amount, u);
+                for (int k = 0; k <= 1136; ++k)
+                {
+                    const float level = -130.0f + 0.125f * static_cast<float> (k);
+                    const float g = Lift::staticGainDb (level, amount, u);
+                    const double c = refCut (level, u), target = refTaper (level, u) - d * c;
+                    const double expected = amount * (target < 0.0 ? target * (1.0 - e * c) : target);
+                    worst = std::max (worst, std::abs (static_cast<double> (g) - expected));
+                    bounded = bounded && g >= -d * amount - 1e-6 && g <= amount;
+                    largestStep = std::max (largestStep, std::abs (static_cast<double> (g - previous)));
+                    previous = g;
+                }
+                CHECK_MSG (worst <= 2e-5, "cut closed form: off by %.3g dB", worst);
+                CHECK (bounded);
+                CHECK_MSG (largestStep <= 0.25 * amount, "cut curve jumps by %.3g dB in a 1/8 dB step", largestStep);
+            }
+    }
+
+    // Steady loud constants settle to staticGainDb (an exact level, so within 1e-3 dB), with and
+    // without the ease. The cut scales with the amount.
+    for (float ease : { 0.0f, 0.6f })
+        for (double levelDb : { 0.0, 1.0, 2.0, 3.5, 12.0 })
+            for (float amount : { 10.0f, 4.0f })
+            {
+                LiftTuning t = cutTuning();
+                t.cutEase = ease;
+                const float amp = static_cast<float> (std::pow (10.0, levelDb / 20.0));
+                const double exact = 20.0 * std::log10 (static_cast<double> (amp));
+                const Audio in = constant (toSamples (0.6, fs), 2, -amp);
+                Lift lift = makeLift (fs, 2, t, true, amount);
+                const Audio out = runRandom (lift, in, kMaxBlock, 1802);
+                const double measured = appliedDb (in, out, 1, numSamples (in) - 1, 240);
+                const double expected = Lift::staticGainDb (static_cast<float> (exact), amount, t);
+                CHECK_MSG (std::abs (measured - expected) <= 1e-3, "ease %g, constant at %g dB, amount %g: %.5f dB, staticGainDb %.5f dB",
+                           static_cast<double> (ease), levelDb, static_cast<double> (amount), measured, expected);
+                CHECK_MSG (expected < -0.1, "constant at %g dB is not cut (%.4f dB)", levelDb, expected);
+                CHECK (lift.lastBoostDb() == 0.0f);     // no boost anywhere in a cut block
+            }
+
+    // Against the reference, sample by sample, with the bounds: -cutShare x amount <= boost <= amount.
+    // lastBoostDb() is the largest boost of the block, or 0 when the whole block was cut.
+    {
+        LiftTuning quick = cutTuning();
+        quick.quickShare = 0.4f; quick.releaseQuickSec = 0.01f;
+        LiftTuning hard = cutTuning();
+        hard.cutShare = 1.0f; hard.cutRangeDb = 0.0f; hard.cutEase = 0.0f;
+        uint32_t seed = 1810;
+        for (const LiftTuning& t : { cutTuning(), quick, hard })
+            for (int numCh : { 1, 2 })
+                for (float amount : { 10.0f, 3.3f })
+                {
+                    Audio in = programme (toSamples (1.0, fs), numCh, fs, ++seed);
+                    for (int i = toSamples (0.5, fs); i < toSamples (0.53, fs); ++i)     // one sure loud passage, +4 dB
+                        in[0][i] = (i & 1) != 0 ? -1.6f : 1.6f;
+                    const Reference ref = reference (in, fs, amount, t);
+                    Lift lift = makeLift (fs, numCh, t, true, amount);
+                    int wrongMeter = 0;
+                    const Audio out = runRandom (lift, in, kMaxBlock, seed, [&] (int offset, int n)
+                    {
+                        const double largest = *std::max_element (ref.boostDb.begin() + offset, ref.boostDb.begin() + offset + n);
+                        if (! (std::abs (static_cast<double> (lift.lastBoostDb()) - std::max (largest, 0.0)) <= kBoostToleranceDb))
+                            ++wrongMeter;
+                    });
+                    const double error = maxRelativeError (out, ref.out);
+                    const auto [lo, hi] = std::minmax_element (ref.boostDb.begin(), ref.boostDb.end());
+                    const double d = refShare (t.cutShare) * amount;
+                    CHECK_MSG (error <= kReferenceTolerance, "cut %g, %d ch, amount %g: differs from the reference by %.3g",
+                               static_cast<double> (t.cutShare), numCh, static_cast<double> (amount), error);
+                    CHECK_MSG (wrongMeter == 0, "cut: lastBoostDb() wrong in %d blocks", wrongMeter);
+                    CHECK_MSG (*lo >= -d - 1e-9 && *hi <= amount, "cut: boost %g .. %g dB", *lo, *hi);
+                    CHECK_MSG (*lo < -0.8 * d * (1.0 - refShare (t.cutEase)) && *hi > 0.9 * amount,
+                               "cut %g, ease %g, quick %g, %d ch, amount %g: the programme does not exercise the range (%g .. %g dB)",
+                               static_cast<double> (t.cutShare), static_cast<double> (t.cutEase), static_cast<double> (t.quickShare), numCh,
+                               static_cast<double> (amount), *lo, *hi);
+                }
+    }
+
+    // Around a loud burst: the bed is cut before the burst arrives (look-ahead), the cut eases while the
+    // burst lasts and deepens again after it, before the release brings the boost back. Instant attack
+    // and a history-free 1 s release give a closed form: with c = the ease coefficient and n the number
+    // of loud samples so far, ease = 1 - (1 - c)^n, and after the burst ease decays as (1 - c)^k while the
+    // share returns as 1 - (1 + d)(1 - r)^k. The gain is A x share x (1 - e x ease) while the share is < 0.
+    {
+        LiftTuning t = cutTuning();
+        t.attackSec = 0.0f;
+        t.releaseFastSec = t.releaseSlowSec = 1.0f;
+        const int la = 240, n0 = toSamples (0.1, fs), burst = toSamples (0.1, fs);
+        const Audio in = bedWithBurst (n0 + burst + toSamples (0.3, fs), 1, kBed, n0, burst, 2.0f);     // +6 dB
+        const double a = 10.0, d = t.cutShare;
+        const double c = static_cast<double> (onePoleCoeff (t.cutEaseSec, fs)), r = static_cast<double> (onePoleCoeff (1.0, fs));
+
+        for (float easeShare : { 0.6f, 0.0f })
+        {
+            LiftTuning u = t;
+            u.cutEase = easeShare;
+            const double eu = easeShare;
+            Lift lift = makeLift (fs, 1, u, true, 10.0f);
+            const Audio out = runRandom (lift, in, kMaxBlock, 1820);
+
+            const auto closedDb = [&] (int i)
+            {
+                const int end = n0 + burst - 1 + la;                    // the last output sample of the burst
+                if (i < n0)
+                    return a;
+                if (i <= end)
+                    return -a * d * (1.0 - eu * (1.0 - std::pow (1.0 - c, i - n0 + 1)));
+                const int k = i - end;
+                const double easeNow = (1.0 - std::pow (1.0 - c, burst + la)) * std::pow (1.0 - c, k);
+                const double share = 1.0 - (1.0 + d) * std::pow (1.0 - r, k);
+                return a * (share < 0.0 ? share * (1.0 - eu * easeNow) : share);
+            };
+
+            double worst = 0.0;
+            for (int i = n0 - 10; i < numSamples (in); ++i)
+                worst = std::max (worst, std::abs (appliedDb (in, out, 0, i, la) - closedDb (i)));
+            CHECK_MSG (worst <= 2e-4, "ease %g: burst gain off the closed form by %.3g dB", eu, worst);
+
+            // The shape itself.
+            const int arrive = n0 + la, end = n0 + burst - 1 + la;
+            const double atArrival = appliedDb (in, out, 0, arrive, la), atEnd = appliedDb (in, out, 0, end, la);
+            double deepestAfter = 0.0;
+            int deepestAt = end;
+            for (int i = end + 1; i < end + toSamples (0.2, fs); ++i)
+                if (appliedDb (in, out, 0, i, la) < deepestAfter)
+                {
+                    deepestAfter = appliedDb (in, out, 0, i, la);
+                    deepestAt = i;
+                }
+            CHECK_MSG (appliedDb (in, out, 0, n0 - 1, la) > 9.99 && appliedDb (in, out, 0, n0, la) < -0.8 * a * d,
+                       "ease %g: the cut does not start a look-ahead before the burst", eu);
+            if (eu > 0.0)
+            {
+                CHECK_MSG (atArrival < atEnd - 1.0, "the cut does not ease during the burst (%.3f dB at arrival, %.3f dB at the end)", atArrival, atEnd);
+                CHECK_MSG (deepestAfter < atEnd - 1.0 && deepestAt > end + toSamples (0.01, fs),
+                           "no dip after the burst (%.3f dB at the end, deepest %.3f dB %.1f ms later)", atEnd, deepestAfter,
+                           1000.0 * (deepestAt - end) / fs);
+            }
+            else
+            {
+                CHECK_NEAR (atArrival, atEnd, 1e-9);
+                CHECK_MSG (deepestAt == end + 1, "without the ease the cut only releases after the burst");
+            }
+        }
+    }
+
+    // Off and amount 0 stay an exact delay with a cut; switching and amount changes are block-size invariant.
+    {
+        const LiftTuning t = cutTuning();
+        const Audio in = awkward (toSamples (0.3, fs), 2, fs, 1830);
+        Lift off = makeLift (fs, 2, t, false, 10.0f);
+        CHECK (sameBits (runRandom (off, in, kMaxBlock, 1831), delayed (in, 240)));
+        Lift zero = makeLift (fs, 2, t, true, 0.0f);
+        CHECK (sameBits (runRandom (zero, in, kMaxBlock, 1832), delayed (in, 240)));
+
+        const Audio prog = programme (toSamples (0.6, fs), 2, fs, 1833);
+        const std::vector<Change> schedule = { { 0.0, true, 6.0f }, { 0.1, false, 6.0f }, { 0.15, true, 10.0f }, { 0.3, true, 2.0f } };
+        Lift changing = makeLift (fs, 2, t, false, 0.0f);
+        const Audio expected = runSchedule (changing, prog, fs, schedule, 0);
+        changing.reset();
+        CHECK (sameBits (runSchedule (changing, prog, fs, schedule, 1), expected));
+        changing.reset();
+        CHECK (sameBits (runSchedule (changing, prog, fs, schedule, 1834), expected));
+        CHECK (allFinite (expected));
+    }
+}
+
+//======================================================================================================
 // Real-time safety
 
 void testNoAllocation()
@@ -1662,6 +1937,7 @@ int main()
     testChannels();
     testBlockSizeInvariance();
     testQuickRelease();
+    testCut();
     testNoAllocation();
     testSilenceAndDecay();
     testReset();

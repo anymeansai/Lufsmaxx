@@ -18,6 +18,11 @@
 // The floor can depend on how tonal the input is: the input unit of each channel adds its power
 // spectrum over the tonality band, the last one turns the sum into a spectral flatness and smooths
 // the tonality from it, and the decision at the end of the hop uses the floor that gives.
+//
+// Sustained limiting can raise the floor further (the sustain lift): a follower counts, hop by hop,
+// whether limiting is still going on, and at a higher Character the floor climbs with it, so the
+// release after a long loud passage grows. The audibility scores cannot ask for this themselves: a
+// faster release always leaves less of a gain change behind once the loud part has ended.
 
 #include "lufsmaxx/SpeedSelector.h"
 
@@ -213,6 +218,18 @@ void SpeedSelector::prepare (double sampleRate, int numChannels, int maxBlockSiz
     const auto smoothSec = static_cast<double> (selector.floorSmoothSec);
     tonalCoeff_ = smoothSec > 0.0 ? std::exp (-hopSec / smoothSec) : 0.0;
 
+    // Sustain lift. The follower moves once per hop; a time of 0 or less makes it jump.
+    const auto perHop = [hopSec] (float seconds)
+    {
+        const auto s = static_cast<double> (seconds);
+        return s > 0.0 ? std::exp (-hopSec / s) : 0.0;
+    };
+    liftMax_ = limited (static_cast<double> (selector.sustainLift), 0.0, top);
+    liftCurve_ = limited (static_cast<double> (selector.sustainLiftCurve), 0.0, kMaxExponent);
+    updateLiftScale();
+    sustainRise_ = perHop (selector.sustainRiseSec);
+    sustainFall_ = perHop (selector.sustainFallSec);
+
     reset();
 }
 
@@ -234,6 +251,7 @@ void SpeedSelector::reset()
     held_ = startIndex_;
     smoother_.reset (startIndex_);
     tonality_ = 1.0;
+    sustain_ = 0.0;
     activeLinked_ = linked_;
 
     frameStart_ = 0;
@@ -252,6 +270,7 @@ void SpeedSelector::setControls (float character, int style, bool linked) noexce
     character_ = static_cast<float> (limited (static_cast<double> (character), 0.0, kMaxCharacter));
     style_ = std::clamp (style, 0, kMaxStyle);
     linked_ = linked;
+    updateLiftScale();
 }
 
 void SpeedSelector::process (const float* const* x, int numSamples, float* indexOut) noexcept
@@ -472,6 +491,11 @@ void SpeedSelector::endOfHop() noexcept
     while (nextUnit_ < numUnits_)
         runUnit (nextUnit_++);
 
+    // Sustain follower: did the hop that just ended hold any limiting?
+    const bool limitedHop = sinceDemand_ < hopSize_;
+    const double target = limitedHop ? 1.0 : 0.0;
+    sustain_ = target + (limitedHop ? sustainRise_ : sustainFall_) * (sustain_ - target);
+
     // The frame analysed during the hop that just ended. Nothing limited in it: every candidate
     // was the plain input and there was nothing to choose between, so the decision in force stays.
     if (pendingLimiting_)
@@ -580,10 +604,27 @@ void SpeedSelector::addTonality (int channel) noexcept
     tonality_ = t + tonalCoeff_ * (tonality_ - t);
 }
 
+double SpeedSelector::tonalWeight() const noexcept
+{
+    return 1.0 - floorMix_ + floorMix_ * std::pow (tonality_, floorExponent_);
+}
+
 double SpeedSelector::floorInForce() const noexcept
 {
-    // With mix 0 the factor is exactly 1: the constant floor, bit for bit.
-    return static_cast<double> (tuning_.indexFloor) * (1.0 - floorMix_ + floorMix_ * std::pow (tonality_, floorExponent_));
+    // With mix 0 the weight is exactly 1: the constant floor, bit for bit.
+    return static_cast<double> (tuning_.indexFloor) * tonalWeight();
+}
+
+void SpeedSelector::updateLiftScale() noexcept
+{
+    // pow is only reached with a lift to scale, so a lift of 0 costs nothing per call.
+    const double share = static_cast<double> (character_) / static_cast<double> (kMaxCharacter);
+    liftScale_ = liftMax_ > 0.0 ? liftMax_ * std::pow (share, liftCurve_) : 0.0;
+}
+
+double SpeedSelector::liftInForce() const noexcept
+{
+    return liftScale_ > 0.0 ? liftScale_ * sustain_ * tonalWeight() : 0.0;
 }
 
 float SpeedSelector::decide() noexcept
@@ -629,8 +670,10 @@ float SpeedSelector::decide() noexcept
         f = best;
     }
 
+    // The floor, raised by the sustain lift. Without a lift this is the floor itself, bit for bit.
     const double floorNow = floorInForce();
-    f = std::max (f, floorNow);
+    const double lift = liftInForce();
+    f = std::max (f, lift > 0.0 ? floorNow + lift : floorNow);
 
     // Style: above the cap, slower candidates are reached only at capSlope of the rate.
     const auto style = static_cast<std::size_t> (style_);

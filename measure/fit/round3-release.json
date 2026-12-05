@@ -1,0 +1,10 @@
+{
+ "_layer": "round 3, release that grows after long bursts and with Character on tonal material (FIT-REPORT round 2, item 1). Overrides only, on top of the baked tuning; not merged into fitted-*.json.",
+ "_mechanism": "SpeedSelector sustain lift: floor += sustainLift * (character/10)^sustainLiftCurve * s * w (s: per-hop follower of 'limiting in this hop', w: tonal-floor weight); soft bound under the Style cap. Plus the existing family.releaseSlowMinSec.",
+ "_fit": "harness, renders base,char5,char10,truepeak, segments bursts_1k,dense_bursts,chord_step,noise_step,mix,steps_1k: 1.145 -> 0.922. Full kit, all 8 renders: 0.806 -> 0.768; hold-out unchanged (-3.45 dB null).",
+ "multiband.selector.sustainLift": 6.0,
+ "multiband.selector.sustainLiftCurve": 4.0,
+ "multiband.selector.sustainRiseSec": 0.15,
+ "multiband.selector.sustainFallSec": 0.3,
+ "multiband.family.releaseSlowMinSec": 0.002
+}

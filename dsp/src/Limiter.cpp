@@ -17,6 +17,8 @@
 // Punch sits after the limiter: it lifts attacks only where the multiband stage left the signal near
 // the ceiling (where limiting happened), and the catch limiter, which keeps the ceiling, takes the
 // lifted peaks back. Dense limited material comes out louder; quiet material passes untouched.
+// Its drive (tuning.multiband.punch.driveMaxDb > 0) acts inside the multiband stage instead, which
+// gets the Punch switch and amount with its controls: see MultibandStage.cpp.
 
 #include "lufsmaxx/Limiter.h"
 
@@ -343,6 +345,8 @@ void Limiter::process (float* const* io, int numSamples, const Settings& setting
     controls.stereoIndTransient = s.stereoIndTransient;
     controls.stereoIndSustain = s.stereoIndSustain;
     controls.truePeak = s.truePeak;
+    controls.punchOn = s.punchOn;       // for Punch's drive inside the band stage
+    controls.punch = s.punch;
     m.multiband.setControls (controls);
     m.punch.setParams (s.punchOn, s.punch);
     m.catchLimiter.setTruePeak (s.truePeak);

@@ -22,12 +22,66 @@ struct PunchTuning
     float gateStartDb = -6.0f;      ///< held peak level (dB re the ceiling) at and below which there is no boost
     float gateRangeDb = 6.0f;       ///< level span above gateStartDb over which the boost reaches full
 
+    // Drive: the part of Punch that acts inside the band stage (PunchDrive, run by MultibandStage).
+    // It boosts all bands before they are limited, by as many dB as the limiting has just changed,
+    // at most amount x driveMaxDb. driveMaxDb 0 switches it off and removes its delay.
+    float driveMaxDb = 0.0f;        ///< largest drive at amount 1.0; 0: no drive
+    float driveHoldSec = 0.001f;    ///< the overshoot is held this long first, which bridges the gaps between waveform peaks
+    float driveRiseSec = 0.003f;    ///< the memory of the overshoot follows it up with this time constant
+    float driveReleaseSec = 0.012f; ///< ... and down with this one: the boost after the limiting stops fades at this rate
+    float driveLookaheadSec = 0.01f;///< half-width of the smoothing; the bands wait this long (only while driveMaxDb > 0)
+
     template <class V> void visit (V&& v)
     {
         v ("maxBoostDb", maxBoostDb); v ("fastSec", fastSec); v ("slowSec", slowSec); v ("holdSec", holdSec);
         v ("lookaheadSec", lookaheadSec); v ("sensitivityDb", sensitivityDb); v ("rangeDb", rangeDb);
         v ("gateStartDb", gateStartDb); v ("gateRangeDb", gateRangeDb);
+        v ("driveMaxDb", driveMaxDb); v ("driveHoldSec", driveHoldSec); v ("driveRiseSec", driveRiseSec);
+        v ("driveReleaseSec", driveReleaseSec); v ("driveLookaheadSec", driveLookaheadSec);
     }
+};
+
+/** The drive of Punch, for MultibandStage: one boost in dB per sample, linked across channels, that the
+    stage applies to all bands before it limits them. A limited band takes the boost straight back;
+    the others keep it. So while a band is limited the rest of the spectrum comes up, and when the
+    limiting stops everything stays louder for a moment, fading at driveReleaseSec.
+
+    Input: the largest band-sum magnitude across channels, per sample, in the unity-ceiling domain.
+    The overshoot o = max (0, 20 log10 level) is held for driveHoldSec (h); a memory m follows h, up
+    with driveRiseSec and down with driveReleaseSec. The raw boost is
+        amount x min (driveMaxDb, |h - m|),
+    zero for steady limiting (m = h) and for unlimited material, large where the limiting changes:
+    an attack, the gaps between the peaks of a loud low tone, the end of a loud passage. A Hann mean
+    over 2 L + 1 samples (L = driveLookaheadSec) smooths it; the output is late by L, so the caller
+    delays the bands by lookahead() to meet it, and the boost starts L before the event that causes it.
+    driveMaxDb 0: no drive, lookahead() 0. Block-size invariant, no allocation in process(). */
+class PunchDrive
+{
+public:
+    void prepare (double sampleRate, const PunchTuning& tuning);
+    void reset();
+    /** False when driveMaxDb is 0: process() then writes zeros and the caller need not call it. */
+    bool active() const noexcept { return active_; }
+    /** How late the output is against the input (L), 0 when inactive. */
+    int lookahead() const noexcept { return lookahead_; }
+    /** amount 0..2, as Punch. */
+    void setParams (bool on, float amount) noexcept;
+    /** boostDb[i] = boost for input sample i - lookahead(). level and boostDb may be the same buffer. */
+    void process (const float* level, float* boostDb, int numSamples) noexcept;
+
+private:
+    bool active_ = false;
+    int lookahead_ = 0;
+    float maxBoostDb_ = 0.0f;       ///< driveMaxDb
+    double riseCoeff_ = 1.0;
+    double fallCoeff_ = 1.0;
+
+    bool on_ = false;
+    float amount_ = 0.0f;
+
+    SlidingMax hold_;               ///< the overshoot held over driveHoldSec
+    HannSmoother smooth_;           ///< 2 L + 1 samples
+    double memory_ = 0.0;           ///< m, dB
 };
 
 /** Transient lift after the limiter: a short, bounded boost on attacks, linked across channels, only
