@@ -18,7 +18,7 @@ namespace id
 {
     inline constexpr const char* gain            = "gain";
     inline constexpr const char* output          = "output";
-    inline constexpr const char* link            = "link";             ///< UI behaviour only, see below
+    inline constexpr const char* link            = "link";             ///< "Gain Match"; UI behaviour only, see below
     inline constexpr const char* truePeak        = "truepeak";
     inline constexpr const char* character       = "character";
     inline constexpr const char* style           = "style";
@@ -58,9 +58,10 @@ juce::String valueWithUnit (const juce::RangedAudioParameter& parameter);
 
     Two parameters never reach the engine; they only tell the editor how its controls behave:
 
-    - `link`: while on, dragging Gain moves Output by the same amount in the opposite direction
-      (level-matched auditioning). The editor does this while the user drags. Host automation of
-      Gain never moves Output, so nothing in the processor reacts to it.
+    - `link` (shown as "Gain Match", off by default): while on, dragging Gain moves Output by the
+      same amount in the opposite direction, for level-matched comparison with Bypass. The editor
+      does this while the user drags. Host automation of Gain never moves Output, so nothing in
+      the processor reacts to it. Output is otherwise an ordinary control of its own.
     - `stereoLink`: while on, the two stereo sliders move together in the editor.
 */
 class EngineSettings

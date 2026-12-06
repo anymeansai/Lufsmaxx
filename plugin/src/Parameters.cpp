@@ -156,17 +156,17 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     //                    ID                   name                    min     max     step   default  unit  decimals
     layout.add (makeFloat  (id::gain,            "Gain",                 0.0f,   20.0f,  0.01f,  0.0f,   "dB", 2));
     layout.add (makeFloat  (id::output,          "Output",               -20.0f, 0.0f,   0.01f,  -0.1f,  "dB", 2));
-    layout.add (makeBool   (id::link,            "Link",                 false,  false));
+    layout.add (makeBool   (id::link,            "Gain Match",           false,  false));
     layout.add (makeBool   (id::truePeak,        "True Peak",            false));
     layout.add (makeFloat  (id::character,       "Character",            0.0f,   10.0f,  0.01f,  2.0f,   "",   2));
     layout.add (makeChoice (id::style,           "Style",                styleNames(), 1));
     layout.add (makeBool   (id::liftOn,          "Lift",                 false));
-    layout.add (makeFloat  (id::lift,            "Lift Amount",          0.0f,   10.0f,  0.1f,   3.0f,   "dB", 1));
+    layout.add (makeFloat  (id::lift,            "Lift Amount",          0.0f,   10.0f,  0.1f,   0.0f,   "dB", 1));
     layout.add (makeBool   (id::clipOn,          "Soft Clip",            false));
-    layout.add (makeFloat  (id::clipMix,         "Soft Clip Mix",        0.0f,   100.0f, 1.0f,   50.0f,  "%",  0));
+    layout.add (makeFloat  (id::clipMix,         "Soft Clip Mix",        0.0f,   100.0f, 1.0f,   0.0f,   "%",  0));
     layout.add (makeChoice (id::clipShape,       "Soft Clip Shape",      clipShapeNames(), 1));
     layout.add (makeBool   (id::punchOn,         "Punch",                false));
-    layout.add (makeFloat  (id::punch,           "Punch Amount",         0.0f,   200.0f, 1.0f,   40.0f,  "%",  0));
+    layout.add (makeFloat  (id::punch,           "Punch Amount",         0.0f,   200.0f, 1.0f,   0.0f,   "%",  0));
     layout.add (makeFloat  (id::stereoTransient, "Stereo Transient",     0.0f,   100.0f, 1.0f,   0.0f,   "%",  0));
     layout.add (makeFloat  (id::stereoSustain,   "Stereo Sustain",       0.0f,   100.0f, 1.0f,   0.0f,   "%",  0));
     layout.add (makeBool   (id::stereoLink,      "Link Stereo Amounts",  true,   false));

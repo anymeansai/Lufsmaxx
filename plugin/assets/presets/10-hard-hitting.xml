@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<LufsMaxxPreset formatVersion="1" name="Hard Hitting" category="Loud"
+                description="Maximum loudness and bite for aggressive styles: fast recovery, high-drive clipping and full Punch. Expect some edge.">
+  <PARAM id="gain" value="12.0"/>
+  <PARAM id="output" value="-0.1"/>
+  <PARAM id="truepeak" value="0"/>
+  <PARAM id="character" value="1.0"/>
+  <PARAM id="style" value="3"/>
+  <PARAM id="liftOn" value="0"/>
+  <PARAM id="lift" value="0.0"/>
+  <PARAM id="clipOn" value="1"/>
+  <PARAM id="clipMix" value="50"/>
+  <PARAM id="clipShape" value="2"/>
+  <PARAM id="punchOn" value="1"/>
+  <PARAM id="punch" value="100"/>
+  <PARAM id="stereoTransient" value="0"/>
+  <PARAM id="stereoSustain" value="0"/>
+  <PARAM id="stereoLink" value="1"/>
+  <PARAM id="dc" value="0"/>
+</LufsMaxxPreset>

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <atomic>
 
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -7,6 +8,8 @@
 #include "MeterBridge.h"
 #include "Parameters.h"
 #include "lufsmaxx/Limiter.h"
+#include "lufsmaxx/Settings.h"
+#include "presets/PresetManager.h"
 
 namespace activation { class LicenceManager; }
 
@@ -14,7 +17,11 @@ namespace activation { class LicenceManager; }
 
     What the editor and the licence component use:
     - `apvts`: every parameter (IDs in Parameters.h), for attachments.
-    - `meters`: levels, loudness and history for the displays (see MeterBridge.h).
+    - `meters`: levels, loudness, history and the spectrum taps for the displays (MeterBridge.h).
+    - `presetManager`: factory and user presets (presets/PresetManager.h).
+    - getLoudnessAutoReset() / setLoudnessAutoReset(): restart the loudness measurement each time
+      the host starts playback (saved with the session, on by default).
+    - crossoverFrequenciesHz(): the band edges, for drawing the bands on a spectrum.
     - `processingEnabled`: set to false to pass audio through unprocessed.
     - `licence`: the licence activation, or nullptr in builds without it.
     - getEditorSize() / setEditorSize(): the editor size that is saved with the session.
@@ -52,22 +59,26 @@ public:
     bool isMidiEffect() const override                          { return false; }
     double getTailLengthSeconds() const override                { return 0.0; }
 
-    int getNumPrograms() override                               { return 1; }
-    int getCurrentProgram() override                            { return 0; }
-    void setCurrentProgram (int) override                       {}
-    const juce::String getProgramName (int) override            { return {}; }
+    /** Programs are the factory presets, so hosts can list and switch them. User presets are
+        not programs (hosts read the list once); the editor offers them through `presetManager`.
+        getCurrentProgram() is the factory preset chosen last (it is saved with the session). */
+    int getNumPrograms() override;
+    int getCurrentProgram() override;
+    void setCurrentProgram (int index) override;
+    const juce::String getProgramName (int index) override;
     void changeProgramName (int, const juce::String&) override  {}
 
     //==============================================================================
     /** State format: XML, root <LufsMaxxState formatVersion="..."> with one <PARAM id value>
-        child per parameter (the AudioProcessorValueTreeState layout) and the editor size as
-        root attributes. See PluginProcessor.cpp for the version history. */
+        child per parameter (the AudioProcessorValueTreeState layout); the editor size, the
+        loudness auto-reset option and the current preset are root attributes. See
+        PluginProcessor.cpp for the version history. */
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
     /** Version written into saved states. Raise it when the meaning of saved data changes and
         add the conversion to setStateInformation(). */
-    static constexpr int stateFormatVersion = 1;
+    static constexpr int stateFormatVersion = 2;
 
     //==============================================================================
     /** All parameters. Use it for attachments; parameter IDs are in Parameters.h. */
@@ -75,6 +86,19 @@ public:
 
     /** Meter data for the editor. */
     MeterBridge meters;
+
+    /** Factory and user presets; the current preset is saved with the session. */
+    presets::PresetManager presetManager { *this };
+
+    /** While on (the default), the audio thread restarts the loudness measurement (integrated
+        loudness and maximum true peak) whenever the host transport goes from stopped to playing.
+        Saved with the session; not a host parameter. Callable from any thread. */
+    bool getLoudnessAutoReset() const noexcept;
+    void setLoudnessAutoReset (bool shouldReset) noexcept;
+
+    /** The three crossover frequencies of the band stage, low to high (about 120 Hz, 1.4 kHz and
+        6.8 kHz): band b of MeterFrame::bandReductionDb spans edge b-1 to edge b. */
+    static std::array<float, lufsmaxx::kNumBands - 1> crossoverFrequenciesHz() noexcept;
 
     /** While false the engine runs bypassed: audio passes through unprocessed, still delayed by
         the plug-in's latency so nothing shifts in the session. Driven by the licence component.
@@ -92,6 +116,7 @@ public:
 
 private:
     void processAudio (juce::AudioBuffer<float>& buffer, bool hostBypass) noexcept;
+    void followTransport() noexcept;
 
     params::EngineSettings engineSettings { apvts };
     juce::AudioProcessorParameter* bypassParameter = nullptr;
@@ -102,6 +127,12 @@ private:
     juce::AudioBuffer<float> spareChannel;   // stands in if the host delivers fewer channels than prepared
 
     std::atomic<std::uint32_t> editorSize { 0 };   // width in the high 16 bits, height in the low 16
+
+    std::atomic<bool> loudnessAutoReset { true };
+
+    // Transport following for the auto reset (audio thread only).
+    bool wasPlaying = false;
+    double lastCallMs = 0.0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LufsMaxxProcessor)
 };

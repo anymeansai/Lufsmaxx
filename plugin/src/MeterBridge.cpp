@@ -34,6 +34,7 @@ void MeterBridge::prepare (double sampleRate, int numChannels)
 
     sliceLength = std::max (1, (int) std::lround (rate / historyPointsPerSecondTarget));
     historyRate.store ((float) (rate / (double) sliceLength), relaxed);
+    tapRate.store ((float) rate, relaxed);
 
     const auto channels = std::clamp (numChannels, 1, lufsmaxx::kMaxChannels);
 
@@ -45,6 +46,7 @@ void MeterBridge::prepare (double sampleRate, int numChannels)
 
         loudnessMeter.prepare (rate, channels);   // also resets the measurement
         loudnessResetRequested.store (false, relaxed);
+        loudnessResets.fetch_add (1, relaxed);
         publishLoudness();
     }
 
@@ -85,6 +87,8 @@ void MeterBridge::push (const lufsmaxx::MeterFrame& frame, const float* const* f
     if (loudnessResetRequested.exchange (false, std::memory_order_acq_rel))
         loudnessMeter.reset();
 
+    writeTap (outputTap, finalOutput, numSamples, 1.0f);
+
     loudnessMeter.process (finalOutput, numSamples);
     publishLoudness();
 
@@ -112,6 +116,48 @@ void MeterBridge::push (const lufsmaxx::MeterFrame& frame, const float* const* f
     }
 
     samplesInSlice = (int) pending;
+}
+
+void MeterBridge::pushInput (const float* const* input, int numSamples, float gain) noexcept
+{
+    if (numSamples > 0)
+        writeTap (inputTap, input, numSamples, gain);
+}
+
+void MeterBridge::resetLoudness() noexcept
+{
+    loudnessResetRequested.store (false, relaxed);
+    loudnessMeter.reset();
+    loudnessResets.fetch_add (1, relaxed);
+    publishLoudness();
+}
+
+void MeterBridge::writeTap (SampleTap& tap, const float* const* channels, int numSamples, float gain) noexcept
+{
+    if (channels == nullptr || numSamples <= 0)
+        return;
+
+    const int numChannels = std::clamp (preparedChannels, 1, lufsmaxx::kMaxChannels);
+    const auto* first = channels[0];
+    const auto* second = numChannels > 1 ? channels[1] : nullptr;
+
+    if (first == nullptr)
+        return;
+
+    const float scale = second != nullptr ? 0.5f * gain : gain;
+    const auto start = tap.written.load (relaxed);
+
+    // A block longer than the ring only needs its end.
+    const int skip = std::max (0, numSamples - tapCapacity);
+
+    for (int i = skip; i < numSamples; ++i)
+    {
+        const float mono = second != nullptr ? first[i] + second[i] : first[i];
+        tap.samples[(start + (std::uint32_t) i) & (std::uint32_t) (tapCapacity - 1)].store (mono * scale, relaxed);
+    }
+
+    // Publishing the count after the samples is what makes them visible to readers.
+    tap.written.store (start + (std::uint32_t) numSamples, std::memory_order_release);
 }
 
 void MeterBridge::writeHistoryPoint (const HistoryPoint& point) noexcept
@@ -187,6 +233,11 @@ void MeterBridge::requestLoudnessReset() noexcept
     maxTruePeak.store (silenceLufs, relaxed);
 }
 
+std::uint32_t MeterBridge::loudnessResetCount() const noexcept
+{
+    return loudnessResets.load (relaxed);
+}
+
 //==============================================================================
 float MeterBridge::historyPointsPerSecond() const noexcept
 {
@@ -237,5 +288,135 @@ int MeterBridge::readHistory (std::uint32_t& position, HistoryPoint* dest, int m
     }
 
     position += count;
+    return (int) count;
+}
+
+//==============================================================================
+namespace
+{
+    /** Hysteresis peak search over reductionDb; calls `onPeak (index, value)` for each peak, oldest
+        first. It starts out looking for a trough, so a peak that was already falling when the run
+        begins is not taken for a new one, and a peak still rising at the end is not reported. */
+    template <typename OnPeak>
+    void walkReductionPeaks (const MeterBridge::HistoryPoint* points, int numPoints,
+                             float minReductionDb, float minProminenceDb, OnPeak&& onPeak) noexcept
+    {
+        if (points == nullptr || numPoints <= 0)
+            return;
+
+        const float prominence = std::max (0.0f, minProminenceDb);
+
+        bool rising = false;
+        float trough = points[0].reductionDb;
+        int peakIndex = -1;
+        float peakValue = 0.0f;
+
+        for (int i = 0; i < numPoints; ++i)
+        {
+            const float value = points[i].reductionDb;
+
+            if (! std::isfinite (value))
+                continue;
+
+            if (rising)
+            {
+                if (value > peakValue)
+                {
+                    peakIndex = i;
+                    peakValue = value;
+                }
+                else if (value < peakValue - prominence || value <= 0.0f)
+                {
+                    // Complete: it rose by `prominence` and has fallen by as much (or to zero).
+                    if (peakValue >= minReductionDb && peakValue > 0.0f)
+                        onPeak (peakIndex, peakValue);
+
+                    rising = false;
+                    trough = value;
+                }
+            }
+            else if (value < trough)
+            {
+                trough = value;
+            }
+            else if (value > trough + prominence)
+            {
+                rising = true;
+                peakIndex = i;
+                peakValue = value;
+            }
+        }
+    }
+}
+
+int MeterBridge::listReductionPeaks (const HistoryPoint* points,
+                                     int numPoints,
+                                     ReductionPeak* dest,
+                                     int maxPeaks,
+                                     float minReductionDb,
+                                     float minProminenceDb) noexcept
+{
+    int written = 0;
+
+    walkReductionPeaks (points, numPoints, minReductionDb, minProminenceDb, [&] (int index, float value)
+    {
+        if (dest != nullptr && written < maxPeaks)
+            dest[written++] = { index, value };
+    });
+
+    return written;
+}
+
+MeterBridge::ReductionPeaks MeterBridge::findReductionPeaks (const HistoryPoint* points,
+                                                             int numPoints,
+                                                             float minReductionDb,
+                                                             float minProminenceDb) noexcept
+{
+    ReductionPeaks result;
+
+    walkReductionPeaks (points, numPoints, minReductionDb, minProminenceDb, [&result] (int index, float value)
+    {
+        ++result.numPeaks;
+
+        if (result.deepest.index < 0 || value > result.deepest.reductionDb)
+            result.deepest = { index, value };
+
+        if (result.lightest.index < 0 || value < result.lightest.reductionDb)
+            result.lightest = { index, value };
+    });
+
+    return result;
+}
+
+//==============================================================================
+float MeterBridge::sampleRate() const noexcept
+{
+    return tapRate.load (relaxed);
+}
+
+std::uint32_t MeterBridge::tapSamplesWritten (Tap tap) const noexcept
+{
+    return tapFor (tap).written.load (std::memory_order_acquire);
+}
+
+int MeterBridge::readLatest (Tap which, float* dest, int numSamples) const noexcept
+{
+    if (dest == nullptr || numSamples <= 0)
+        return 0;
+
+    const auto& tap = tapFor (which);
+    const auto written = tap.written.load (std::memory_order_acquire);
+
+    const auto count = std::min ({ (std::uint32_t) numSamples, (std::uint32_t) maxTapSamples, written });
+    const auto first = written - count;
+
+    for (std::uint32_t i = 0; i < count; ++i)
+        dest[i] = tap.samples[(first + i) & (std::uint32_t) (tapCapacity - 1)].load (relaxed);
+
+    // The writer may have lapped the copy (only if this thread stalled for a long time): then
+    // some samples are newer than the rest. Report nothing rather than a torn block.
+    if (tap.written.load (std::memory_order_acquire) - first > (std::uint32_t) tapCapacity)
+        return 0;
+
     return (int) count;
 }

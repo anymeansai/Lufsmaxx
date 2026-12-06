@@ -4,20 +4,27 @@
 
 #include <cmath>
 
+#include "lufsmaxx/Tuning.h"
+
 //==============================================================================
 // Saved state
 //
-//   <LufsMaxxState formatVersion="1" pluginVersion="0.1.0" editorWidth="..." editorHeight="...">
+//   <LufsMaxxState formatVersion="2" pluginVersion="0.1.0" editorWidth="..." editorHeight="..."
+//                  loudnessAutoReset="1" presetName="Init" presetKind="factory" programIndex="0">
 //     <PARAM id="gain" value="0.0"/>
 //     ...
 //   </LufsMaxxState>
 //
 // Version history
 //   1  first release.
+//   2  adds loudnessAutoReset, presetName, presetKind and programIndex (all optional). New
+//      defaults for Lift Amount, Soft Clip Mix and Punch Amount (0); states always hold every
+//      parameter, so older sessions keep their values.
 //
 // Rules for reading: a parameter that is missing takes its default, an unknown one is ignored, a
-// value outside its range is brought into range. A state without formatVersion, or with a higher
-// one than this build knows, is read by the same rules.
+// value outside its range is brought into range. A missing loudnessAutoReset means on, missing
+// preset attributes mean no current preset. A state without formatVersion, or with a higher one
+// than this build knows, is read by the same rules.
 namespace
 {
     namespace state_key
@@ -27,6 +34,7 @@ namespace
         constexpr const char* pluginVersion  = "pluginVersion";
         constexpr const char* editorWidth    = "editorWidth";
         constexpr const char* editorHeight   = "editorHeight";
+        constexpr const char* autoReset      = "loudnessAutoReset";
 
         // Names the AudioProcessorValueTreeState uses for its children. They are part of every
         // saved session, so they are fixed.
@@ -45,6 +53,11 @@ namespace
     constexpr int maxEngineBlock = 4096;
 
     constexpr double fallbackSampleRate = 44100.0;   // for a host that announces none
+
+    // A host that stops calling the plug-in while its transport is stopped never shows us a
+    // stopped block. A pause in the calls at least this long, followed by playback, counts as a
+    // new start for the loudness auto reset (real-time processing only).
+    constexpr double transportGapMs = 1000.0;
 
     /** Reads a saved number. Values come back from XML as text; anything that is not a plain
         finite number is rejected. */
@@ -172,8 +185,12 @@ void LufsMaxxProcessor::processAudio (juce::AudioBuffer<float>& buffer, bool hos
     if (numSamples <= 0 || numChannels <= 0 || engineChannels <= 0)
         return;
 
+    followTransport();
+
     lufsmaxx::Settings settings;
     engineSettings.fill (settings);
+
+    const float gainLinear = std::pow (10.0f, settings.gainDb * 0.05f);
 
     if (hostBypass || ! processingEnabled.load (std::memory_order_relaxed))
         settings.bypass = true;
@@ -202,6 +219,7 @@ void LufsMaxxProcessor::processAudio (juce::AudioBuffer<float>& buffer, bool hos
             }
         }
 
+        meters.pushInput (io, count, gainLinear);
         engine.process (io, count, settings);
         meters.push (engine.meters(), io, count);
 
@@ -211,6 +229,68 @@ void LufsMaxxProcessor::processAudio (juce::AudioBuffer<float>& buffer, bool hos
     // More channels than prepared for: never let unprocessed audio through on the extra ones.
     for (int channel = engineChannels; channel < numChannels; ++channel)
         buffer.copyFrom (channel, 0, buffer, 0, 0, numSamples);
+}
+
+void LufsMaxxProcessor::followTransport() noexcept
+{
+    bool playing = false;
+
+    if (auto* playHead = getPlayHead())
+        if (const auto position = playHead->getPosition())
+            playing = position->getIsPlaying();
+
+    const double now = juce::Time::getMillisecondCounterHiRes();
+    const bool resumedAfterGap = playing && wasPlaying && ! isNonRealtime()
+                                 && lastCallMs > 0.0 && now - lastCallMs >= transportGapMs;
+
+    if (playing && (! wasPlaying || resumedAfterGap) && loudnessAutoReset.load (std::memory_order_relaxed))
+        meters.resetLoudness();
+
+    wasPlaying = playing;
+    lastCallMs = now;
+}
+
+bool LufsMaxxProcessor::getLoudnessAutoReset() const noexcept
+{
+    return loudnessAutoReset.load (std::memory_order_relaxed);
+}
+
+void LufsMaxxProcessor::setLoudnessAutoReset (bool shouldReset) noexcept
+{
+    if (loudnessAutoReset.exchange (shouldReset, std::memory_order_relaxed) != shouldReset)
+        updateHostDisplay (ChangeDetails().withNonParameterStateChanged (true));
+}
+
+std::array<float, lufsmaxx::kNumBands - 1> LufsMaxxProcessor::crossoverFrequenciesHz() noexcept
+{
+    const auto& crossover = lufsmaxx::fittedTuning().multiband.crossover;
+    std::array<float, lufsmaxx::kNumBands - 1> result {};
+
+    for (size_t i = 0; i < result.size(); ++i)
+        result[i] = crossover.freqHz[i];
+
+    return result;
+}
+
+//==============================================================================
+int LufsMaxxProcessor::getNumPrograms()
+{
+    return juce::jmax (1, presetManager.numFactoryPresets());
+}
+
+int LufsMaxxProcessor::getCurrentProgram()
+{
+    return juce::jlimit (0, getNumPrograms() - 1, presetManager.programIndex());
+}
+
+void LufsMaxxProcessor::setCurrentProgram (int index)
+{
+    presetManager.loadFactory (index);
+}
+
+const juce::String LufsMaxxProcessor::getProgramName (int index)
+{
+    return presetManager.factoryPreset (index).name;
 }
 
 //==============================================================================
@@ -267,6 +347,9 @@ void LufsMaxxProcessor::getStateInformation (juce::MemoryBlock& destData)
         state.setProperty (state_key::editorHeight, size.y, nullptr);
     }
 
+    state.setProperty (state_key::autoReset, getLoudnessAutoReset() ? 1 : 0, nullptr);
+    presetManager.writeState (state);
+
     if (const auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
 }
@@ -285,7 +368,7 @@ void LufsMaxxProcessor::setStateInformation (const void* data, int sizeInBytes)
         return;
 
     // Conversions from older formats go here, keyed on this number (0 = attribute missing).
-    // Version 1 is the first format, so there is nothing to convert yet.
+    // Version 2 only added optional attributes (read below), so nothing needs converting yet.
     [[maybe_unused]] const int savedVersion = saved.getProperty (state_key::formatVersion, 0);
 
     // Build a complete, clean state: every parameter of this build exactly once, with the saved
@@ -321,6 +404,17 @@ void LufsMaxxProcessor::setStateInformation (const void* data, int sizeInBytes)
 
     if (width > 0 && height > 0 && width <= maxEditorDimension && height <= maxEditorDimension)
         setEditorSize (width, height);
+
+    // Optional (format 2): older sessions get the default, on.
+    bool autoReset = true;
+
+    if (float savedFlag = 0.0f; saved.hasProperty (state_key::autoReset) && readNumber (saved[state_key::autoReset], savedFlag))
+        autoReset = savedFlag >= 0.5f;
+
+    loudnessAutoReset.store (autoReset, std::memory_order_relaxed);
+
+    // After the parameters, so the preset manager can tell whether they still match the preset.
+    presetManager.readState (saved);
 }
 
 //==============================================================================

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<LufsMaxxPreset formatVersion="1" name="Clip Then Limit" category="Loud"
+                description="Soft clipping shaves the peaks first, so the limiter has less to do. Loud, dense and slightly warm.">
+  <PARAM id="gain" value="10.5"/>
+  <PARAM id="output" value="-0.1"/>
+  <PARAM id="truepeak" value="0"/>
+  <PARAM id="character" value="2.0"/>
+  <PARAM id="style" value="2"/>
+  <PARAM id="liftOn" value="0"/>
+  <PARAM id="lift" value="0.0"/>
+  <PARAM id="clipOn" value="1"/>
+  <PARAM id="clipMix" value="80"/>
+  <PARAM id="clipShape" value="1"/>
+  <PARAM id="punchOn" value="0"/>
+  <PARAM id="punch" value="0"/>
+  <PARAM id="stereoTransient" value="0"/>
+  <PARAM id="stereoSustain" value="0"/>
+  <PARAM id="stereoLink" value="1"/>
+  <PARAM id="dc" value="0"/>
+</LufsMaxxPreset>

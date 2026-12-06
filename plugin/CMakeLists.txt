@@ -44,6 +44,15 @@ juce_add_binary_data(LufsMaxxAssets
     SOURCES
         assets/fonts/Inter-Regular.ttf
         assets/fonts/Inter-SemiBold.ttf)
+
+# Factory presets (presets/PresetManager.cpp reads them through LufsMaxxPresets.h). One XML file
+# each; the file name order ("01-...", "02-...") is the order hosts and the editor list them in.
+file(GLOB LUFSMAXX_FACTORY_PRESETS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/presets/*.xml")
+list(SORT LUFSMAXX_FACTORY_PRESETS)
+juce_add_binary_data(LufsMaxxPresets
+    HEADER_NAME LufsMaxxPresets.h
+    NAMESPACE LufsMaxxPresets
+    SOURCES ${LUFSMAXX_FACTORY_PRESETS})
 target_include_directories(LufsMaxx PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
 # JUCE 9 has no splash screen; defining JUCE_DISPLAY_SPLASH_SCREEN only produces a warning there,
@@ -65,6 +74,7 @@ target_link_libraries(LufsMaxx
         lufsmaxx_dsp
         lufsmaxx_licence
         LufsMaxxAssets
+        LufsMaxxPresets
         juce::juce_audio_utils
         juce::juce_dsp
         juce::juce_cryptography
@@ -105,4 +115,20 @@ if(LUFSMAXX_BUILD_TESTS)
             juce::juce_recommended_config_flags
             juce::juce_recommended_warning_flags)
     add_test(NAME lufsmaxx_activation_test COMMAND lufsmaxx_activation_test)
+
+    # Plug-in test: parameters, presets, descriptions, state and the meter bridge, run against the
+    # real processor. It links the plug-in's shared code (the LufsMaxx static library, which holds
+    # the JUCE modules too) and compiles with that target's include paths and definitions, so the
+    # test sees exactly the classes the plug-in ships.
+    add_executable(lufsmaxx_plugin_test tests/PluginTest.cpp)
+    add_dependencies(lufsmaxx_plugin_test LufsMaxx)
+    target_include_directories(lufsmaxx_plugin_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        $<TARGET_PROPERTY:LufsMaxx,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(lufsmaxx_plugin_test PRIVATE
+        $<TARGET_PROPERTY:LufsMaxx,COMPILE_DEFINITIONS>)
+    target_compile_options(lufsmaxx_plugin_test PRIVATE
+        $<TARGET_PROPERTY:LufsMaxx,COMPILE_OPTIONS>)
+    target_link_libraries(lufsmaxx_plugin_test PRIVATE LufsMaxx)
+    add_test(NAME lufsmaxx_plugin_test COMMAND lufsmaxx_plugin_test)
 endif()
