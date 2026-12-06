@@ -12,7 +12,7 @@ Downloads are on the repository's **Releases** page, under **Assets**. Every suc
 
 Download `LufsMaxx-<version>-macOS.pkg` and open it. It installs the VST3 (`LufsMaxx.vst3`) into `/Library/Audio/Plug-Ins/VST3/`. Then rescan plug-ins in your DAW and enter your licence key when LufsMaxx asks for it.
 
-The installer is not notarised by Apple, so macOS will not open it with a double-click the first time. Either right-click it and choose **Open**, or (macOS 15 and later) try to open it, then go to **System Settings > Privacy & Security** and click **Open Anyway**.
+The installer and the plug-in are signed with AnyMeans' Developer ID (SELFIAT LLC) and notarised by Apple, so the installer opens with a double-click.
 
 <!-- Windows (later): "### Windows: installer" for LufsMaxx-<version>-Windows-Setup.exe, as in Crème. -->
 <!-- Audio Unit (later): add LufsMaxx.component and /Library/Audio/Plug-Ins/Components/ above. -->
@@ -23,7 +23,7 @@ Download `LufsMaxx-VST3-macOS.zip`, unzip it, and copy `LufsMaxx.vst3` to `~/Lib
 
 Then rescan plug-ins in your DAW and enter your licence key when LufsMaxx asks for it.
 
-A manually copied plug-in keeps the download quarantine flag. If the DAW refuses to load it, clear the flag once:
+The plug-in in the zip is signed with the same Developer ID. If the DAW still refuses to load a manually copied copy, clear the download flag once:
 
 ```sh
 xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/LufsMaxx.vst3
