@@ -545,7 +545,7 @@ void testMeterBridge()
         const float* input[] = { left.data(), right.data() };
         bridge.pushInput (input, 1000, 2.0f);
 
-        std::vector<float> got (256);
+        std::vector<float> got (8192);
         expect (bridge.readLatest (MeterBridge::Tap::input, got.data(), 256) == 256, "input tap: 256 latest");
         expect (near (got[255], (0.999f + 0.5f) * 0.5f * 2.0f) && near (got[0], (0.744f + 0.5f) * 0.5f * 2.0f),
                 "input tap: mono sum times gain, oldest first");

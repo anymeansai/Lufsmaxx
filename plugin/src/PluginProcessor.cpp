@@ -235,8 +235,8 @@ void LufsMaxxProcessor::followTransport() noexcept
 {
     bool playing = false;
 
-    if (auto* playHead = getPlayHead())
-        if (const auto position = playHead->getPosition())
+    if (auto* head = getPlayHead())
+        if (const auto position = head->getPosition())
             playing = position->getIsPlaying();
 
     const double now = juce::Time::getMillisecondCounterHiRes();
@@ -397,6 +397,20 @@ void LufsMaxxProcessor::setStateInformation (const void* data, int sizeInBytes)
     }
 
     apvts.replaceState (clean);
+
+    // replaceState() only sets a parameter whose value it believes changed, judged against a
+    // snapped copy: a switch that a host or a preset left at a raw 0.3 counts as "off" there and
+    // would keep reading 0.3. Put every parameter exactly on its restored value.
+    for (const auto& child : clean)
+    {
+        if (auto* parameter = apvts.getParameter (child[state_key::parameterId].toString()))
+        {
+            const auto normalised = parameter->convertTo0to1 ((float) child[state_key::parameterValue]);
+
+            if (std::abs (parameter->getValue() - normalised) > 1.0e-6f)
+                parameter->setValueNotifyingHost (normalised);
+        }
+    }
 
     // The editor size is optional; a state without one leaves the current size alone.
     const int width = saved.getProperty (state_key::editorWidth, 0);
