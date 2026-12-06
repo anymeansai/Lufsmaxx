@@ -58,6 +58,10 @@ jobs:
       cancel-in-progress: true
     env:
       VST3: build/plugin/LufsMaxx_artefacts/Release/VST3/LufsMaxx.vst3
+      APP_IDENTITY: "Developer ID Application: SELFIAT LLC (2UX2878V62)"
+      INSTALLER_IDENTITY: "Developer ID Installer: SELFIAT LLC (2UX2878V62)"
+    outputs:
+      signing: ${{ steps.keychain.outputs.signing }}
     steps:
       - uses: actions/checkout@v4
 
@@ -78,16 +82,90 @@ jobs:
           LUFSMAXX_SKIP_TIMING: "1"
         run: ctest --test-dir build --output-on-failure
 
+      # Developer ID signing and notarisation (SELFIAT LLC, team 2UX2878V62). The certificates
+      # and the App Store Connect API key are repository secrets. Values are never printed.
+      # With none of the six secrets set, the build falls back to an ad hoc signature (and the
+      # release notes say so); with only some of them set, or one that does not decode, it stops
+      # and names the secret.
+      - name: Import signing certificates
+        id: keychain
+        env:
+          MACOS_APP_CERT_P12_BASE64: ${{ secrets.MACOS_APP_CERT_P12_BASE64 }}
+          MACOS_INSTALLER_CERT_P12_BASE64: ${{ secrets.MACOS_INSTALLER_CERT_P12_BASE64 }}
+          MACOS_CERT_P12_PASSWORD: ${{ secrets.MACOS_CERT_P12_PASSWORD }}
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+          ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
+        run: |
+          names="MACOS_APP_CERT_P12_BASE64 MACOS_INSTALLER_CERT_P12_BASE64 MACOS_CERT_P12_PASSWORD ASC_API_KEY_ID ASC_API_ISSUER_ID ASC_API_KEY_P8_BASE64"
+          missing=""
+          present=0
+          for n in $names; do
+            if [ -z "${!n}" ]; then missing="$missing $n"; else present=$((present + 1)); fi
+          done
+          if [ "$present" -eq 0 ]; then
+            echo "::warning::No signing secrets are set in this repository; the plug-in and installer get an ad hoc signature and are not notarised. Needed:$missing"
+            echo "signing=adhoc" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -n "$missing" ]; then
+            echo "::error::Signing secrets missing or empty:$missing"
+            exit 1
+          fi
+
+          secrets_dir="$RUNNER_TEMP/signing"
+          mkdir -p "$secrets_dir"
+          chmod 700 "$secrets_dir"
+          for pair in "MACOS_APP_CERT_P12_BASE64:app.p12" "MACOS_INSTALLER_CERT_P12_BASE64:installer.p12" "ASC_API_KEY_P8_BASE64:AuthKey.p8"; do
+            n="${pair%%:*}"; f="${pair##*:}"
+            if ! printf '%s' "${!n}" | base64 --decode > "$secrets_dir/$f" 2> /dev/null || [ ! -s "$secrets_dir/$f" ]; then
+              echo "::error::Secret $n does not decode from base64."
+              exit 1
+            fi
+          done
+
+          keychain="$RUNNER_TEMP/app-signing.keychain-db"
+          keychain_password=$(uuidgen)
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          for f in app.p12 installer.p12; do
+            if ! security import "$secrets_dir/$f" -P "$MACOS_CERT_P12_PASSWORD" -A -t cert -f pkcs12 -k "$keychain" > /dev/null; then
+              if [ "$f" = app.p12 ]; then n=MACOS_APP_CERT_P12_BASE64; else n=MACOS_INSTALLER_CERT_P12_BASE64; fi
+              echo "::error::Could not import $n with MACOS_CERT_P12_PASSWORD (wrong password or not a .p12)."
+              exit 1
+            fi
+          done
+          rm -f "$secrets_dir/app.p12" "$secrets_dir/installer.p12"
+          security list-keychain -d user -s "$keychain"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" > /dev/null
+          for id in "$APP_IDENTITY" "$INSTALLER_IDENTITY"; do
+            if ! security find-identity -v "$keychain" | grep -qF "$id"; then
+              echo "::error::The keychain has no identity \"$id\". Check the certificate in the matching secret."
+              exit 1
+            fi
+          done
+          echo "KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+          echo "NOTARY_KEY=$secrets_dir/AuthKey.p8" >> "$GITHUB_ENV"
+          echo "signing=developer-id" >> "$GITHUB_OUTPUT"
+
       # JUCE signs the bundle before it writes moduleinfo.json into it, which leaves the
-      # signature's seal broken. Sign again (ad hoc) now that the bundle is complete, and
-      # check the signature before anything is validated or packaged.
-      - name: Sign (ad hoc) and check the bundle
+      # signature's seal broken. Sign again now that the bundle is complete (Developer ID with
+      # the hardened runtime and a secure timestamp, or ad hoc), and check the signature before
+      # anything is validated or packaged.
+      - name: Sign and check the bundle
+        env:
+          SIGNING: ${{ steps.keychain.outputs.signing }}
         run: |
           test -d "$VST3"
           lipo -archs "$VST3/Contents/MacOS/LufsMaxx"
-          codesign --force --deep --sign - "$VST3"
-          codesign --verify --deep --strict "$VST3"
-          codesign -dv "$VST3" 2>&1 | head -5
+          if [ "$SIGNING" = developer-id ]; then
+            codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" --sign "$APP_IDENTITY" "$VST3"
+          else
+            codesign --force --sign - "$VST3"
+          fi
+          codesign --verify --strict --verbose=2 "$VST3"
+          codesign -dv "$VST3" 2>&1 | grep -E "Authority|TeamIdentifier|flags|Signature" || true
 
       - name: Validate with pluginval
         run: |
@@ -117,6 +195,8 @@ jobs:
       # payload, expect two bundles below, and add a postinstall script that restarts
       # AudioComponentRegistrar (as Crème does).
       - name: Build installer
+        env:
+          SIGNING: ${{ steps.keychain.outputs.signing }}
         run: |
           version=$(sed -n 's/^project(LufsMaxx VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
           test -n "$version"
@@ -151,10 +231,45 @@ jobs:
             'exit 0' > "$scripts/postinstall"
           chmod 755 "$scripts/postinstall"
 
+          component="$RUNNER_TEMP/LufsMaxx-component.pkg"
           pkgbuild --root "$root" --component-plist "$plist" --scripts "$scripts" \
-            --identifier com.anymeans.lufsmaxx.pkg --version "$version" --install-location / "$pkg"
+            --identifier com.anymeans.lufsmaxx.pkg --version "$version" --install-location / "$component"
+          if [ "$SIGNING" = developer-id ]; then
+            productbuild --package "$component" --sign "$INSTALLER_IDENTITY" --keychain "$KEYCHAIN" "$pkg"
+            pkgutil --check-signature "$pkg"
+          else
+            cp "$component" "$pkg"
+          fi
           echo "PKG=$pkg" >> "$GITHUB_ENV"
           echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      # Notarise the installer with Apple, staple the ticket to it, and check that Gatekeeper
+      # accepts it as a notarised Developer ID installer.
+      - name: Notarise installer
+        if: steps.keychain.outputs.signing == 'developer-id'
+        env:
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+        run: |
+          result="$RUNNER_TEMP/notary.json"
+          if ! xcrun notarytool submit "$PKG" --key "$NOTARY_KEY" --key-id "$ASC_API_KEY_ID" \
+                 --issuer "$ASC_API_ISSUER_ID" --wait --output-format json > "$result"; then
+            echo "::error::notarytool could not submit the installer (check ASC_API_KEY_ID, ASC_API_ISSUER_ID, ASC_API_KEY_P8_BASE64 and the key's role)."
+            cat "$result" || true
+            exit 1
+          fi
+          status=$(/usr/bin/python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("status",""))' "$result")
+          id=$(/usr/bin/python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("id",""))' "$result")
+          echo "Notarisation $id: $status"
+          if [ "$status" != "Accepted" ]; then
+            xcrun notarytool log "$id" --key "$NOTARY_KEY" --key-id "$ASC_API_KEY_ID" --issuer "$ASC_API_ISSUER_ID" || true
+            echo "::error::Notarisation ended with status '$status'."
+            exit 1
+          fi
+          xcrun stapler staple "$PKG"
+          xcrun stapler validate "$PKG"
+          spctl -a -vvv -t install "$PKG" 2>&1 | tee "$RUNNER_TEMP/spctl.txt"
+          grep -q "source=Notarized Developer ID" "$RUNNER_TEMP/spctl.txt"
 
       # Prove it: install it on this machine and validate the installed copy.
       - name: Test installer
@@ -181,6 +296,14 @@ jobs:
           name: pluginval-logs
           path: pluginval-logs
           if-no-files-found: ignore
+
+      - name: Remove signing material
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/signing"
+          if [ -f "$RUNNER_TEMP/app-signing.keychain-db" ]; then
+            security delete-keychain "$RUNNER_TEMP/app-signing.keychain-db" || true
+          fi
 
   # Windows (later): a "windows" job that builds the VST3 and an Inno Setup installer
   # (LufsMaxx-<version>-Windows-Setup.exe) and uploads them as LufsMaxx-*-Windows artifacts.
@@ -218,6 +341,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          SIGNING: ${{ needs.macos.outputs.signing }}
         run: |
           version=$(sed -n 's/^project(LufsMaxx VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
           test -n "$version"
@@ -227,10 +351,16 @@ jobs:
           # Windows (later): warn when dist/LufsMaxx-$version-Windows-Setup.exe is missing.
           ls dist/* > /dev/null
 
+          if [ "$SIGNING" = developer-id ]; then
+            open_note="It is signed and notarised by Apple: double-click it to install."
+          else
+            open_note="It is not notarised by Apple, so the first time right-click it and choose **Open**, or (macOS 15 and later) try to open it, then go to **System Settings > Privacy & Security** and click **Open Anyway**."
+          fi
+
           cat > notes.md <<EOF
           LufsMaxx $version, built from commit ${GITHUB_SHA::7}. VST3 for macOS (Apple Silicon and Intel).
 
-          **macOS:** download \`LufsMaxx-$version-macOS.pkg\` and open it. It is not notarised by Apple, so the first time right-click it and choose **Open**, or (macOS 15 and later) try to open it, then go to **System Settings > Privacy & Security** and click **Open Anyway**. It installs the VST3 into \`/Library/Audio/Plug-Ins/VST3\`.
+          **macOS:** download \`LufsMaxx-$version-macOS.pkg\` and open it. $open_note It installs the VST3 into \`/Library/Audio/Plug-Ins/VST3\`.
 
           **Manual install:** download \`LufsMaxx-VST3-macOS.zip\`, unzip it and copy \`LufsMaxx.vst3\` into \`~/Library/Audio/Plug-Ins/VST3\`.
 
