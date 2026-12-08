@@ -877,7 +877,7 @@ void testEditor()
 
         if (prompts.size() == 1)
         {
-            prompts.front()->showMessage ("Test", "A prompt over the compact view");
+            prompts.front()->setVisible (true);   // as showMessage() does; its focus grab needs a window on screen
             restore (full125);
             tick();
             expect (sizeOf (editor) == juce::Point<int> (1170, 384) && prompts.front()->isVisible(),
