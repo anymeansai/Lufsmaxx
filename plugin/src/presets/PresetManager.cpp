@@ -621,7 +621,7 @@ juce::Result PresetManager::deleteUserPreset (const juce::File& file)
     if (! file.existsAsFile())
         return juce::Result::fail ("The preset file no longer exists.");
 
-    if (! file.moveToTrash() && ! file.deleteFile())
+    if (! (deleteToTrash.load() && file.moveToTrash()) && ! file.deleteFile())
         return juce::Result::fail ("Could not delete " + file.getFullPathName());
 
     {

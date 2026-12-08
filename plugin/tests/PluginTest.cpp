@@ -344,6 +344,7 @@ void testUserPresets()
     LufsMaxxProcessor p;
     auto& manager = p.presetManager;
     manager.setUserFolder (temp.dir);
+    manager.setDeleteToTrash (false);
 
     expect (manager.userPresets().empty(), "empty folder, no user presets");
     expect (! manager.canSave() && manager.save().failed(), "Init cannot be overwritten");
@@ -463,6 +464,13 @@ void testState()
         expect (b.getCurrentProgram() == 2, "program restored");
         expect (sameValues (storedValues (a), storedValues (b)), "parameters restored");
         expect (b.getEditorSize() == juce::Point<int> (900, 500), "editor size restored");
+
+        // A switch left at a raw in-between value (hosts may send any 0..1) lands exactly on the
+        // restored value, even though it already read as "off".
+        LufsMaxxProcessor c;
+        param (c, params::id::liftOn).setValueNotifyingHost (0.3f);
+        c.setStateInformation (block.getData(), (int) block.getSize());
+        expect (param (c, params::id::liftOn).getValue() < 1.0e-6f, "restore puts switches exactly on their value");
     }
 
     {

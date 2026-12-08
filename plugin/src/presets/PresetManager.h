@@ -125,6 +125,9 @@ public:
     /** Moves any user preset's file to the trash. */
     juce::Result deleteUserPreset (const juce::File& file);
 
+    /** Off: delete files outright instead of moving them to the trash (tests). On by default. */
+    void setDeleteToTrash (bool shouldUseTrash) noexcept    { deleteToTrash = shouldUseTrash; }
+
     /** True if a user preset file of that name exists (for "replace?" questions). */
     bool userPresetExists (const juce::String& name) const;
 
@@ -183,6 +186,7 @@ private:
     Preset current;
     std::vector<float> reference;                       // normalised values of the current preset
     std::atomic<int> program { 0 };
+    std::atomic<bool> deleteToTrash { true };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PresetManager)
 };
