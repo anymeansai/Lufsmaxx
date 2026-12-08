@@ -2,6 +2,7 @@
 
 #include <array>
 #include <atomic>
+#include <cstdint>
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -24,7 +25,8 @@ namespace activation { class LicenceManager; }
     - crossoverFrequenciesHz(): the band edges, for drawing the bands on a spectrum.
     - `processingEnabled`: set to false to pass audio through unprocessed.
     - `licence`: the licence activation, or nullptr in builds without it.
-    - getEditorSize() / setEditorSize(): the editor size that is saved with the session.
+    - getEditorLayout() / setEditorLayout(): the editor's view (full or compact) and size, saved
+      with the session.
 */
 class LufsMaxxProcessor final : public juce::AudioProcessor
 {
@@ -70,7 +72,7 @@ public:
 
     //==============================================================================
     /** State format: XML, root <LufsMaxxState formatVersion="..."> with one <PARAM id value>
-        child per parameter (the AudioProcessorValueTreeState layout); the editor size, the
+        child per parameter (the AudioProcessorValueTreeState layout); the editor size and view, the
         loudness auto-reset option and the current preset are root attributes. See
         PluginProcessor.cpp for the version history. */
     void getStateInformation (juce::MemoryBlock& destData) override;
@@ -78,7 +80,7 @@ public:
 
     /** Version written into saved states. Raise it when the meaning of saved data changes and
         add the conversion to setStateInformation(). */
-    static constexpr int stateFormatVersion = 2;
+    static constexpr int stateFormatVersion = 3;
 
     //==============================================================================
     /** All parameters. Use it for attachments; parameter IDs are in Parameters.h. */
@@ -109,10 +111,36 @@ public:
         nullptr in builds without activation (CMake option LUFSMAXX_ACTIVATION=OFF). */
     std::unique_ptr<activation::LicenceManager> licence;
 
-    /** The editor size saved with the session; { 0, 0 } until an editor has stored one or a
-        state containing one was restored. Callable from any thread. */
-    juce::Point<int> getEditorSize() const noexcept;
+    /** Which layout the editor shows. Saved with the session; sessions from before it existed open
+        in the full view. */
+    enum class EditorView { full, compact };
+
+    /** The editor's view and size as saved with the session. They are stored together, so a reader
+        on any thread sees both from the same moment. */
+    struct EditorLayout
+    {
+        EditorView view = EditorView::full;
+        juce::Point<int> size;   ///< { 0, 0 } until an editor stored one or a state with one was restored
+
+        bool operator== (const EditorLayout&) const = default;
+    };
+
+    /** The editor layout saved with the session. Callable from any thread. */
+    EditorLayout getEditorLayout() const noexcept;
+
+    /** Stores the view and the size in one write. A size with a zero or negative side keeps the
+        stored size. Callable from any thread. */
+    void setEditorLayout (EditorLayout) noexcept;
+
+    /** Stores `wanted` only if the layout is still `expected`, in one step. False if another thread
+        (a host restoring a session) wrote in between; nothing is stored then. */
+    bool replaceEditorLayout (EditorLayout expected, EditorLayout wanted) noexcept;
+
+    /** Parts of the layout. Each setter keeps the other part. Callable from any thread. */
+    juce::Point<int> getEditorSize() const noexcept   { return getEditorLayout().size; }
     void setEditorSize (int width, int height) noexcept;
+    EditorView getEditorView() const noexcept         { return getEditorLayout().view; }
+    void setEditorView (EditorView) noexcept;
 
 private:
     void processAudio (juce::AudioBuffer<float>& buffer, bool hostBypass) noexcept;
@@ -126,7 +154,7 @@ private:
     int engineMaxBlock = 0;
     juce::AudioBuffer<float> spareChannel;   // stands in if the host delivers fewer channels than prepared
 
-    std::atomic<std::uint32_t> editorSize { 0 };   // width in the high 16 bits, height in the low 16
+    std::atomic<std::uint64_t> editorLayout { 0 };   // bit 32: compact; width in bits 16..31, height in bits 0..15
 
     std::atomic<bool> loudnessAutoReset { true };
 

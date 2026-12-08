@@ -9,8 +9,9 @@
 //==============================================================================
 // Saved state
 //
-//   <LufsMaxxState formatVersion="2" pluginVersion="0.1.0" editorWidth="..." editorHeight="..."
-//                  loudnessAutoReset="1" presetName="Init" presetKind="factory" programIndex="0">
+//   <LufsMaxxState formatVersion="3" pluginVersion="0.1.0" editorWidth="..." editorHeight="..."
+//                  editorView="full" loudnessAutoReset="1" presetName="Init" presetKind="factory"
+//                  programIndex="0">
 //     <PARAM id="gain" value="0.0"/>
 //     ...
 //   </LufsMaxxState>
@@ -20,11 +21,13 @@
 //   2  adds loudnessAutoReset, presetName, presetKind and programIndex (all optional). New
 //      defaults for Lift Amount, Soft Clip Mix and Punch Amount (0); states always hold every
 //      parameter, so older sessions keep their values.
+//   3  adds editorView ("full" or "compact"; optional, missing means full). editorWidth and
+//      editorHeight are the size of that view.
 //
 // Rules for reading: a parameter that is missing takes its default, an unknown one is ignored, a
 // value outside its range is brought into range. A missing loudnessAutoReset means on, missing
-// preset attributes mean no current preset. A state without formatVersion, or with a higher one
-// than this build knows, is read by the same rules.
+// preset attributes mean no current preset, a missing or unknown editorView means full. A state
+// without formatVersion, or with a higher one than this build knows, is read by the same rules.
 namespace
 {
     namespace state_key
@@ -34,6 +37,7 @@ namespace
         constexpr const char* pluginVersion  = "pluginVersion";
         constexpr const char* editorWidth    = "editorWidth";
         constexpr const char* editorHeight   = "editorHeight";
+        constexpr const char* editorView     = "editorView";
         constexpr const char* autoReset      = "loudnessAutoReset";
 
         // Names the AudioProcessorValueTreeState uses for its children. They are part of every
@@ -44,6 +48,22 @@ namespace
     }
 
     constexpr int maxEditorDimension = 0xffff;
+
+    /** The editor layout as one number: bit 32 is set for the compact view, the width is in bits
+        16..31 and the height in bits 0..15 (each side kept within 0..maxEditorDimension). */
+    std::uint64_t pack (LufsMaxxProcessor::EditorLayout layout) noexcept
+    {
+        const std::uint64_t compact = layout.view == LufsMaxxProcessor::EditorView::compact ? 1 : 0;
+        const auto width = (std::uint64_t) juce::jlimit (0, maxEditorDimension, layout.size.x);
+        const auto height = (std::uint64_t) juce::jlimit (0, maxEditorDimension, layout.size.y);
+        return (compact << 32) | (width << 16) | height;
+    }
+
+    LufsMaxxProcessor::EditorLayout unpack (std::uint64_t packed) noexcept
+    {
+        return { ((packed >> 32) & 1u) != 0 ? LufsMaxxProcessor::EditorView::compact : LufsMaxxProcessor::EditorView::full,
+                 { (int) ((packed >> 16) & 0xffffu), (int) (packed & 0xffffu) } };
+    }
 
     // The engine is prepared for a block size inside these limits, whatever the host announces;
     // processAudio() splits what actually arrives into pieces of that size. The lower limit keeps
@@ -299,10 +319,23 @@ juce::AudioProcessorEditor* LufsMaxxProcessor::createEditor()
     return new LufsMaxxEditor (*this);
 }
 
-juce::Point<int> LufsMaxxProcessor::getEditorSize() const noexcept
+LufsMaxxProcessor::EditorLayout LufsMaxxProcessor::getEditorLayout() const noexcept
 {
-    const auto packed = editorSize.load (std::memory_order_relaxed);
-    return { (int) (packed >> 16), (int) (packed & 0xffffu) };
+    return unpack (editorLayout.load (std::memory_order_relaxed));
+}
+
+void LufsMaxxProcessor::setEditorLayout (EditorLayout layout) noexcept
+{
+    if (layout.size.x > 0 && layout.size.y > 0)
+        editorLayout.store (pack (layout), std::memory_order_relaxed);
+    else
+        setEditorView (layout.view);   // keeps the stored size
+}
+
+bool LufsMaxxProcessor::replaceEditorLayout (EditorLayout expected, EditorLayout wanted) noexcept
+{
+    auto old = pack (expected);
+    return editorLayout.compare_exchange_strong (old, pack (wanted), std::memory_order_relaxed);
 }
 
 void LufsMaxxProcessor::setEditorSize (int width, int height) noexcept
@@ -310,10 +343,20 @@ void LufsMaxxProcessor::setEditorSize (int width, int height) noexcept
     if (width <= 0 || height <= 0)
         return;
 
-    const auto w = (std::uint32_t) juce::jmin (width, maxEditorDimension);
-    const auto h = (std::uint32_t) juce::jmin (height, maxEditorDimension);
+    auto old = editorLayout.load (std::memory_order_relaxed);
 
-    editorSize.store ((w << 16) | h, std::memory_order_relaxed);
+    while (! editorLayout.compare_exchange_weak (old, pack ({ unpack (old).view, { width, height } }), std::memory_order_relaxed))
+    {
+    }
+}
+
+void LufsMaxxProcessor::setEditorView (EditorView view) noexcept
+{
+    auto old = editorLayout.load (std::memory_order_relaxed);
+
+    while (! editorLayout.compare_exchange_weak (old, pack ({ view, unpack (old).size }), std::memory_order_relaxed))
+    {
+    }
 }
 
 //==============================================================================
@@ -339,13 +382,15 @@ void LufsMaxxProcessor::getStateInformation (juce::MemoryBlock& destData)
     state.setProperty (state_key::formatVersion, stateFormatVersion, nullptr);
     state.setProperty (state_key::pluginVersion, JucePlugin_VersionString, nullptr);
 
-    const auto size = getEditorSize();
+    const auto layout = getEditorLayout();   // the view and the size from the same moment
 
-    if (size.x > 0 && size.y > 0)
+    if (layout.size.x > 0 && layout.size.y > 0)
     {
-        state.setProperty (state_key::editorWidth, size.x, nullptr);
-        state.setProperty (state_key::editorHeight, size.y, nullptr);
+        state.setProperty (state_key::editorWidth, layout.size.x, nullptr);
+        state.setProperty (state_key::editorHeight, layout.size.y, nullptr);
     }
+
+    state.setProperty (state_key::editorView, layout.view == EditorView::compact ? "compact" : "full", nullptr);
 
     state.setProperty (state_key::autoReset, getLoudnessAutoReset() ? 1 : 0, nullptr);
     presetManager.writeState (state);
@@ -368,7 +413,7 @@ void LufsMaxxProcessor::setStateInformation (const void* data, int sizeInBytes)
         return;
 
     // Conversions from older formats go here, keyed on this number (0 = attribute missing).
-    // Version 2 only added optional attributes (read below), so nothing needs converting yet.
+    // Versions 2 and 3 only added optional attributes (read below), so nothing needs converting yet.
     [[maybe_unused]] const int savedVersion = saved.getProperty (state_key::formatVersion, 0);
 
     // Build a complete, clean state: every parameter of this build exactly once, with the saved
@@ -412,12 +457,19 @@ void LufsMaxxProcessor::setStateInformation (const void* data, int sizeInBytes)
         }
     }
 
-    // The editor size is optional; a state without one leaves the current size alone.
+    // Optional (format 3): a missing or unknown view, as in older sessions, means the full view.
+    const auto view = saved[state_key::editorView].toString() == "compact" ? EditorView::compact
+                                                                           : EditorView::full;
+
+    // The editor size is optional; a state without one leaves the current size alone. The view and
+    // the size are stored together, so an open editor never sees one without the other.
     const int width = saved.getProperty (state_key::editorWidth, 0);
     const int height = saved.getProperty (state_key::editorHeight, 0);
 
     if (width > 0 && height > 0 && width <= maxEditorDimension && height <= maxEditorDimension)
-        setEditorSize (width, height);
+        setEditorLayout ({ view, { width, height } });
+    else
+        setEditorView (view);
 
     // Optional (format 2): older sessions get the default, on.
     bool autoReset = true;

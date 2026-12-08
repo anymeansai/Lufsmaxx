@@ -134,6 +134,8 @@ if(LUFSMAXX_BUILD_TESTS)
         $<TARGET_PROPERTY:LufsMaxx,COMPILE_DEFINITIONS>)
     target_compile_options(lufsmaxx_plugin_test PRIVATE
         $<TARGET_PROPERTY:LufsMaxx,COMPILE_OPTIONS>)
-    target_link_libraries(lufsmaxx_plugin_test PRIVATE LufsMaxx)
+    # lufsmaxx_licence for its headers: the editor test removes the processor's licence, as a
+    # build without activation has none, so no key-entry screen covers the editor.
+    target_link_libraries(lufsmaxx_plugin_test PRIVATE LufsMaxx lufsmaxx_licence)
     add_test(NAME lufsmaxx_plugin_test COMMAND lufsmaxx_plugin_test)
 endif()

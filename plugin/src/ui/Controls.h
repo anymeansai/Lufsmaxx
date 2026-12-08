@@ -28,8 +28,14 @@ public:
         hero,      ///< the large knurled knob (Gain): caption and a large value under it
         mid,       ///< medium knob: caption, then the value
         small,     ///< small knob: caption, then the value
-        inlined,   ///< small knob with caption and value on one line
-        fader      ///< vertical fader: caption and value under the track
+        inlined,   ///< small knob with caption and value on one line, placed for the longest value
+        fader,     ///< vertical fader: caption and value under the track
+
+        // The compact kinds centre caption and value on the value shown (see resized()).
+        compactHero,   ///< compact view: the knurled Gain knob, caption and value on one line under it
+        compactMid,    ///< compact view: Response, caption and value on one line
+        compactSmall,  ///< compact view: small knob, caption and value on one line
+        faderCompact   ///< compact view: the shorter Output fader
     };
 
     ParamSlider (juce::AudioProcessorValueTreeState& state, const char* parameterId, Kind kind,
@@ -42,7 +48,9 @@ public:
     void setKnobCentre (int x, int y);
 
     /** Faders: where the top and the bottom of the range are, in this component's coordinates.
-        Call after setBounds(). The track is drawn 8 units longer at each end. */
+        Call after setBounds(). The track is drawn longer at each end (8 units; 6 in the compact
+        fader). A drag over the travel's length sweeps the whole range, so the cap follows the
+        pointer. */
     void setFaderTravel (int top, int bottom);
 
     /** Shown at reduced strength while the module it belongs to is switched off. It stays usable. */
@@ -66,12 +74,17 @@ public:
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     void mouseEnter (const juce::MouseEvent&) override   { repaint(); }
     void mouseExit (const juce::MouseEvent&) override    { repaint(); }
+    void startedDragging() override;
+    void stoppedDragging() override;
 
 private:
     class ValueField;
     struct Knob;
+    struct Fader;
 
     const Knob& knob() const noexcept;
+    const Fader& fader() const noexcept;
+    bool isFader() const noexcept   { return kind == Kind::fader || kind == Kind::faderCompact; }
     juce::Point<float> knobCentre() const noexcept;
     juce::Rectangle<int> fieldArea() const;
 
@@ -84,8 +97,10 @@ private:
 
     juce::Point<float> lastMousePosition, virtualMousePosition;
     float captionX = 0.0f, valueX = 0.0f;   // inlined: where caption and value start
+    float inlineValueWidth = 0.0f;          // inlined: the value width the pair is centred with
     int faderTop = 0, faderBottom = 1;
     bool dimmed = false;
+    bool gestureOpen = false;   // between startedDragging() and stoppedDragging()
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ParamSlider)
 };
@@ -115,14 +130,17 @@ class ParamToggle final : public KeyButton
 public:
     enum class Kind
     {
-        key,       ///< a key with a lamp and its name
-        plain,     ///< a key with only its name
-        bypass,    ///< the header's Bypass key: a pill with a power symbol, lit in the alert colour
-        power      ///< a module's on/off switch: a small slide switch
+        key,          ///< a key with a lamp and its name
+        keyCompact,   ///< compact view: the same, with the lamp closer to the name (the keys are narrower)
+        plain,        ///< a key with only its name
+        bypass,       ///< the header's Bypass key: a pill with a power symbol, lit in the alert colour
+        power         ///< a module's on/off switch: a small slide switch
     };
 
+    /** `textSizeIn` and `tracking`: the size and letter spacing of the name (the compact view
+        prints smaller keys). */
     ParamToggle (juce::AudioProcessorValueTreeState& state, const char* parameterId, Kind kind,
-                 const juce::String& caption = {});
+                 const juce::String& caption = {}, float textSizeIn = 8.5f, float tracking = 0.14f);
 
     juce::RangedAudioParameter& getParameter() const noexcept   { return parameter; }
 
@@ -131,6 +149,7 @@ public:
 private:
     juce::RangedAudioParameter& parameter;
     const Kind kind;
+    const float textSize;
     juce::Font font;
     juce::AudioProcessorValueTreeState::ButtonAttachment attachment;
 
@@ -175,12 +194,14 @@ class SoftKey final : public juce::Button
 public:
     enum class Mark { none, dot, reset, expand };
 
-    SoftKey (const juce::String& text, Mark mark);
+    /** `showText` false: only the mark is drawn; `text` stays the title (accessibility, hover help). */
+    SoftKey (const juce::String& text, Mark mark, float textSizeIn = 8.0f, bool showText = true);
 
     void paintButton (juce::Graphics&, bool isHighlighted, bool isDown) override;
 
 private:
     const Mark mark;
+    const float textSize;
     juce::Font font;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SoftKey)
@@ -192,9 +213,10 @@ class ChoiceSelector final : public juce::Component,
                              public juce::SettableTooltipClient
 {
 public:
-    /** `segmentWidths`: the width of each segment in units, or empty for equal widths. */
+    /** `segmentWidths`: the width of each segment in units, or empty for equal widths (the last
+        segment takes what is left). `textSize`: the size of the option names. */
     ChoiceSelector (juce::AudioProcessorValueTreeState& state, const char* parameterId,
-                    std::initializer_list<int> segmentWidths = {});
+                    juce::Array<int> segmentWidths = {}, float textSize = 8.5f);
     ~ChoiceSelector() override;
 
     /** Hover help for one option. */
@@ -207,6 +229,9 @@ private:
     class Segment;
 
     void parameterChanged (float newValue);
+
+    /** 1 for wells 20 units high or more (the full view); less for the compact view's shorter wells. */
+    float cornerScale() const noexcept   { return juce::jmin (1.0f, (float) (getHeight() - 1) / 20.0f); }
 
     juce::RangedAudioParameter& parameter;
     juce::Array<int> widths;
@@ -222,8 +247,10 @@ class ActivityMeter final : public juce::Component,
                             public juce::SettableTooltipClient
 {
 public:
-    /** `rangeDb`: the reading that fills the bar. `signed`: print "+2.4 dB" for a boost. */
-    ActivityMeter (const juce::String& caption, float rangeDb, bool showPlus, int barWidth);
+    /** `rangeDb`: the reading that fills the bar. `showPlus`: print "+2.4 dB" for a boost.
+        `captionSizeIn`: the caption size; the value is one unit larger and the gaps as wide. */
+    ActivityMeter (const juce::String& caption, float rangeDb, bool showPlus, int barWidth,
+                   float captionSizeIn = 8.0f);
 
     /** `valueDb` >= 0, or negative when there was no audio. Repaints only when the reading changes. */
     void update (float valueDb, float secondsElapsed);
@@ -235,6 +262,7 @@ private:
     const float rangeDb;
     const bool showPlus;
     const int barWidth;
+    const float captionSize;
     float shown = 0.0f;
     juce::String text;
     juce::Font captionFont, valueFont;
@@ -244,17 +272,19 @@ private:
 
 //==============================================================================
 /** The preset display in the header: category, name, a mark while the preset is modified, and a
-    chevron. A click opens the preset menu (onClick). */
+    chevron. A click opens the preset menu (onClick). The compact one is smaller and leaves the
+    category out. */
 class PresetDisplay final : public juce::Button
 {
 public:
-    PresetDisplay();
+    explicit PresetDisplay (bool compactIn = false);
 
     void setPreset (const juce::String& category, const juce::String& name, bool modified);
 
     void paintButton (juce::Graphics&, bool isHighlighted, bool isDown) override;
 
 private:
+    const bool compact;
     juce::String category, name;
     bool modified = false;
     juce::Font categoryFont, nameFont;

@@ -29,6 +29,15 @@ void drawLogoMark (juce::Graphics& g, juce::Rectangle<float> area)
 }
 
 //==============================================================================
+namespace
+{
+    // The About card, in units. The product details (logo and name, two lines, the company) take
+    // detailsHeight from the top of the card's inner area.
+    constexpr int cardPadding = 24;
+    constexpr float detailsHeight = 40.0f + 12.0f + 18.0f + 18.0f + 8.0f + 20.0f;
+}
+
+//==============================================================================
 AboutPanel::AboutPanel()
     : nameFont (Style::semibold (26.0f)),
       lineFont (Style::regular (12.5f)),
@@ -58,28 +67,33 @@ void AboutPanel::setExtra (std::unique_ptr<juce::Component> component)
     resized();
 }
 
+std::unique_ptr<juce::Component> AboutPanel::takeExtra()
+{
+    if (extra != nullptr)
+        removeChildComponent (extra.get());
+
+    return std::move (extra);
+}
+
 juce::Rectangle<int> AboutPanel::cardArea() const
 {
-    return getLocalBounds().withSizeKeepingCentre (440, 336);
+    return getLocalBounds().withSizeKeepingCentre (isWide() ? 616 : 440, isWide() ? 224 : 336);
 }
 
 void AboutPanel::resized()
 {
-    auto card = cardArea().reduced (24);
+    auto card = cardArea().reduced (cardPadding);
     closeButton.setBounds (card.getRight() - 64, card.getY(), 64, 26);
 
+    // Tall: under the details. Wide: right of the 168-unit details column, under the Close key.
     if (extra != nullptr)
-        extra->setBounds (card.withTrimmedTop (164).withTrimmedBottom (28));
+        extra->setBounds (isWide() ? juce::Rectangle<int> (card.getX() + 176, card.getY() + 34, 392, 96)
+                                   : card.withTrimmedTop (164).withTrimmedBottom (28));
 }
 
-void AboutPanel::paint (juce::Graphics& g)
+void AboutPanel::paintDetails (juce::Graphics& g, juce::Rectangle<float> column)
 {
-    g.fillAll (juce::Colours::black.withAlpha (0.62f));
-    Style::drawCard (g, cardArea().toFloat());
-
-    auto area = cardArea().reduced (24).toFloat();
-
-    auto top = area.removeFromTop (40.0f);
+    auto top = column.removeFromTop (40.0f);
     drawLogoMark (g, top.removeFromLeft (34.0f).withSizeKeepingCentre (30.0f, 30.0f));
     top.removeFromLeft (10.0f);
 
@@ -87,20 +101,37 @@ void AboutPanel::paint (juce::Graphics& g)
     g.setColour (Style::text);
     g.drawText ("LufsMaxx", top, juce::Justification::centredLeft, false);
 
-    area.removeFromTop (12.0f);
+    column.removeFromTop (12.0f);
     g.setFont (lineFont);
     g.setColour (Style::textSoft);
-    g.drawText ("Mastering limiter", area.removeFromTop (18.0f), juce::Justification::centredLeft, false);
-    g.drawText ("Version " + juce::String (JucePlugin_VersionString), area.removeFromTop (18.0f),
+    g.drawText ("Mastering limiter", column.removeFromTop (18.0f), juce::Justification::centredLeft, false);
+    g.drawText ("Version " + juce::String (JucePlugin_VersionString), column.removeFromTop (18.0f),
                 juce::Justification::centredLeft, false);
 
-    area.removeFromTop (8.0f);
+    column.removeFromTop (8.0f);
     g.setFont (companyFont);
     g.setColour (Style::text);
-    g.drawText ("AnyMeans", area.removeFromTop (20.0f), juce::Justification::centredLeft, false);
+    g.drawText ("AnyMeans", column.removeFromTop (20.0f), juce::Justification::centredLeft, false);
+}
 
-    area.removeFromTop (14.0f);
-    ember::grooveH (g, area.getX(), area.getY(), area.getWidth());
+void AboutPanel::paint (juce::Graphics& g)
+{
+    g.fillAll (juce::Colours::black.withAlpha (0.62f));
+    Style::drawCard (g, cardArea().toFloat());
+
+    auto area = cardArea().reduced (cardPadding).toFloat();
+
+    if (isWide())
+    {
+        paintDetails (g, area.withWidth (168.0f));
+        ember::grooveH (g, area.getX(), area.getY() + 146.0f, area.getWidth());
+    }
+    else
+    {
+        paintDetails (g, area);
+        area.removeFromTop (detailsHeight + 14.0f);
+        ember::grooveH (g, area.getX(), area.getY(), area.getWidth());
+    }
 
     g.setFont (smallFont);
     g.setColour (Style::textDim);

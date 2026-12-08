@@ -1,11 +1,13 @@
 // Tests for the plug-in's plumbing around the engine: parameter defaults, descriptions, factory
-// and user presets, the saved state (auto reset, preset name, older states) and the meter bridge
-// (spectrum taps, reduction peaks, automatic loudness reset). Runs against the real processor.
+// and user presets, the saved state (auto reset, preset name, older states, the editor's view),
+// the editor's keys and views, and the meter bridge (spectrum taps, reduction peaks, automatic
+// loudness reset). Runs against the real processor.
 
 #include <cmath>
 #include <iostream>
 #include <map>
 #include <set>
+#include <vector>
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -13,8 +15,11 @@
 #include "LufsMaxxPresets.h"
 #include "MeterBridge.h"
 #include "Parameters.h"
+#include "PluginEditor.h"
+#include "activation/LicenceManager.h"
 #include "PluginProcessor.h"
 #include "presets/PresetManager.h"
+#include "ui/Panels.h"
 
 namespace
 {
@@ -533,6 +538,406 @@ void testState()
 }
 
 //==============================================================================
+void testEditorView()
+{
+    section ("editor view");
+    using View = LufsMaxxProcessor::EditorView;
+    using Layout = LufsMaxxProcessor::EditorLayout;
+    using Editor = LufsMaxxEditor;
+
+    // Saved and restored with the session, format 3.
+    {
+        LufsMaxxProcessor a;
+        expect (a.getEditorView() == View::full, "the full view by default");
+
+        a.setEditorLayout ({ View::compact, { 1170, 384 } });
+        const auto block = stateOf (a);
+        const auto xml = stateXml (block);
+        expect (xml != nullptr && xml->getStringAttribute ("editorView") == "compact"
+                && xml->getIntAttribute ("formatVersion") == 3
+                && LufsMaxxProcessor::stateFormatVersion == 3, "state holds the view, format 3");
+
+        LufsMaxxProcessor b;
+        b.setStateInformation (block.getData(), (int) block.getSize());
+        expect (b.getEditorLayout() == Layout { View::compact, { 1170, 384 } }, "compact view and size restored");
+
+        a.setEditorView (View::full);
+        const auto fullXml = stateXml (stateOf (a));
+        expect (fullXml != nullptr && fullXml->getStringAttribute ("editorView") == "full", "full view written too");
+    }
+
+    // View and size are one value: each setter keeps the other part, a replace only lands on
+    // what it expects.
+    {
+        LufsMaxxProcessor c;
+        const Layout first { View::compact, { 780, 256 } };
+        c.setEditorLayout (first);
+        expect (c.getEditorLayout() == first, "view and size stored together");
+
+        c.setEditorView (View::full);
+        expect (c.getEditorSize() == juce::Point<int> (780, 256), "setting the view keeps the size");
+        c.setEditorSize (0, 10);
+        expect (c.getEditorSize() == juce::Point<int> (780, 256), "an empty size is ignored");
+        c.setEditorView (View::compact);
+
+        const Layout larger { View::compact, { 1170, 384 } };
+        expect (c.replaceEditorLayout (first, larger) && c.getEditorLayout() == larger, "replaced while unchanged");
+        expect (! c.replaceEditorLayout (first, { View::full, { 1120, 720 } }) && c.getEditorLayout() == larger,
+                "not replaced after another write");
+    }
+
+    // Sessions from before the view existed, and values this build does not know, open in full.
+    for (const char* attributes : { "formatVersion=\"1\" editorWidth=\"1000\" editorHeight=\"600\"",
+                                    "formatVersion=\"2\" loudnessAutoReset=\"1\"",
+                                    "formatVersion=\"3\" editorView=\"sideways\"" })
+    {
+        const auto text = juce::String ("<LufsMaxxState ") + attributes
+                        + "><PARAM id=\"gain\" value=\"1\"/></LufsMaxxState>";
+        juce::MemoryBlock block;
+        juce::AudioProcessor::copyXmlToBinary (*juce::parseXML (text), block);
+
+        LufsMaxxProcessor p;
+        p.setEditorView (View::compact);
+        p.setStateInformation (block.getData(), (int) block.getSize());
+        expect (p.getEditorView() == View::full, juce::String ("opens in full: ") + attributes);
+    }
+
+    // A view without a size keeps the current size.
+    {
+        juce::MemoryBlock block;
+        juce::AudioProcessor::copyXmlToBinary (*juce::parseXML ("<LufsMaxxState formatVersion=\"3\" editorView=\"compact\"/>"), block);
+
+        LufsMaxxProcessor p;
+        p.setEditorSize (900, 500);
+        p.setStateInformation (block.getData(), (int) block.getSize());
+        expect (p.getEditorLayout() == Layout { View::compact, { 900, 500 } }, "a view without a size keeps the size");
+    }
+
+    // Data that is not ours leaves the view alone, like everything else.
+    {
+        LufsMaxxProcessor p;
+        p.setEditorView (View::compact);
+
+        const char junk[] = "not a LufsMaxx state";
+        p.setStateInformation (junk, (int) sizeof (junk));
+
+        juce::MemoryBlock other;
+        juce::AudioProcessor::copyXmlToBinary (*juce::parseXML ("<SomethingElse editorView=\"full\"/>"), other);
+        p.setStateInformation (other.getData(), (int) other.getSize());
+
+        expect (p.getEditorView() == View::compact, "foreign data leaves the view alone");
+    }
+
+    // Sizes: each view has its own shape; the zoom is kept within 75 to 200 %.
+    expect (Editor::sizeFor (View::full, 1.0) == juce::Point<int> (1120, 720)
+            && Editor::sizeFor (View::compact, 1.0) == juce::Point<int> (780, 256), "base sizes");
+    expect (Editor::sizeFor (View::compact, 1.5) == juce::Point<int> (1170, 384), "compact at 150 %");
+    expect (Editor::sizeFor (View::full, 1.5) == juce::Point<int> (1680, 1080), "full at 150 %");
+    expect (Editor::sizeFor (View::compact, 0.5) == juce::Point<int> (585, 192), "compact no smaller than 75 %");
+    expect (Editor::sizeFor (View::full, 3.0) == juce::Point<int> (2240, 1440), "full no larger than 200 %");
+
+    const auto zoom = Editor::zoomOf (View::compact, Editor::sizeFor (View::compact, 1.25));
+    expect (zoom.has_value() && Editor::sizeFor (View::full, *zoom) == juce::Point<int> (1400, 900),
+            "the same zoom in the other view");
+    expect (! Editor::zoomOf (View::compact, { 1120, 720 }).has_value()
+            && ! Editor::zoomOf (View::full, { 1170, 384 }).has_value()
+            && ! Editor::zoomOf (View::full, { 0, 0 }).has_value(), "a size of another shape gives no zoom");
+
+    // Fitting on the screen: a 1440 x 900 display leaves 800 under the host's frame, title and header.
+    const juce::Rectangle<int> laptop { 0, 0, 1440, 900 };
+    expect (Editor::hostChrome == 100, "100 pixels left for the host's window");
+    expect (near ((float) Editor::fitZoom (View::full, 1.0, laptop), 1.0f), "a zoom that fits is kept");
+    expect (Editor::sizeFor (View::full, Editor::fitZoom (View::full, 1.25, laptop)) == juce::Point<int> (1244, 800),
+            "a zoom that does not fit becomes the largest that does");
+    expect (near ((float) Editor::fitZoom (View::full, 1.5, { 0, 0, 800, 600 }), (float) Editor::minZoom),
+            "never below 75 %");
+    expect (near ((float) Editor::fitZoom (View::full, 2.0, {}), 2.0f), "no display known: no limit");
+
+    // Following the processor.
+    const Layout compact150 { View::compact, { 1170, 384 } };
+    const Layout full100 { View::full, { 1120, 720 } };
+
+    expect (Editor::isUpToDate (compact150, compact150, View::compact, false), "nothing to do when nothing changed");
+
+    // A session restored while the editor is open brings its view and zoom.
+    expect (! Editor::isUpToDate (compact150, full100, View::full, false), "a restore is noticed");
+    auto next = Editor::nextShown (compact150, false, 1.0, laptop);
+    expect (next.view == View::compact && near ((float) next.zoom, 1.5f), "a restore while open changes view and zoom");
+
+    // An overlay over compact: the full view, at the chosen zoom if it fits on the screen.
+    expect (! Editor::isUpToDate (compact150, compact150, View::compact, true), "an overlay needs the full view");
+    next = Editor::nextShown (compact150, true, 1.5, laptop);
+    expect (next.view == View::full && Editor::sizeFor (View::full, next.zoom) == juce::Point<int> (1244, 800),
+            "an overlay gets the full view, fitted to the screen");
+    next = Editor::nextShown (compact150, true, 1.5, {});
+    expect (next.view == View::full && near ((float) next.zoom, 1.5f), "an overlay keeps the zoom when it fits");
+
+    // While the overlay is up nothing flaps; when it goes, compact comes back at the chosen zoom.
+    expect (Editor::isUpToDate (compact150, compact150, View::full, true), "steady while the overlay is up");
+    expect (! Editor::isUpToDate (compact150, compact150, View::full, false), "the overlay gone is noticed");
+    next = Editor::nextShown (compact150, false, 1.1667, laptop);
+    expect (next.view == View::compact && near ((float) next.zoom, 1.5f), "back to compact at the chosen zoom");
+
+    // An older session's size (another shape) keeps the zoom in use, if the view fits on the screen at it.
+    next = Editor::nextShown ({ View::full, { 1000, 600 } }, false, 1.25, {});
+    expect (next.view == View::full && near ((float) next.zoom, 1.25f), "an old size keeps the zoom in use");
+    next = Editor::nextShown ({ View::full, { 1000, 600 } }, false, 1.25, laptop);
+    expect (next.view == View::full && Editor::sizeFor (View::full, next.zoom) == juce::Point<int> (1244, 800),
+            "an old size: the zoom in use, fitted to the screen");
+
+    // A state without a size (old, or saved before the editor was opened) restored while compact
+    // is open at 149 %: the full view comes back fitted to the screen, not at the compact zoom.
+    const juce::Rectangle<int> screen { 0, 0, 1600, 1000 };
+    next = Editor::nextShown ({ View::full, { 1160, 381 } }, false, 1.4875, screen);
+    expect (next.view == View::full && Editor::sizeFor (View::full, next.zoom).y <= screen.getHeight() - Editor::hostChrome,
+            "no size of its own: the full view fits on the screen");
+}
+
+//==============================================================================
+/** Every component of type T under `root`. */
+template <typename T>
+std::vector<T*> findAll (juce::Component& root)
+{
+    std::vector<T*> found;
+
+    for (auto* child : root.getChildren())
+    {
+        if (auto* match = dynamic_cast<T*> (child))
+            found.push_back (match);
+
+        for (auto* deeper : findAll<T> (*child))
+            found.push_back (deeper);
+    }
+
+    return found;
+}
+
+/** Lets the editor's timer run once, as the message loop would. */
+void tick()
+{
+    juce::Thread::sleep (40);   // longer than the timer's 25 ms
+    juce::Timer::callPendingTimersSynchronously();
+}
+
+/** Counts the change gestures of a parameter. */
+struct GestureCounter final : juce::AudioProcessorParameter::Listener
+{
+    int begins = 0, ends = 0;
+
+    void parameterValueChanged (int, float) override {}
+    void parameterGestureChanged (int, bool starting) override   { ++(starting ? begins : ends); }
+};
+
+/** The editor itself, built the way a host builds it, in both views. No display is needed: with
+    none, nothing is fitted to a screen (with one, the checks still hold). */
+void testEditor()
+{
+    section ("editor");
+    using View = LufsMaxxProcessor::EditorView;
+    using Layout = LufsMaxxProcessor::EditorLayout;
+    using Editor = LufsMaxxEditor;
+
+    LufsMaxxProcessor p;
+    p.licence.reset();   // as in a build without activation: no key-entry screen over the editor
+
+    // Every on/off key of both views flips its parameter when pressed, and back.
+    for (const auto view : { View::compact, View::full })
+    {
+        const juce::String name (view == View::compact ? "compact" : "full");
+        p.setEditorLayout ({ view, Editor::sizeFor (view, 1.0) });
+        Editor editor (p);
+
+        const auto toggles = findAll<ui::ParamToggle> (editor);
+        expect (toggles.size() == 9, name + ": nine on/off keys");
+
+        for (auto* toggle : toggles)
+        {
+            auto& parameter = toggle->getParameter();
+            const auto handler = static_cast<juce::Component&> (*toggle).createAccessibilityHandler();
+            const auto press = [&handler] { return handler != nullptr && handler->getActions().invoke (juce::AccessibilityActionType::toggle); };
+
+            const auto before = parameter.getValue() >= 0.5f;
+            const auto flipped = press() && (parameter.getValue() >= 0.5f) != before;
+            const auto back = press() && (parameter.getValue() >= 0.5f) == before;
+            expect (toggle->getClickingTogglesState() && flipped && back,
+                    name + ": " + parameter.getName (64) + " switches on a click and back");
+        }
+    }
+
+    // Compact: its own size and limits; an overlay shows the full view; when it goes, compact comes back.
+    {
+        p.setEditorLayout ({ View::compact, { 780, 256 } });
+        Editor editor (p);
+        auto* limits = editor.getConstrainer();
+
+        const auto isCompactAt100 = [&]
+        {
+            return editor.getWidth() == 780 && editor.getHeight() == 256
+                && limits->getMinimumWidth() == 585 && limits->getMaximumWidth() == 1560
+                && std::abs (limits->getFixedAspectRatio() - 780.0 / 256.0) < 1.0e-9;
+        };
+
+        expect (isCompactAt100(), "opens in the saved compact view, 75 to 200 % in its own shape");
+
+        auto extra = std::make_unique<juce::Component>();
+        auto* extraSeen = extra.get();
+        editor.setAboutExtra (std::move (extra));
+
+        editor.setOverlay (std::make_unique<juce::Component>());
+        expect (editor.getOverlay() != nullptr && Editor::zoomOf (View::full, { editor.getWidth(), editor.getHeight() }).has_value()
+                && std::abs (limits->getFixedAspectRatio() - 1120.0 / 720.0) < 1.0e-9, "an overlay shows the full view");
+        expect (p.getEditorLayout() == Layout { View::compact, { 780, 256 } }, "the overlay leaves the chosen view and size alone");
+        expect (editor.isParentOf (extraSeen), "the About section goes along to the full view");
+
+        editor.setOverlay (nullptr);
+        expect (editor.getOverlay() == nullptr && isCompactAt100(), "the overlay gone: compact at its zoom again");
+        expect (editor.isParentOf (extraSeen), "and the About section with it");
+
+        // The view key: to full and back, at the same zoom, saved with the session.
+        const auto viewKey = [&editor] (const juce::String& title) -> ui::IconKey*
+        {
+            for (auto* key : findAll<ui::IconKey> (editor))
+                if (key->getTitle() == title)
+                    return key;
+
+            return nullptr;
+        };
+
+        if (auto* toFull = viewKey ("Full view"); toFull != nullptr && toFull->onClick != nullptr)
+            toFull->onClick();
+
+        expect (p.getEditorView() == View::full && Editor::zoomOf (View::full, { editor.getWidth(), editor.getHeight() }).has_value(),
+                "the view key switches to the full view");
+
+        if (auto* toCompact = viewKey ("Compact view"); toCompact != nullptr && toCompact->onClick != nullptr)
+            toCompact->onClick();
+
+        expect (p.getEditorLayout() == Layout { View::compact, { 780, 256 } } && isCompactAt100(),
+                "and back to compact at the zoom it had");
+    }
+
+    // Sessions restored while the editor is open, through the real path: setStateInformation,
+    // then the editor's timer (rebuild, limits, setSize).
+    const auto stateFor = [&p] (const Layout& layout)
+    {
+        p.setEditorLayout (layout);
+        return stateOf (p);
+    };
+
+    const auto restore = [&p] (const juce::MemoryBlock& block)
+    {
+        p.setStateInformation (block.getData(), (int) block.getSize());
+    };
+
+    const auto fromXml = [] (const char* text)
+    {
+        juce::MemoryBlock block;
+        juce::AudioProcessor::copyXmlToBinary (*juce::parseXML (text), block);
+        return block;
+    };
+
+    const auto sizeOf = [] (const Editor& editor) { return juce::Point<int> (editor.getWidth(), editor.getHeight()); };
+
+    const auto full125 = stateFor ({ View::full, { 1400, 900 } });
+    const auto compact150 = stateFor ({ View::compact, { 1170, 384 } });
+
+    {
+        Editor editor (p);
+        expect (sizeOf (editor) == juce::Point<int> (1170, 384), "restore: opens in compact at 150 %");
+
+        restore (full125);
+        tick();
+        tick();
+        expect (sizeOf (editor) == juce::Point<int> (1400, 900) && p.getEditorLayout() == Layout { View::full, { 1400, 900 } },
+                "a full 125 % session restored while open: the full view at 125 %");
+
+        restore (compact150);
+        tick();
+        expect (sizeOf (editor) == juce::Point<int> (1170, 384), "and a compact one: compact at 150 %");
+
+        // A session from before the view existed opens in the full view, at its own size.
+        restore (fromXml ("<LufsMaxxState formatVersion=\"2\" editorWidth=\"1120\" editorHeight=\"720\"/>"));
+        tick();
+        expect (p.getEditorView() == View::full && sizeOf (editor) == juce::Point<int> (1120, 720),
+                "an old session restored while open: the full view");
+
+        // One without a size: the full view, in its own shape (fitted to the screen when there is one).
+        restore (compact150);
+        tick();
+        restore (fromXml ("<LufsMaxxState formatVersion=\"2\"/>"));
+        tick();
+        expect (p.getEditorView() == View::full && Editor::zoomOf (View::full, sizeOf (editor)).has_value()
+                && p.getEditorLayout().size == sizeOf (editor), "an old session without a size: the full view, its size stored");
+
+        // A prompt is open: a restore that changes the view waits for it, so it is not dropped unanswered.
+        restore (compact150);
+        tick();
+        auto prompts = findAll<ui::PromptPanel> (editor);
+        expect (prompts.size() == 1, "one prompt panel");
+
+        if (prompts.size() == 1)
+        {
+            prompts.front()->showMessage ("Test", "A prompt over the compact view");
+            restore (full125);
+            tick();
+            expect (sizeOf (editor) == juce::Point<int> (1170, 384) && prompts.front()->isVisible(),
+                    "a restore that changes the view waits while a prompt is open");
+
+            prompts.front()->setVisible (false);
+            tick();
+            expect (sizeOf (editor) == juce::Point<int> (1400, 900), "and follows when it closes");
+        }
+    }
+
+    // An overlay is up: a compact session restored under it keeps the full view and the chosen layout.
+    {
+        p.setEditorLayout ({ View::compact, { 780, 256 } });
+        Editor editor (p);
+        editor.setOverlay (std::make_unique<juce::Component>());
+
+        restore (compact150);
+        tick();
+        expect (editor.getOverlay() != nullptr && Editor::zoomOf (View::full, sizeOf (editor)).has_value(),
+                "a compact session restored under an overlay: still the full view");
+        expect (p.getEditorLayout() == Layout { View::compact, { 1170, 384 } }, "the processor keeps the restored layout");
+
+        editor.setOverlay (nullptr);
+        expect (sizeOf (editor) == juce::Point<int> (1170, 384), "the overlay gone: compact at the restored 150 %");
+    }
+
+    // A drag cut by a view switch: the slider being dragged closes its gesture, so the host does not wait for its end.
+    {
+        p.setEditorLayout ({ View::compact, { 780, 256 } });
+        GestureCounter counter;
+        auto& gain = param (p, params::id::gain);
+        gain.addListener (&counter);
+
+        {
+            Editor editor (p);
+            ui::ParamSlider* slider = nullptr;
+
+            for (auto* s : findAll<ui::ParamSlider> (editor))
+                if (&s->getParameter() == &gain)
+                    slider = s;
+
+            expect (slider != nullptr, "the Gain knob is there");
+
+            if (slider != nullptr)
+            {
+                gain.beginChangeGesture();   // what the attachment does when a drag starts
+                slider->startedDragging();
+                restore (full125);
+                tick();   // the switch: the compact Content is retired
+                tick();   // and deleted
+            }
+        }
+
+        gain.removeListener (&counter);
+        expect (counter.begins == 1 && counter.ends == 1, "a drag cut by a view switch ends its gesture");
+    }
+}
+
+//==============================================================================
 void testMeterBridge()
 {
     section ("meter bridge");
@@ -688,6 +1093,8 @@ int main()
     testFactoryPresets();
     testUserPresets();
     testState();
+    testEditorView();
+    testEditor();
     testMeterBridge();
     testAutoReset();
 

@@ -229,6 +229,14 @@ std::unique_ptr<DemoFeeder> DemoFeeder::createIfRequested ([[maybe_unused]] juce
             if (argument.startsWith ("--demo-preset="))
                 processor.setCurrentProgram (argument.fromFirstOccurrenceOf ("=", false, false).getIntValue());
 
+        // "--demo-view=compact" (or "=full") opens the editor in that view.
+        for (const auto& argument : juce::JUCEApplicationBase::getCommandLineParameterArray())
+            if (argument.startsWith ("--demo-view="))
+                if (auto* lufsmaxx = dynamic_cast<LufsMaxxProcessor*> (&processor))
+                    lufsmaxx->setEditorView (argument.fromFirstOccurrenceOf ("=", false, false) == "compact"
+                                                 ? LufsMaxxProcessor::EditorView::compact
+                                                 : LufsMaxxProcessor::EditorView::full);
+
         return std::make_unique<Feeder> (processor);
     }
    #endif

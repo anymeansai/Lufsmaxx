@@ -20,7 +20,9 @@ namespace ui
 class DemoFeeder
 {
 public:
-    /** A running demo if this is the Standalone app and "--demo" was given; otherwise nullptr. */
+    /** A running demo if this is the Standalone app and "--demo" was given; otherwise nullptr.
+        With it, "--demo-preset=N" starts on factory preset N and "--demo-view=compact" (or
+        "=full") opens the editor in that view; the editor calls this before it builds its view. */
     static std::unique_ptr<DemoFeeder> createIfRequested (juce::AudioProcessor& processor);
 
     virtual ~DemoFeeder() = default;

@@ -220,7 +220,7 @@ void lcd (juce::Graphics&, juce::Rectangle<float> bounds, float radius = 6.0f);
 //==============================================================================
 // Icons, stroked in the current colour on a 24-unit grid scaled to `area`.
 
-enum class Icon { previous, next, down, save, about, power, reset, expand, close };
+enum class Icon { previous, next, down, save, about, power, reset, expand, collapse, close };
 
 void icon (juce::Graphics&, Icon, juce::Rectangle<float> area, float strokeWidth = 1.8f);
 

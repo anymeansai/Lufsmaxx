@@ -84,6 +84,25 @@ namespace
 
     const juce::Colour bezelBlack { 0xff020203 };
 
+    /** An unlit segment or bar on a screen: the meter strip's ladder and the compact band bars. */
+    const juce::Colour unlit { 0xff15181e };
+
+    /** A band's reduction as the screens show it: rises at once, falls at 18 dB/s. True if it moved
+        enough to repaint. */
+    bool followReduction (float& shown, juce::String& text, float targetDb, float secondsElapsed)
+    {
+        const auto next = fallTowards (shown, targetDb, 18.0f, secondsElapsed);
+
+        if (std::abs (next - shown) > 0.04f || (next <= 0.0f && shown > 0.0f))
+        {
+            shown = next;
+            text = number (-next);
+            return true;
+        }
+
+        return false;
+    }
+
     //==============================================================================
     // Main screen geometry, in the screen's own coordinates.
     constexpr float plotX = 52.0f, plotRight = 600.0f, plotWidth = plotRight - plotX;
@@ -123,22 +142,84 @@ namespace
     const char* const bandNames[] = { "LOW", "LOW MID", "HIGH MID", "HIGH" };
 
     //==============================================================================
-    // Meter strip geometry.
-    constexpr float ladderX = 28.0f, ladderWidth = 22.0f;
-    constexpr float barX[] = { 64.0f, 73.0f, 101.0f, 110.0f };
-    constexpr float barWidth = 6.0f;
-    constexpr float rows = (float) (MeterStrip::rowBottom - MeterStrip::rowTop);
+    // Compact screens (LoudnessScreen, BandMeters): the band rows' baselines.
+    constexpr float bandRowBaseline[] = { 45.0f, 59.0f, 73.0f, 87.0f };
 
-    juce::ColourGradient meterFill()
+    // LoudnessScreen: its text and its keys share one left and one right edge (Auto Reset starts
+    // on the left one, Reset ends on the right one).
+    constexpr float loudnessLeft = 8.0f, loudnessRight = 112.0f;
+    constexpr float lufsGap = 4.0f;       // from the Integrated number to LUFS
+    constexpr float readoutGap = 2.0f;    // from S, M or TP to its value
+    const char* const readoutLetters[] = { "S", "M", "TP" };
+
+    //==============================================================================
+    /** The level meters' fill, from the bottom row (dark) to the 0 dB row (pale yellow). */
+    juce::ColourGradient meterFill (float rowTop, float rowBottom)
     {
-        juce::ColourGradient fill (juce::Colour (0xff3d1466), 0.0f, (float) MeterStrip::rowBottom,
-                                   juce::Colour (0xfffce7a0), 0.0f, (float) MeterStrip::rowTop, false);
+        juce::ColourGradient fill (juce::Colour (0xff3d1466), 0.0f, rowBottom,
+                                   juce::Colour (0xfffce7a0), 0.0f, rowTop, false);
         fill.addColour (0.30, juce::Colour (0xff8f2a86));
         fill.addColour (0.52, juce::Colour (0xffb83a6e));
         fill.addColour (0.74, juce::Colour (0xffe8664a));
         fill.addColour (0.90, juce::Colour (0xfff9a13a));
         return fill;
     }
+}
+
+//==============================================================================
+void LoudnessReadings::start (const MeterBridge& bridge)
+{
+    resetsSeen = bridge.loudnessResetCount();
+    update (bridge, 0.0f);
+}
+
+bool LoudnessReadings::update (const MeterBridge& bridge, float secondsElapsed)
+{
+    const auto loudness = bridge.readLoudness();
+
+    auto refresh = [] (Readout& readout, float value, bool showPlus)
+    {
+        const auto silent = value <= MeterBridge::silenceLufs + 0.5f;
+        const auto rounded = silent ? MeterBridge::silenceLufs : std::round (value * 10.0f) / 10.0f;
+
+        if (juce::exactlyEqual (rounded, readout.value) && readout.text.isNotEmpty())
+            return false;
+
+        readout.value = rounded;
+        readout.text = silent ? ember::withMinus ("--") : number (rounded, showPlus);
+        return true;
+    };
+
+    bool changed = refresh (integrated, loudness.integratedLufs, false);
+    changed = refresh (shortTerm, loudness.shortTermLufs, false) || changed;
+    changed = refresh (momentary, loudness.momentaryLufs, false) || changed;
+    changed = refresh (truePeak, loudness.maxTruePeakDb, true) || changed;
+
+    if (const auto resets = bridge.loudnessResetCount(); resets != resetsSeen)
+    {
+        resetsSeen = resets;
+        resetGlow = 1.0f;
+    }
+
+    if (resetGlow > 0.0f)
+    {
+        resetGlow = juce::jmax (0.0f, resetGlow - secondsElapsed / 0.6f);
+        changed = true;
+    }
+
+    return changed;
+}
+
+bool LoudnessReadings::truePeakIsOver (bool truePeakOn, float ceilingDb) const noexcept
+{
+    return truePeak.value > MeterBridge::silenceLufs + 1.0f
+        && truePeak.value > (truePeakOn ? ceilingDb : 0.0f) + 0.05f;
+}
+
+juce::String LoudnessReadings::describe() const
+{
+    return "Integrated " + integrated.text + " LUFS, short-term " + shortTerm.text + " LUFS, momentary "
+         + momentary.text + " LUFS, true peak max " + truePeak.text + " dBTP";
 }
 
 //==============================================================================
@@ -210,8 +291,7 @@ MainScreen::MainScreen (MeterBridge& b)
     peakLabelsKey.onClick = [this] { repaint (historyRegion); };
 
     readPosition = bridge.historyPosition (shownPoints());
-    resetsSeen = bridge.loudnessResetCount();
-    refreshLoudness();
+    readings.start (bridge);
 }
 
 MainScreen::~MainScreen() = default;
@@ -256,31 +336,16 @@ void MainScreen::setAutoReset (bool isOn)
     autoResetKey.setToggleState (isOn, juce::dontSendNotification);
 }
 
-//==============================================================================
-bool MainScreen::refreshLoudness()
+void MainScreen::setPeakLabels (bool show)
 {
-    const auto loudness = bridge.readLoudness();
-
-    auto refresh = [] (Readout& readout, float value, bool showPlus)
+    if (show != peakLabelsKey.getToggleState())
     {
-        const auto silent = value <= MeterBridge::silenceLufs + 0.5f;
-        const auto rounded = silent ? MeterBridge::silenceLufs : std::round (value * 10.0f) / 10.0f;
-
-        if (juce::exactlyEqual (rounded, readout.value) && readout.text.isNotEmpty())
-            return false;
-
-        readout.value = rounded;
-        readout.text = silent ? ember::withMinus ("--") : number (rounded, showPlus);
-        return true;
-    };
-
-    bool changed = refresh (integrated, loudness.integratedLufs, false);
-    changed = refresh (shortTerm, loudness.shortTermLufs, false) || changed;
-    changed = refresh (momentary, loudness.momentaryLufs, false) || changed;
-    changed = refresh (truePeak, loudness.maxTruePeakDb, true) || changed;
-    return changed;
+        peakLabelsKey.setToggleState (show, juce::dontSendNotification);
+        repaint (historyRegion);
+    }
 }
 
+//==============================================================================
 const MeterBridge::HistoryPoint& MainScreen::pointAt (std::uint64_t index) const noexcept
 {
     return ring[(size_t) (index % (std::uint64_t) capacity)];
@@ -468,19 +533,7 @@ bool MainScreen::refreshSpectrum (float secondsElapsed)
 void MainScreen::update (const lufsmaxx::MeterFrame* frame, float secondsElapsed)
 {
     // Loudness.
-    bool headChanged = refreshLoudness();
-
-    if (const auto resets = bridge.loudnessResetCount(); resets != resetsSeen)
-    {
-        resetsSeen = resets;
-        resetGlow = 1.0f;
-    }
-
-    if (resetGlow > 0.0f)
-    {
-        resetGlow = juce::jmax (0.0f, resetGlow - secondsElapsed / 0.6f);
-        headChanged = true;
-    }
+    bool headChanged = readings.update (bridge, secondsElapsed);
 
     if (headChanged)
         repaint (headRegion);
@@ -523,14 +576,7 @@ void MainScreen::update (const lufsmaxx::MeterFrame* frame, float secondsElapsed
     for (size_t band = 0; band < bandShown.size(); ++band)
     {
         const auto target = frame != nullptr ? juce::jlimit (0.0f, 24.0f, frame->bandReductionDb[band]) : 0.0f;
-        const auto next = fallTowards (bandShown[band], target, 18.0f, secondsElapsed);
-
-        if (std::abs (next - bandShown[band]) > 0.04f || (next <= 0.0f && bandShown[band] > 0.0f))
-        {
-            bandShown[band] = next;
-            bandText[band] = number (-next);
-            bandsChanged = true;
-        }
+        bandsChanged = followReduction (bandShown[band], bandText[band], target, secondsElapsed) || bandsChanged;
     }
 
     if (bandsChanged)
@@ -571,8 +617,7 @@ juce::String MainScreen::getTooltip()
 
 juce::String MainScreen::readingText() const
 {
-    return "Integrated " + integrated.text + " LUFS, short-term " + shortTerm.text + " LUFS, momentary "
-         + momentary.text + " LUFS, true peak max " + truePeak.text + " dBTP. Band reduction: low " + bandText[0]
+    return readings.describe() + ". Band reduction: low " + bandText[0]
          + ", low mid " + bandText[1] + ", high mid " + bandText[2] + ", high " + bandText[3] + " dB";
 }
 
@@ -653,28 +698,27 @@ void MainScreen::paintStatic (juce::Graphics& g)
 
 void MainScreen::paintLoudness (juce::Graphics& g)
 {
-    const auto halo = col::glow.withAlpha (0.5f + 0.4f * resetGlow);
+    const auto halo = col::glow.withAlpha (0.5f + 0.4f * readings.resetGlow);
 
-    ember::glowText (g, bigFont, integrated.text, 140.0f, headBaseline, Align::right, col::screenInk, halo, 10);
+    ember::glowText (g, bigFont, readings.integrated.text, 140.0f, headBaseline, Align::right, col::screenInk, halo, 10);
 
-    const Readout* const readouts[] = { &shortTerm, &momentary, &truePeak };
+    const LoudnessReadings::Readout* const readouts[] = { &readings.shortTerm, &readings.momentary, &readings.truePeak };
 
     for (int i = 0; i < 3; ++i)
     {
         // True Peak Max turns to the alert colour when it is over what was asked for: the
         // ceiling while True Peak limiting is on, full scale while it is off.
-        const auto isOver = i == 2 && truePeak.value > MeterBridge::silenceLufs + 1.0f
-                            && truePeak.value > (truePeakOn ? ceilingDb : 0.0f) + 0.05f;
+        const auto isOver = i == 2 && readings.truePeakIsOver (truePeakOn, ceilingDb);
 
         ember::glowText (g, valueFont, readouts[i]->text, 267.0f + 100.0f * (float) i, headBaseline, Align::right,
                          isOver ? col::alert : col::screenInk, (isOver ? col::alert : col::glow).withAlpha (0.5f), 5);
     }
 
-    if (resetGlow > 0.0f)
+    if (readings.resetGlow > 0.0f)
     {
         // A reset shows: the head's lower edge lights up and fades.
         g.setGradientFill (juce::ColourGradient (col::glow.withAlpha (0.0f), 0.0f, 58.0f,
-                                                 col::glow.withAlpha (0.22f * resetGlow), 0.0f, 76.0f, false));
+                                                 col::glow.withAlpha (0.22f * readings.resetGlow), 0.0f, 76.0f, false));
         g.fillRect (12.0f, 58.0f, 496.0f, 18.0f);
     }
 }
@@ -994,11 +1038,300 @@ void MainScreen::paintOverChildren (juce::Graphics& g)
 }
 
 //==============================================================================
-MeterStrip::MeterStrip()
-    : reductionText ("0.0"),
-      scaleFont (ember::mono (8.0f)),
-      labelFont (ember::label (8.0f, Weight::semibold, 0.18f)),
-      valueFont (ember::mono (12.0f, Weight::medium))
+LoudnessScreen::LoudnessScreen (MeterBridge& b)
+    : bridge (b),
+      captionFont (ember::label (7.0f, Weight::semibold, 0.18f)),
+      unitFont (ember::label (7.0f, Weight::semibold, 0.12f)),
+      bigFont (ember::mono (26.0f, Weight::light, -0.04f)),
+      valueFont (ember::mono (7.5f))
+{
+    setTitle ("Loudness");
+    setDescription ("Integrated, short-term and momentary loudness, and True Peak Max");
+    setOpaque (true);
+
+    for (auto* key : { &autoResetKey, &resetKey })
+        addAndMakeVisible (key);
+
+    // On the editor's row of keys under the top band (DC Filter, Gain Match, Style: y 124 to 140),
+    // from loudnessLeft to loudnessRight.
+    autoResetKey.setBounds (8, 80, 76, 14);
+    resetKey.setBounds (88, 80, 24, 14);
+
+    // Integrated: LUFS ends on the right edge, the number ends lufsGap before it. (Text is placed
+    // by its advance, which includes the letter space after the last letter: that space is left out.)
+    const auto inkWidth = [] (const juce::Font& font, const juce::String& text)
+    {
+        return ember::textWidth (font, text) - font.getExtraKerningFactor() * font.getHeight();
+    };
+
+    lufsX = loudnessRight - inkWidth (unitFont, "LUFS");
+    bigRight = lufsX - lufsGap;
+
+    // S, M and TP: each value readoutGap after its letter. S starts on the left edge; TP is placed
+    // so that a value of four characters (DM Mono: all digits one width), the usual "+0.3" or
+    // "-1.0", ends on the right edge; M sits where the two spaces between the three are equal.
+    const auto usual = ember::textWidth (valueFont, ember::withMinus ("-0.0"));
+    std::array<float, 3> group {};
+
+    for (size_t i = 0; i < group.size(); ++i)
+        group[i] = ember::textWidth (unitFont, readoutLetters[i]) + readoutGap + usual;
+
+    const auto space = (loudnessRight - loudnessLeft - group[0] - group[1] - group[2]) * 0.5f;
+    letterX = { loudnessLeft, loudnessLeft + group[0] + space, loudnessRight - group[2] };
+
+    for (size_t i = 0; i < letterX.size(); ++i)
+        readoutX[i] = letterX[i] + ember::textWidth (unitFont, readoutLetters[i]) + readoutGap;
+
+    zoneX = { letterX[1] - space * 0.5f, letterX[2] - space * 0.5f };
+
+    autoResetKey.setClickingTogglesState (true);
+    autoResetKey.setTooltip (descriptions::tooltip (descriptions::key::loudnessAutoReset));
+    autoResetKey.onClick = [this]
+    {
+        if (onAutoReset != nullptr)
+            onAutoReset (autoResetKey.getToggleState());
+    };
+
+    resetKey.setTooltip (descriptions::tooltip (descriptions::key::loudnessReset));
+    resetKey.onClick = [this]
+    {
+        if (onReset != nullptr)
+            onReset();
+    };
+
+    readings.start (bridge);
+}
+
+void LoudnessScreen::update (float secondsElapsed)
+{
+    if (readings.update (bridge, secondsElapsed))
+        repaint();
+}
+
+void LoudnessScreen::setCeilingDb (float newCeilingDb)
+{
+    if (std::abs (newCeilingDb - ceilingDb) <= 0.005f)
+        return;
+
+    const auto wasOver = readings.truePeakIsOver (truePeakOn, ceilingDb);
+    ceilingDb = newCeilingDb;
+
+    if (readings.truePeakIsOver (truePeakOn, ceilingDb) != wasOver)
+        repaint();
+}
+
+void LoudnessScreen::setTruePeakOn (bool isOn)
+{
+    if (truePeakOn != isOn)
+    {
+        truePeakOn = isOn;
+        repaint();
+    }
+}
+
+void LoudnessScreen::setAutoReset (bool isOn)
+{
+    autoResetKey.setToggleState (isOn, juce::dontSendNotification);
+}
+
+juce::String LoudnessScreen::getTooltip()
+{
+    const auto mouse = getMouseXYRelative();
+    namespace key = descriptions::key;
+
+    if (mouse.y < 52)
+        return descriptions::tooltip (key::meterIntegrated);
+
+    if (mouse.y < 70)
+        return descriptions::tooltip ((float) mouse.x < zoneX[0] ? key::meterShortTerm
+                                      : (float) mouse.x < zoneX[1] ? key::meterMomentary
+                                                                   : key::meterTruePeak);
+
+    return {};
+}
+
+std::unique_ptr<juce::AccessibilityHandler> LoudnessScreen::createAccessibilityHandler()
+{
+    return std::make_unique<ReadoutHandler> (*this, [this] { return readings.describe(); });
+}
+
+void LoudnessScreen::paintStatic (juce::Graphics& g)
+{
+    g.fillAll (bezelBlack);
+    ember::glass (g, juce::Rectangle<float> ((float) width, (float) height));
+
+    // INTEGRATED sits on the caption row the compact view's top band shares (LIMITER, MULTIBAND).
+    g.setColour (col::screenSoft);
+    ember::text (g, captionFont, "INTEGRATED", loudnessLeft, 12.0f);
+    ember::text (g, unitFont, "LUFS", lufsX, 47.0f);
+
+    // Short-term, momentary, true peak max: the letters (the values are drawn in paint()).
+    for (size_t i = 0; i < letterX.size(); ++i)
+        ember::text (g, unitFont, readoutLetters[i], letterX[i], 64.0f);
+}
+
+void LoudnessScreen::paint (juce::Graphics& g)
+{
+    if (const auto scale = imageScaleFor (g); ! juce::approximatelyEqual (scale, imageScale) || ! background.isValid())
+    {
+        imageScale = scale;
+        background = render (width, height, scale, [this] (juce::Graphics& ig) { paintStatic (ig); });
+        overlay = ember::glassOverlay (width, height, scale);
+    }
+
+    ember::drawScaled (g, background, getLocalBounds().toFloat());
+
+    ember::glowText (g, bigFont, readings.integrated.text, bigRight, 47.0f, Align::right, col::screenInk,
+                     col::glow.withAlpha (0.5f + 0.4f * readings.resetGlow), 6);
+
+    const LoudnessReadings::Readout* const readouts[] = { &readings.shortTerm, &readings.momentary, &readings.truePeak };
+
+    for (size_t i = 0; i < readoutX.size(); ++i)
+    {
+        const auto isOver = i == 2 && readings.truePeakIsOver (truePeakOn, ceilingDb);
+
+        ember::glowText (g, valueFont, readouts[i]->text, readoutX[i], 64.0f, Align::left,
+                         isOver ? col::alert : col::screenInk, (isOver ? col::alert : col::glow).withAlpha (0.5f), 2);
+    }
+
+    if (readings.resetGlow > 0.0f)
+    {
+        // A reset shows: the area under Integrated lights up and fades.
+        g.setGradientFill (juce::ColourGradient (col::glow.withAlpha (0.0f), 0.0f, 34.0f,
+                                                 col::glow.withAlpha (0.22f * readings.resetGlow), 0.0f, 52.0f, false));
+        g.fillRect (4.0f, 34.0f, 112.0f, 18.0f);
+    }
+}
+
+void LoudnessScreen::paintOverChildren (juce::Graphics& g)
+{
+    ember::drawScaled (g, overlay, getLocalBounds().toFloat());
+}
+
+//==============================================================================
+BandMeters::BandMeters()
+    : titleFont (ember::label (8.0f, Weight::semibold, 0.15f)),
+      scaleFont (ember::mono (7.0f)),
+      unitFont (ember::label (7.0f, Weight::semibold, 0.08f)),
+      nameFont (ember::label (7.0f, Weight::semibold, 0.12f)),
+      valueFont (ember::mono (8.0f, Weight::medium))
+{
+    setTitle ("Multiband");
+    setDescription ("Gain reduction of each of the four bands");
+    setOpaque (true);
+
+    for (auto& t : text)
+        t = "0.0";
+}
+
+void BandMeters::update (const lufsmaxx::MeterFrame* frame, float secondsElapsed)
+{
+    bool changed = false;
+
+    for (size_t band = 0; band < shown.size(); ++band)
+    {
+        const auto target = frame != nullptr ? juce::jlimit (0.0f, 24.0f, frame->bandReductionDb[band]) : 0.0f;
+        changed = followReduction (shown[band], text[band], target, secondsElapsed) || changed;
+    }
+
+    if (changed)
+        repaint();
+}
+
+juce::String BandMeters::getTooltip()
+{
+    const auto y = getMouseXYRelative().y;
+
+    if (y < 36)
+        return {};
+
+    return descriptions::tooltip (descriptions::bandMeterKey (juce::jlimit (0, 3, (y - 36) / 14)));
+}
+
+std::unique_ptr<juce::AccessibilityHandler> BandMeters::createAccessibilityHandler()
+{
+    return std::make_unique<ReadoutHandler> (*this, [this]
+    {
+        return "Band reduction: low " + text[0] + ", low mid " + text[1] + ", high mid " + text[2] + ", high " + text[3] + " dB";
+    });
+}
+
+void BandMeters::paintStatic (juce::Graphics& g)
+{
+    g.fillAll (bezelBlack);
+    ember::glass (g, juce::Rectangle<float> ((float) width, (float) height));
+
+    // MULTIBAND sits on the caption row the compact view's top band shares (LIMITER, INTEGRATED).
+    ember::glowText (g, titleFont, "MULTIBAND", 8.0f, 12.0f, Align::left, col::screenInk, col::glow.withAlpha (0.45f), 3);
+
+    // The bars' scale, at the meter strip's scale size.
+    g.setColour (col::screenFaint);
+    ember::text (g, scaleFont, "0", 48.0f, 29.0f);
+    ember::text (g, scaleFont, ember::withMinus ("-12"), 82.0f, 29.0f, Align::right);
+    ember::text (g, unitFont, "dB", 112.0f, 29.0f, Align::right);
+
+    g.setColour (col::screenSoft);
+
+    for (int band = 0; band < lufsmaxx::kNumBands; ++band)
+        ember::text (g, nameFont, bandNames[band], 8.0f, bandRowBaseline[band]);
+}
+
+void BandMeters::paint (juce::Graphics& g)
+{
+    if (const auto scale = imageScaleFor (g); ! juce::approximatelyEqual (scale, imageScale) || ! background.isValid())
+    {
+        imageScale = scale;
+        background = render (width, height, scale, [this] (juce::Graphics& ig) { paintStatic (ig); });
+        overlay = ember::glassOverlay (width, height, scale);
+    }
+
+    const auto bounds = getLocalBounds().toFloat();
+    ember::drawScaled (g, background, bounds);
+
+    for (size_t band = 0; band < shown.size(); ++band)
+    {
+        const auto baseline = bandRowBaseline[band];
+        const auto bar = juce::Rectangle<float> (48.0f, baseline - 5.0f, 34.0f, 5.0f);
+        const auto proportion = juce::jlimit (0.0f, 1.0f, shown[band] / MeterStrip::reductionRangeDb);
+
+        // The empty track in the strip's unlit colour: a chassis well would vanish on the glass.
+        g.setColour (unlit);
+        g.fillRoundedRectangle (bar, 1.5f);
+
+        if (bar.getWidth() * proportion >= 0.5f)
+        {
+            // More reduction reaches brighter colours, as on the strip's ladder.
+            const auto lit = bar.withWidth (juce::jmax (bar.getHeight(), bar.getWidth() * proportion));
+
+            g.setColour (col::glow.withAlpha (0.16f));
+            g.fillRoundedRectangle (lit.expanded (2.0f), 3.0f);
+            g.setGradientFill (juce::ColourGradient (ember::heat (0.45f), bar.getX(), 0.0f, ember::heat (1.0f), bar.getRight(), 0.0f, false));
+            g.fillRoundedRectangle (lit, 1.5f);
+        }
+
+        ember::glowText (g, valueFont, text[band], 112.0f, baseline, Align::right, col::screenInk, col::glow.withAlpha (0.4f), 3);
+    }
+
+    ember::drawScaled (g, overlay, bounds);
+}
+
+//==============================================================================
+const MeterStrip::Layout MeterStrip::fullLayout {
+    124, 552, 36, 500, 28.0f, 22.0f, 48, 2.6f, { 64.0f, 73.0f, 101.0f, 110.0f }, 6.0f,
+    24.0f, 90.0f, 8.0f, 8.0f, 12.0f, 522.0f, 540.0f, { 39.0f, 71.5f, 108.5f },
+    { 71.5f, 26.0f }, { 101.0f, 19.0f, 15.0f, 5.0f }, 56, 94 };
+
+const MeterStrip::Layout MeterStrip::compactLayout {
+    104, 174, 20, 140, 24.0f, 18.0f, 12, 2.6f, { 52.0f, 59.0f, 84.0f, 91.0f }, 5.0f,
+    20.0f, 74.0f, 7.0f, 7.0f, 8.5f, 154.0f, 166.0f, { 33.0f, 58.0f, 90.0f },
+    { 58.0f, 13.0f }, { 84.0f, 7.0f, 12.0f, 4.0f }, 47, 74 };
+
+MeterStrip::MeterStrip (const Layout& layoutIn)
+    : layout (layoutIn),
+      reductionText ("0.0"),
+      scaleFont (ember::mono (layoutIn.scaleSize)),
+      labelFont (ember::label (layoutIn.labelSize, Weight::semibold, 0.18f)),
+      valueFont (ember::mono (layoutIn.valueSize, Weight::medium))
 {
     setTitle ("Meters");
     setDescription ("Gain reduction, input and output peak levels. Click to clear the peak holds");
@@ -1009,6 +1342,7 @@ void MeterStrip::update (const lufsmaxx::MeterFrame* frame, int numChannels, flo
 {
     channels = juce::jlimit (1, 2, numChannels);
     bool changed = false;
+    const auto rows = (float) (layout.rowBottom - layout.rowTop);
     const auto unitsPerDb = rows / levelRangeDb;
     const auto floorDb = -levelRangeDb - 1.0f;
 
@@ -1059,8 +1393,8 @@ void MeterStrip::update (const lufsmaxx::MeterFrame* frame, int numChannels, flo
     {
         reductionShown = reduction;
 
-        const auto lit = juce::jlimit (0, reductionSegments,
-                                       juce::roundToInt (reductionShown / reductionRangeDb * (float) reductionSegments));
+        const auto lit = juce::jlimit (0, layout.segments,
+                                       juce::roundToInt (reductionShown / reductionRangeDb * (float) layout.segments));
         const auto text = number (-reductionShown);
 
         if (lit != reductionLit || text != reductionText)
@@ -1073,6 +1407,14 @@ void MeterStrip::update (const lufsmaxx::MeterFrame* frame, int numChannels, flo
 
     if (changed)
         repaint();
+}
+
+void MeterStrip::setSticky (Sticky sticky)
+{
+    inOverDb = sticky.inOverDb;
+    inOverText = inOverDb > 0.05f ? number (inOverDb, true) : juce::String();
+    outOver = sticky.outOver;
+    repaint();
 }
 
 void MeterStrip::mouseDown (const juce::MouseEvent&)
@@ -1092,10 +1434,10 @@ juce::String MeterStrip::getTooltip()
     const auto x = mouse.x;
     namespace key = descriptions::key;
 
-    if (mouse.y <= rowBottom + 6)   // the captions explain; the moving bars stay uncovered
+    if (mouse.y <= layout.rowBottom + 6)   // the captions explain; the moving bars stay uncovered
         return {};
 
-    return descriptions::tooltip (x < 56 ? key::meterReduction : x < 94 ? key::meterInput : key::meterOutput);
+    return descriptions::tooltip (x < layout.inputFrom ? key::meterReduction : x < layout.outputFrom ? key::meterInput : key::meterOutput);
 }
 
 juce::String MeterStrip::readingText() const
@@ -1111,34 +1453,36 @@ std::unique_ptr<juce::AccessibilityHandler> MeterStrip::createAccessibilityHandl
 
 void MeterStrip::paintStatic (juce::Graphics& g)
 {
+    const auto rows = (float) (layout.rowBottom - layout.rowTop);
+
     g.fillAll (bezelBlack);
-    ember::glass (g, juce::Rectangle<float> ((float) width, (float) height));
+    ember::glass (g, juce::Rectangle<float> ((float) layout.width, (float) layout.height));
 
     g.setColour (col::screenFaint);
 
     for (int i = 0; i < 5; ++i)
     {
-        const auto baseline = (float) rowTop + rows * (float) i * 0.25f + 3.0f;
-        ember::text (g, scaleFont, ember::withMinus (juce::String (-3 * i)), 24.0f, baseline, Align::right);
-        ember::text (g, scaleFont, ember::withMinus (juce::String (-5 * i)), 90.0f, baseline, Align::centre);
+        const auto baseline = (float) layout.rowTop + rows * (float) i * 0.25f + layout.scaleSize * 0.375f;
+        ember::text (g, scaleFont, ember::withMinus (juce::String (-3 * i)), layout.reductionScaleRight, baseline, Align::right);
+        ember::text (g, scaleFont, ember::withMinus (juce::String (-5 * i)), layout.levelScaleCentre, baseline, Align::centre);
     }
 
     // The unlit ladder and the empty meters.
-    const auto pitch = rows / (float) reductionSegments;
-    g.setColour (juce::Colour (0xff15181e));
+    const auto pitch = rows / (float) layout.segments;
+    g.setColour (unlit);
 
-    for (int i = 0; i < reductionSegments; ++i)
-        g.fillRoundedRectangle (ladderX, (float) rowTop + pitch * (float) i, ladderWidth, pitch - 2.6f, 1.5f);
+    for (int i = 0; i < layout.segments; ++i)
+        g.fillRoundedRectangle (layout.ladderX, (float) layout.rowTop + pitch * (float) i, layout.ladderWidth, pitch - layout.segmentGap, 1.5f);
 
     g.setColour (juce::Colour (0xff0e1015));
 
-    for (auto x : barX)
-        g.fillRoundedRectangle (x, (float) rowTop, barWidth, rows, 1.0f);
+    for (auto x : layout.barX)
+        g.fillRoundedRectangle (x, (float) layout.rowTop, layout.barWidth, rows, 1.0f);
 
     g.setColour (col::screenSoft);
-    ember::text (g, labelFont, "GR", 39.0f, 522.0f, Align::centre);
-    ember::text (g, labelFont, "IN", 71.5f, 522.0f, Align::centre);
-    ember::text (g, labelFont, "OUT", 108.5f, 522.0f, Align::centre);
+    ember::text (g, labelFont, "GR", layout.labelCentre[0], layout.labelBaseline, Align::centre);
+    ember::text (g, labelFont, "IN", layout.labelCentre[1], layout.labelBaseline, Align::centre);
+    ember::text (g, labelFont, "OUT", layout.labelCentre[2], layout.labelBaseline, Align::centre);
 }
 
 void MeterStrip::paint (juce::Graphics& g)
@@ -1146,39 +1490,42 @@ void MeterStrip::paint (juce::Graphics& g)
     if (const auto scale = imageScaleFor (g); ! juce::approximatelyEqual (scale, imageScale) || ! background.isValid())
     {
         imageScale = scale;
-        background = render (width, height, scale, [this] (juce::Graphics& ig) { paintStatic (ig); });
-        overlay = ember::glassOverlay (width, height, scale);
+        background = render (layout.width, layout.height, scale, [this] (juce::Graphics& ig) { paintStatic (ig); });
+        overlay = ember::glassOverlay (layout.width, layout.height, scale);
     }
 
     const auto bounds = getLocalBounds().toFloat();
+    const auto rows = (float) (layout.rowBottom - layout.rowTop);
+    const auto rowTop = (float) layout.rowTop;
     ember::drawScaled (g, background, bounds);
 
     // Gain reduction: lit from the top, brightest at the top.
     if (reductionLit > 0)
     {
-        const auto pitch = rows / (float) reductionSegments;
+        const auto pitch = rows / (float) layout.segments;
+        const auto litArea = juce::Rectangle<float> (layout.ladderX, rowTop, layout.ladderWidth, pitch * (float) reductionLit - layout.segmentGap);
 
         g.setColour (col::glow.withAlpha (0.16f));
-        g.fillRoundedRectangle (juce::Rectangle<float> (ladderX, (float) rowTop, ladderWidth, pitch * (float) reductionLit - 2.6f).expanded (4.0f), 5.0f);
+        g.fillRoundedRectangle (litArea.expanded (4.0f), 5.0f);
         g.setColour (col::glow.withAlpha (0.16f));
-        g.fillRoundedRectangle (juce::Rectangle<float> (ladderX, (float) rowTop, ladderWidth, pitch * (float) reductionLit - 2.6f).expanded (2.0f), 3.0f);
+        g.fillRoundedRectangle (litArea.expanded (2.0f), 3.0f);
 
         for (int i = 0; i < reductionLit; ++i)
         {
             g.setColour (ember::heat (1.0f - (float) i / (float) reductionLit * 0.55f));
-            g.fillRoundedRectangle (ladderX, (float) rowTop + pitch * (float) i, ladderWidth, pitch - 2.6f, 1.5f);
+            g.fillRoundedRectangle (layout.ladderX, rowTop + pitch * (float) i, layout.ladderWidth, pitch - layout.segmentGap, 1.5f);
         }
     }
 
     // Levels.
-    g.setGradientFill (meterFill());
+    g.setGradientFill (meterFill (rowTop, (float) layout.rowBottom));
 
     for (size_t i = 0; i < bars.size(); ++i)
     {
         const auto down = juce::jlimit (0.0f, levelRangeDb, -bars[i].levelDb);
 
         if (down < levelRangeDb)
-            g.fillRect (barX[i], (float) rowTop + rows * down / levelRangeDb, barWidth, rows * (1.0f - down / levelRangeDb));
+            g.fillRect (layout.barX[i], rowTop + rows * down / levelRangeDb, layout.barWidth, rows * (1.0f - down / levelRangeDb));
     }
 
     for (size_t i = 0; i < bars.size(); ++i)
@@ -1186,23 +1533,21 @@ void MeterStrip::paint (juce::Graphics& g)
         if (bars[i].holdDb <= -levelRangeDb)
             continue;
 
-        const auto y = (float) rowTop + rows * juce::jlimit (0.0f, levelRangeDb, -bars[i].holdDb) / levelRangeDb;
+        const auto y = rowTop + rows * juce::jlimit (0.0f, levelRangeDb, -bars[i].holdDb) / levelRangeDb;
         g.setColour (col::glow.withAlpha (0.4f));
-        g.fillRect (barX[i] - 1.0f, y - 2.5f, barWidth + 2.0f, 5.0f);
+        g.fillRect (layout.barX[i] - 1.0f, y - 2.5f, layout.barWidth + 2.0f, 5.0f);
         g.setColour (col::screenInk);
-        g.fillRect (barX[i], y - 1.0f, barWidth, 2.0f);
+        g.fillRect (layout.barX[i], y - 1.0f, layout.barWidth, 2.0f);
     }
 
     // Overs.
     if (inOverText.isNotEmpty())
-        ember::glowText (g, scaleFont, inOverText, 71.5f, 26.0f, Align::centre, col::screenInk, col::glow.withAlpha (0.5f), 3);
-
-    const auto overLamp = juce::Rectangle<float> (101.0f, 19.0f, 15.0f, 5.0f);
+        ember::glowText (g, scaleFont, inOverText, layout.overText.x, layout.overText.y, Align::centre, col::screenInk, col::glow.withAlpha (0.5f), 3);
 
     if (outOver)
     {
         g.setColour (col::alert.withAlpha (0.35f));
-        g.fillRoundedRectangle (overLamp.expanded (2.5f), 4.0f);
+        g.fillRoundedRectangle (layout.overLamp.expanded (2.5f), 4.0f);
         g.setColour (col::alert);
     }
     else
@@ -1210,9 +1555,9 @@ void MeterStrip::paint (juce::Graphics& g)
         g.setColour (juce::Colour (0xff1a1d24));
     }
 
-    g.fillRoundedRectangle (overLamp, 1.5f);
+    g.fillRoundedRectangle (layout.overLamp, 1.5f);
 
-    ember::glowText (g, valueFont, reductionText, 39.0f, 540.0f, Align::centre, col::screenInk, col::glow.withAlpha (0.45f), 4);
+    ember::glowText (g, valueFont, reductionText, layout.labelCentre[0], layout.valueBaseline, Align::centre, col::screenInk, col::glow.withAlpha (0.45f), 4);
 
     ember::drawScaled (g, overlay, bounds);
 }

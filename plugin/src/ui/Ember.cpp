@@ -492,6 +492,10 @@ void knobBody (juce::Graphics& g, juce::Point<float> centre, float size, bool kn
     const auto innerRadius = capRadius * (knurled ? 0.8f : 0.78f);
     const auto steps = size > 100.0f ? 240 : 144;
 
+    // The offsets below are drawn for the full-size knobs (180 knurled, 68 plain); a smaller knob
+    // scales them down, so its collar keeps the same proportions.
+    const auto k = juce::jmin (1.0f, size / (knurled ? 180.0f : 68.0f));
+
     if (knurled)
         fillConicRing (g, centre, capRadius, 0.74f, 20.0f, collarLarge, steps);
     else
@@ -500,9 +504,12 @@ void knobBody (juce::Graphics& g, juce::Point<float> centre, float size, bool kn
     if (knurled)
     {
         juce::Path tooth;
-        const auto step = juce::degreesToRadians (1.5f);
 
-        for (int i = 0; i < 240; ++i)
+        // An even count, so the teeth alternate light and dark all the way round.
+        const auto teeth = 2 * juce::jmin (120, juce::roundToInt (120.0f * size / 180.0f));
+        const auto step = juce::degreesToRadians (360.0f / (float) teeth);
+
+        for (int i = 0; i < teeth; ++i)
         {
             tooth.clear();
             tooth.addPieSegment (circle (centre, capRadius), step * (float) i, step * (float) (i + 1), 0.76f);
@@ -518,11 +525,11 @@ void knobBody (juce::Graphics& g, juce::Point<float> centre, float size, bool kn
     if (knurled)
     {
         g.setColour (black (0.25f));
-        g.fillEllipse (circle (centre, innerRadius + 3.0f));
+        g.fillEllipse (circle (centre, innerRadius + 3.0f * k));
     }
 
     g.setColour (black (knurled ? 0.7f : 0.6f));
-    g.fillEllipse (circle (centre, innerRadius + 1.0f));
+    g.fillEllipse (circle (centre, innerRadius + 1.0f * k));
 
     const auto inner = circle (centre, innerRadius);
     const auto diameter = innerRadius * 2.0f;
@@ -870,6 +877,7 @@ void icon (juce::Graphics& g, Icon which, juce::Rectangle<float> area, float str
         case Icon::power:    data = "M12 3.5 L12 11.5 M6.6 7 A7.6 7.6 0 1 0 17.4 7"; break;
         case Icon::reset:    data = "M5.5 12 A6.5 6.5 0 1 0 7.5 7.3 M5 4.5 L5 8.3 L8.8 8.3"; break;
         case Icon::expand:   data = "M13.5 5 L19 5 L19 10.5 M19 5 L13 11 M10.5 19 L5 19 L5 13.5 M5 19 L11 13"; break;
+        case Icon::collapse: data = "M20 4 L14 10 M14 4.5 L14 10 L19.5 10 M4 20 L10 14 M10 19.5 L10 14 L4.5 14"; break;
         case Icon::close:    data = "M6.5 6.5 L17.5 17.5 M17.5 6.5 L6.5 17.5"; break;
     }
 

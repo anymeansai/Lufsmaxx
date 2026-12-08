@@ -46,6 +46,7 @@ xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/LufsMaxx.vst3
 | DC Filter | Removes DC offset. |
 | Delta | Plays only what the processing removes. |
 | Bypass | Latency-compensated bypass. |
+| View | The key beside About switches between the full window and the compact one. Every control is in both. |
 
 The meters show input and output peaks, per-band reduction, a scrolling history, and
 BS.1770 loudness (integrated, short-term, momentary) with maximum true peak.

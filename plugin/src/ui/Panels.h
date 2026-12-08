@@ -13,16 +13,21 @@ void drawLogoMark (juce::Graphics&, juce::Rectangle<float> area);
 //==============================================================================
 /** Product name, version and company, over a dimmed editor. Closes on Escape, on its Close
     button, or on a click outside the card. Below the text is an area for content supplied by
-    others (the licence status): see setExtra(). */
+    others (the licence status): see setExtra(). In an editor less than 368 units high (the
+    compact view) the card is wide and low, with that area beside the product details. */
 class AboutPanel final : public juce::Component
 {
 public:
     AboutPanel();
     ~AboutPanel() override;
 
-    /** Content for the area under the product details, about 392 x 112 editor units. Replaces
-        what was there before; nullptr leaves the area empty. */
+    /** Content for the area under the product details: 392 x 96 editor units, in both the tall and
+        the wide card. Replaces what was there before; nullptr leaves the area empty. */
     void setExtra (std::unique_ptr<juce::Component> component);
+
+    /** Removes the extra content and hands it back (the editor moves it to a new Content when the
+        view changes). */
+    std::unique_ptr<juce::Component> takeExtra();
 
     /** Called when the panel wants to be closed. */
     std::function<void()> onClose;
@@ -35,7 +40,11 @@ public:
 
 private:
     juce::Rectangle<int> cardArea() const;
+    void paintDetails (juce::Graphics&, juce::Rectangle<float> column);
     void close();
+
+    /** True in the compact editor (256 high): the card is wide and low. */
+    bool isWide() const noexcept   { return getHeight() < 368; }
 
     FlatButton closeButton { "Close", "Close\tClose the About panel" };
     std::unique_ptr<juce::Component> extra;
