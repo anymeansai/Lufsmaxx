@@ -158,7 +158,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     layout.add (makeFloat  (id::output,          "Output",               -20.0f, 0.0f,   0.01f,  -0.1f,  "dB", 2));
     layout.add (makeBool   (id::link,            "Gain Match",           false,  false));
     layout.add (makeBool   (id::truePeak,        "True Peak",            false));
-    layout.add (makeFloat  (id::character,       "Character",            0.0f,   10.0f,  0.01f,  2.0f,   "",   2));
+    layout.add (makeFloat  (id::character,       "Response",             0.0f,   10.0f,  0.01f,  2.0f,   "",   2));
     layout.add (makeChoice (id::style,           "Style",                styleNames(), 1));
     layout.add (makeBool   (id::liftOn,          "Lift",                 false));
     layout.add (makeFloat  (id::lift,            "Lift Amount",          0.0f,   10.0f,  0.1f,   0.0f,   "dB", 1));

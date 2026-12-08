@@ -36,9 +36,9 @@ namespace
             "Also catches peaks that form between samples when the file is converted or encoded. "
             "Use for streaming and MP3/AAC; costs a little loudness." },
 
-        Description { params::id::character, "Character",
-            "How quickly the limiter may recover. Low: fast, dense and loud, with some grit. High: slower, "
-            "smoother and more open. 2 is a good start." },
+        Description { params::id::character, "Response",
+            "How quickly the limiter reacts and recovers. Fast (low): dense and loud, with some grit. Slow "
+            "(high): smoother and more open. 2 is a good start." },
 
         Description { params::id::style, "Style",
             "Sets how slow the limiter's smoothing may get, from Open (slowest, most natural) to Hard "
@@ -229,9 +229,9 @@ namespace
         Description { key::meterLift, "Lift",
             "How much Lift is raising quiet material right now." },
 
-        Description { key::meterSpeed, "Speed",
-            "How fast the limiter is recovering right now, from fast to slow, as chosen by Character "
-            "and Style for the music playing." },
+        Description { key::meterSpeed, "Recovery",
+            "How slowly the limiter is letting go right now: more lit steps, slower. Response and Style "
+            "set the range; the music playing picks the spot." },
 
         Description { key::meterMomentary, "Momentary",
             "Loudness of the last 0.4 seconds in LUFS. Follows the music moment to moment." },

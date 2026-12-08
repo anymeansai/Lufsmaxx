@@ -1,14 +1,19 @@
 #include "PluginEditor.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 
+#include "Descriptions.h"
 #include "activation/ActivationUI.h"
 #include "ui/DemoFeeder.h"
 #include "ui/Meters.h"
 #include "ui/Panels.h"
 
 using ui::Style;
+using ember::Align;
+using ember::Weight;
+namespace col = ember::col;
 
 namespace
 {
@@ -73,288 +78,263 @@ namespace
         float leaderStart = 0.0f, followerStart = 0.0f;
     };
 
-    void setUpCaption (juce::Label& label, const juce::String& text, juce::Justification justification,
-                       juce::Font font, juce::Colour colour)
-    {
-        label.setText (text, juce::dontSendNotification);
-        label.setFont (font);
-        label.setColour (juce::Label::textColourId, colour);
-        label.setJustificationType (justification);
-        label.setBorderSize ({});
-        label.setInterceptsMouseClicks (false, false);
-    }
+    //==============================================================================
+    // Layout, in base units (1120 x 720). The three columns: screen, tower, meters.
+    const juce::Rectangle<int> screenBezel { 16, 56, 624, 472 };
+    const juce::Rectangle<int> meterBezel { 912, 56, 132, 560 };
+
+    constexpr int moduleX[] = { 16, 224, 432 };      // Lift, Soft Clip, Punch: 208 wide each
+    constexpr int moduleKnobY = 617;
+    constexpr int towerX = 776;                       // the axis Gain, Response and Stereo share
+    constexpr int gainY = 172;
+
+    // Ids of the preset menu's commands (presets themselves use 1 upwards).
+    enum MenuCommand { save = 1001, saveAs, rename, remove, revert, reveal };
 }
 
 //==============================================================================
 /** Everything inside the editor, at base size. */
-struct LufsMaxxEditor::Content final : public juce::Component
+struct LufsMaxxEditor::Content final : public juce::Component,
+                                       private juce::ChangeListener
 {
     explicit Content (LufsMaxxProcessor& p)
         : processor (p),
           state (p.apvts),
-          wordmarkFont (Style::semibold (19.0f)),
-          companyFont (Style::regular (11.5f)),
-          captionFont (Style::caption (10.0f)),
-          statusNameFont (Style::semibold (12.0f)),
-          statusValueFont (Style::regular (12.0f))
+          wordmarkLight (ember::label (18.0f, Weight::regular, 0.167f)),
+          wordmarkBold (ember::label (18.0f, Weight::semibold, 0.167f)),
+          companyFont (ember::label (8.0f, Weight::semibold, 0.25f)),
+          titleFont (ember::label (10.0f, Weight::semibold, 0.15f)),
+          tagFont (ember::label (8.0f, Weight::semibold, 0.18f)),
+          numberFont (ember::mono (8.5f))
     {
         setTitle ("LufsMaxx");
         setFocusContainerType (FocusContainerType::focusContainer);
         setOpaque (true);
 
+        for (auto* c : std::initializer_list<juce::Component*> {
+                 &previousKey, &presetDisplay, &nextKey, &saveKey, &delta, &aboutKey, &bypass,
+                 &screen, &meters,
+                 &liftOn, &lift, &lifting, &clipOn, &clipMix, &clipShape, &punchOn, &punch, &catching,
+                 &gain, &dc, &link, &character, &style, &stereoTransient, &stereoSustain, &stereoLink,
+                 &output, &truePeak })
+            addAndMakeVisible (c);
+
         describe();
 
         // Header.
-        addAndMakeVisible (aboutButton);
-        addAndMakeVisible (bypass);
-        aboutButton.onClick = [this] { showAbout (true); };
+        previousKey.onClick = [this] { processor.presetManager.loadPrevious(); };
+        nextKey.onClick = [this] { processor.presetManager.loadNext(); };
+        saveKey.onClick = [this] { savePreset(); };
+        presetDisplay.onClick = [this] { showPresetMenu(); };
+        aboutKey.onClick = [this] { showAbout (true); };
 
-        // Left: Gain, Output and their switches.
-        for (auto* c : std::initializer_list<juce::Component*> { &gain, &output, &link, &truePeak })
-            addAndMakeVisible (c);
+        processor.presetManager.addChangeListener (this);
+        refreshPreset();
 
-        // Centre and right: displays.
-        for (auto* c : std::initializer_list<juce::Component*> { &history, &bands, &speed, &levels, &loudness })
-            addAndMakeVisible (c);
+        // Screen.
+        screen.setCrossovers (LufsMaxxProcessor::crossoverFrequenciesHz().data());
+        screen.setAutoReset (processor.getLoudnessAutoReset());
+        screen.onAutoReset = [this] (bool on) { processor.setLoudnessAutoReset (on); };
+        screen.onReset = [this] { processor.meters.requestLoudnessReset(); };
 
-        loudness.onReset = [this] { processor.meters.requestLoudnessReset(); };
-
-        // Modules.
-        for (auto* card : cards())
-            addAndMakeVisible (card);
-
-        characterCard.addAndMakeVisible (character);
-        characterCard.addAndMakeVisible (characterFast);
-        characterCard.addAndMakeVisible (characterSlow);
-        characterCard.addAndMakeVisible (styleCaption);
-        characterCard.addAndMakeVisible (style);
-        setUpCaption (characterFast, "fast and loud", juce::Justification::centredLeft, Style::regular (10.5f), Style::textSoft);
-        setUpCaption (characterSlow, "slow and smooth", juce::Justification::centredRight, Style::regular (10.5f), Style::textSoft);
-        setUpCaption (styleCaption, "STYLE", juce::Justification::centredLeft, Style::caption (10.0f), Style::textDim);
-
-        liftCard.setPowerSwitch (&liftOn);
-        liftCard.addAndMakeVisible (lift);
-
-        clipCard.setPowerSwitch (&clipOn);
-        clipCard.addAndMakeVisible (clipMix);
-        clipCard.addAndMakeVisible (clipShape);
-
-        punchCard.setPowerSwitch (&punchOn);
-        punchCard.addAndMakeVisible (punch);
-
-        stereoCard.setHeaderAccessory (&stereoLink);
-        stereoCard.addAndMakeVisible (transientCaption);
-        stereoCard.addAndMakeVisible (stereoTransient);
-        stereoCard.addAndMakeVisible (sustainCaption);
-        stereoCard.addAndMakeVisible (stereoSustain);
-        setUpCaption (transientCaption, "TRANSIENT", juce::Justification::centredLeft, Style::caption (10.0f), Style::textDim);
-        setUpCaption (sustainCaption, "SUSTAIN", juce::Justification::centredLeft, Style::caption (10.0f), Style::textDim);
-        stereoTransient.setValueWidth (38);
-        stereoSustain.setValueWidth (38);
-
-        utilityCard.addAndMakeVisible (dc);
-        utilityCard.addAndMakeVisible (delta);
-
+        // Dialogs.
         addChildComponent (about);
         about.onClose = [this] { showAbout (false); };
 
+        addChildComponent (prompt);
+        prompt.onClose = [this] { presetDisplay.grabKeyboardFocus(); };
+
         layOut();
+    }
+
+    ~Content() override
+    {
+        processor.presetManager.removeChangeListener (this);
     }
 
     //==============================================================================
     void describe()
     {
-        gain.setDescription ("How hard the signal is driven into the limiter");
-        output.setDescription ("Output ceiling. Alt-click resets");
-        link.setDescription ("While on, dragging Gain moves Output the opposite way, for level-matched listening");
-        truePeak.setDescription ("Also catch the peaks between samples");
-        character.setDescription ("Low: fast and loud. High: slow and smooth");
-        style.setDescription ("How slow the smoothing may get");
-        liftOn.setDescription ("Raises quiet passages and leaves loud ones alone");
-        lift.setDescription ("Most lift for quiet material");
-        clipOn.setDescription ("Rounds off peaks before the limiter");
-        clipMix.setDescription ("How much of the soft-clipped signal is used");
-        clipShape.setDescription ("Drive of the soft clipper");
-        punchOn.setDescription ("Brings attacks forward");
-        punch.setDescription ("How much the attacks are emphasised");
-        stereoTransient.setDescription ("0 % linked, 100 % independent channels on transients");
-        stereoSustain.setDescription ("0 % linked, 100 % independent channels on sustained sound");
-        stereoLink.setDescription ("Move Transient and Sustain together");
-        dc.setDescription ("Removes DC offset");
-        delta.setDescription ("Listen to only what the processing changes");
-        bypass.setDescription ("Latency-compensated bypass");
-    }
+        namespace key = descriptions::key;
+        using descriptions::tooltip;
 
-    std::array<ui::ModuleCard*, 6> cards() noexcept
-    {
-        return { &characterCard, &liftCard, &clipCard, &punchCard, &stereoCard, &utilityCard };
+        previousKey.setTooltip (tooltip (key::presetPrevious));
+        nextKey.setTooltip (tooltip (key::presetNext));
+        saveKey.setTooltip (tooltip (key::presetSave));
+        presetDisplay.setTooltip (tooltip (key::presetMenu));
+        aboutKey.setTooltip ("About\nProduct, version and licence.");
+
+        const std::pair<juce::SettableTooltipClient*, const char*> controls[] = {
+            { &gain, params::id::gain }, { &output, params::id::output }, { &link, params::id::link },
+            { &truePeak, params::id::truePeak }, { &character, params::id::character }, { &style, params::id::style },
+            { &liftOn, params::id::liftOn }, { &lift, params::id::lift }, { &clipOn, params::id::clipOn },
+            { &clipMix, params::id::clipMix }, { &clipShape, params::id::clipShape }, { &punchOn, params::id::punchOn },
+            { &punch, params::id::punch }, { &stereoTransient, params::id::stereoTransient },
+            { &stereoSustain, params::id::stereoSustain }, { &stereoLink, params::id::stereoLink },
+            { &dc, params::id::dc }, { &delta, params::id::delta }, { &bypass, params::id::bypass } };
+
+        for (const auto& [control, id] : controls)
+            control->setTooltip (tooltip (id));
+
+        for (int i = 0; i < params::styleNames().size(); ++i)
+            style.setSegmentTooltip (i, tooltip (descriptions::choiceKey (params::id::style, i).toStdString()));
+
+        for (int i = 0; i < params::clipShapeNames().size(); ++i)
+            clipShape.setSegmentTooltip (i, tooltip (descriptions::choiceKey (params::id::clipShape, i).toStdString()));
+
+        lifting.setTooltip (tooltip (key::meterLift));
+        catching.setTooltip (tooltip (key::meterCatch));
     }
 
     //==============================================================================
-    // Layout, in base units (900 x 540).
-    static constexpr int margin = 16, gap = 8;
-    static inline const juce::Rectangle<int> headerArea { 0, 0, 900, 48 };
-    static inline const juce::Rectangle<int> statusArea { 232, 12, 452, 24 };
-    static inline const juce::Rectangle<int> leftPanel { 16, 56, 236, 300 };
-    static inline const juce::Rectangle<int> centrePanel { 260, 56, 384, 300 };
-    static inline const juce::Rectangle<int> rightPanel { 652, 56, 232, 300 };
-
     void layOut()
     {
-        aboutButton.setBounds (716, 11, 64, 26);
-        bypass.setBounds (788, 11, 96, 26);
+        // Header.
+        previousKey.setKeyBounds (404, 8, 24, 24);
+        presetDisplay.setBounds (431, 7, 258, 27);
+        nextKey.setKeyBounds (692, 8, 24, 24);
+        saveKey.setKeyBounds (720, 8, 24, 24);
+        delta.setKeyBounds (924, 8, 72, 24);
+        aboutKey.setKeyBounds (1004, 8, 24, 24);
+        bypass.setKeyBounds (1036, 8, 68, 24);
 
-        // Left.
-        gain.setBounds (leftPanel.getCentreX() - 95, 80, 190, 190);
-        output.setBounds (leftPanel.getRight() - 12 - 112, 282, 112, 28);
-        link.setBounds (leftPanel.getX() + 12, 318, 102, 26);
-        truePeak.setBounds (leftPanel.getRight() - 12 - 102, 318, 102, 26);
+        // Screen and meters, inside their bezels.
+        screen.setBounds (screenBezel.reduced ((int) ember::bezelInset));
+        meters.setBounds (meterBezel.reduced ((int) ember::bezelInset));
 
-        // Centre.
-        history.setBounds (272, 84, 280, 216);
-        bands.setBounds (564, 84, 68, 234);
-        speed.setBounds (272, 314, 280, 26);
+        // Modules under the screen.
+        ui::ParamToggle* const switches[] = { &liftOn, &clipOn, &punchOn };
+        ui::ParamSlider* const knobs[] = { &lift, &clipMix, &punch };
 
-        // Right.
-        levels.setBounds (664, 84, 92, 260);
-        loudness.setBounds (776, 84, 100, 260);
-
-        // Modules.
-        const int top = 364, height = 160;
-        const int widths[] = { 236, 100, 168, 100, 140, 84 };
-        int x = margin;
-
-        for (size_t i = 0; i < cards().size(); ++i)
+        for (int i = 0; i < 3; ++i)
         {
-            cards()[i]->setBounds (x, top, widths[i], height);
-            x += widths[i] + gap;
+            switches[i]->setKeyBounds (moduleX[i] + 16, 558, 26, 14);
+            knobs[i]->setKnobCentre (moduleX[i] + 104, moduleKnobY);
         }
 
-        auto body = characterCard.getBodyArea();
-        character.setBounds (body.getX(), body.getY() + 2, body.getWidth(), 24);
-        characterFast.setBounds (body.getX(), body.getY() + 28, 100, 14);
-        characterSlow.setBounds (body.getRight() - 52 - 110, body.getY() + 28, 110, 14);
-        styleCaption.setBounds (body.getX(), body.getY() + 56, 100, 14);
-        style.setBounds (body.getX(), body.getY() + 72, body.getWidth(), 30);
+        lifting.setBounds (moduleX[0] + 8, 678, 192, 20);
+        clipShape.setBounds (290, 678, 134, 21);
+        catching.setBounds (moduleX[2] + 8, 678, 192, 20);
 
-        for (auto* card : { &liftCard, &punchCard })
-        {
-            auto* knob = card == &liftCard ? &lift : &punch;
-            knob->setBounds (card->getBodyArea().withSizeKeepingCentre (72, 90).withY (card->getBodyArea().getY() + 6));
-        }
+        // Tower.
+        gain.setKnobCentre (towerX, gainY);
+        dc.setKeyBounds (672, 320, 100, 24);
+        link.setKeyBounds (780, 320, 100, 24);
+        character.setKnobCentre (towerX, 428);
+        style.setBounds (672, 514, 208, 23);
+        stereoTransient.setKnobCentre (716, 619);
+        stereoSustain.setKnobCentre (836, 619);
+        stereoLink.setKeyBounds (756, 609, 40, 20);
 
-        body = clipCard.getBodyArea();
-        clipMix.setBounds (body.getX() - 2, body.getY() + 6, 72, 90);
-        clipShape.setBounds (body.getRight() - 62, body.getY() + 4, 62, 90);
+        // Output: the fader runs beside the meters, on the same rows.
+        const auto faderTop = meters.getY() + ui::MeterStrip::rowTop;
+        const auto faderBottom = meters.getY() + ui::MeterStrip::rowBottom;
+        output.setBounds (1042, faderTop - 18, 60, faderBottom - faderTop + 72);
+        output.setFaderTravel (18, 18 + faderBottom - faderTop);
+        truePeak.setKeyBounds (948, 652, 120, 24);
 
-        body = stereoCard.getBodyArea();
-        transientCaption.setBounds (body.getX(), body.getY() + 2, body.getWidth(), 14);
-        stereoTransient.setBounds (body.getX(), body.getY() + 18, body.getWidth(), 24);
-        sustainCaption.setBounds (body.getX(), body.getY() + 52, body.getWidth(), 14);
-        stereoSustain.setBounds (body.getX(), body.getY() + 68, body.getWidth(), 24);
-
-        body = utilityCard.getBodyArea();
-        dc.setBounds (body.getX(), body.getY() + 10, body.getWidth(), 26);
-        delta.setBounds (body.getX(), body.getY() + 46, body.getWidth(), 26);
-
-        about.setBounds (getLocalBounds().isEmpty() ? juce::Rectangle<int> (baseWidth, baseHeight) : getLocalBounds());
+        about.setBounds (0, 0, baseWidth, baseHeight);
+        prompt.setBounds (0, 0, baseWidth, baseHeight);
     }
 
     void resized() override
     {
         about.setBounds (getLocalBounds());
+        prompt.setBounds (getLocalBounds());
 
         if (overlay != nullptr)
             overlay->setBounds (getLocalBounds());
     }
 
     //==============================================================================
-    void paint (juce::Graphics& g) override
+    /** Everything that never changes: the chassis and what is printed and engraved on it. */
+    void paintChassis (juce::Graphics& g)
     {
-        g.fillAll (Style::background);
+        ember::chassis (g, juce::Rectangle<float> ((float) baseWidth, (float) baseHeight));
 
-        // Header: mark, name, company.
-        ui::drawLogoMark (g, { 18.0f, 13.0f, 22.0f, 22.0f });
-        g.setFont (wordmarkFont);
-        g.setColour (Style::text);
-        g.drawText ("LufsMaxx", juce::Rectangle<float> (48.0f, 12.0f, 100.0f, 24.0f), juce::Justification::centredLeft, false);
-        g.setFont (companyFont);
-        g.setColour (Style::textDim);
-        g.drawText ("AnyMeans", juce::Rectangle<float> (134.0f, 13.0f, 96.0f, 24.0f), juce::Justification::centredLeft, false);
+        // Header: the name, the company, an engraved line under them.
+        g.setColour (col::ink);
+        ember::text (g, wordmarkLight, "LUFS", 16.0f, 27.0f);
+        ember::text (g, wordmarkBold, "MAXX", 16.0f + ember::textWidth (wordmarkLight, "LUFS"), 27.0f);
+        g.setColour (col::inkSoft);
+        ember::text (g, companyFont, "ANYMEANS", 176.0f, 27.0f);
+        ember::grooveH (g, 0.0f, 40.0f, (float) baseWidth);
 
-        paintStatus (g);
+        ember::bezel (g, screenBezel.toFloat());
+        ember::bezel (g, meterBezel.toFloat());
 
-        for (auto panel : { leftPanel, centrePanel, rightPanel })
+        // Modules: a title and where in the signal path each one sits.
+        const char* const titles[] = { "LIFT", "SOFT CLIP", "PUNCH" };
+        const char* const places[] = { "PRE", "PRE", "POST" };
+
+        for (int i = 0; i < 3; ++i)
         {
-            g.setColour (Style::panel);
-            g.fillRoundedRectangle (panel.toFloat(), Style::radiusLarge);
-            g.setColour (Style::outline);
-            g.drawRoundedRectangle (panel.toFloat().reduced (0.5f), Style::radiusLarge, Style::outlineWidth);
+            const auto x = (float) moduleX[i];
+            g.setColour (col::ink);
+            ember::text (g, titleFont, titles[i], x + 50.0f, 569.0f);
+            g.setColour (col::inkFaint);
+            ember::text (g, tagFont, places[i], x + 192.0f, 569.0f, Align::right);
         }
 
-        g.setFont (captionFont);
-        g.setColour (Style::textDim);
-        auto caption = [&g] (const char* text, int x, int y, int w = 120)
+        ember::grooveV (g, 224.0f, 556.0f, 136.0f);
+        ember::grooveV (g, 432.0f, 556.0f, 136.0f);
+
+        // Gain: the scale engraved round the knob, 0 to 20 dB.
         {
-            g.drawText (text, juce::Rectangle<int> (x, y, w, 14), juce::Justification::centredLeft, false);
-        };
+            const juce::Point<float> centre ((float) towerX, (float) gainY);
+            const auto& range = gain.getParameter().getNormalisableRange();
+            const auto steps = juce::jlimit (1, 40, juce::roundToInt (range.end - range.start));
 
-        caption ("GAIN", 28, 64);
-        caption ("OUTPUT", 28, 289);
-        caption ("HISTORY", 272, 64);
-        caption ("BANDS", 564, 64);
-        caption ("LEVELS", 664, 64);
-        caption ("LOUDNESS", 776, 64);
+            for (int i = 0; i <= steps; ++i)
+            {
+                const auto angle = ember::knobStart + (ember::knobEnd - ember::knobStart) * (float) i / (float) steps;
+                const auto major = i % 5 == 0;
 
-        // History legend.
-        auto legend = [&g] (const char* text, juce::Colour colour, int x)
-        {
-            g.setColour (colour);
-            g.fillRoundedRectangle (juce::Rectangle<float> ((float) x, 68.0f, 8.0f, 6.0f), 1.5f);
-            g.setColour (Style::textDim);
-            g.drawText (text, juce::Rectangle<int> (x + 12, 64, 80, 14), juce::Justification::centredLeft, false);
-        };
+                g.setColour (juce::Colour (major ? 0xff7c8394 : 0xff4a4f5b));
+                g.drawLine ({ centre.getPointOnCircumference (91.35f, angle),
+                              centre.getPointOnCircumference (major ? 97.2f : 94.05f, angle) }, major ? 1.45f : 1.0f);
 
-        legend ("OUTPUT", Style::level, 400);
-        legend ("REDUCTION", Style::accent, 470);
+                if (major)
+                {
+                    const auto at = centre.getPointOnCircumference (108.0f, angle);
+                    g.setColour (col::inkFaint);
+                    ember::text (g, numberFont, juce::String (juce::roundToInt (range.start) + i), at.x, at.y + 3.0f, Align::centre);
+                }
+            }
+        }
+
+        // Limiter and Stereo.
+        ember::grooveH (g, 672.0f, 358.0f, 208.0f);
+        g.setColour (col::ink);
+        ember::text (g, titleFont, "LIMITER", 672.0f, 381.0f);
+        g.setColour (col::inkFaint);
+        ember::text (g, tagFont, "FAST", 724.0f, 460.0f, Align::right);
+        ember::text (g, tagFont, "SLOW", 828.0f, 460.0f);
+
+        ember::grooveDashed (g, 672.0f, 550.0f, 208.0f);
+        g.setColour (col::ink);
+        ember::text (g, titleFont, "STEREO", 672.0f, 573.0f);
     }
 
-    void paintStatus (juce::Graphics& g)
+    void paint (juce::Graphics& g) override
     {
-        auto area = statusArea.toFloat();
+        const auto scale = juce::jlimit (0.5f, 3.0f, std::round (ember::pixelScale (g) * 64.0f) / 64.0f);
 
-        if (statusName.isEmpty())
+        if (! juce::approximatelyEqual (scale, chassisScale) || ! chassisImage.isValid())
         {
-            g.setFont (statusValueFont);
-            g.setColour (Style::textDim);
-            static const auto hint = juce::String (juce::CharPointer_UTF8 (
-                "Drag to adjust  \xc2\xb7  Shift-drag: fine  \xc2\xb7  Double-click: default  \xc2\xb7  Double-click a value: type"));
-            g.drawText (hint, area, juce::Justification::centred, true);
-            return;
+            chassisScale = scale;
+            chassisImage = juce::Image (juce::Image::RGB, juce::roundToInt (std::ceil ((float) baseWidth * scale)),
+                                        juce::roundToInt (std::ceil ((float) baseHeight * scale)), true);
+            juce::Graphics ig (chassisImage);
+            ig.addTransform (juce::AffineTransform::scale (scale));
+            paintChassis (ig);
         }
 
-        const auto nameWidth = juce::GlyphArrangement::getStringWidth (statusNameFont, statusName);
-        const auto valueWidth = juce::GlyphArrangement::getStringWidth (statusValueFont, statusValue);
-        const auto detailWidth = statusDetail.isEmpty() ? 0.0f : juce::GlyphArrangement::getStringWidth (statusValueFont, statusDetail);
-        const auto total = juce::jmin (area.getWidth(), nameWidth + 10.0f + valueWidth + (detailWidth > 0.0f ? 14.0f + detailWidth : 0.0f));
+        ember::drawScaled (g, chassisImage, juce::Rectangle<float> ((float) baseWidth, (float) baseHeight));
 
-        area = area.withSizeKeepingCentre (total, area.getHeight());
-
-        g.setFont (statusNameFont);
-        g.setColour (Style::text);
-        g.drawText (statusName, area.removeFromLeft (nameWidth + 1.0f), juce::Justification::centredLeft, false);
-        area.removeFromLeft (9.0f);
-
-        g.setFont (statusValueFont);
-        g.setColour (Style::textSoft);
-        g.drawText (statusValue, area.removeFromLeft (juce::jmin (area.getWidth(), valueWidth + 1.0f)), juce::Justification::centredLeft, true);
-
-        if (detailWidth > 0.0f && area.getWidth() > 30.0f)
-        {
-            area.removeFromLeft (13.0f);
-            g.setColour (Style::textDim);
-            g.drawText (statusDetail, area, juce::Justification::centredLeft, true);
-        }
+        // The one caption that dims with its module.
+        g.setColour (col::inkSoft.withMultipliedAlpha (clipOn.getToggleState() ? 1.0f : 0.42f));
+        ember::text (g, tagFont, "SHAPE", 248.0f, 691.0f);
     }
 
     //==============================================================================
@@ -366,73 +346,190 @@ struct LufsMaxxEditor::Content final : public juce::Component
         if (fresh && demo != nullptr)
             demo->decorate (frame);
 
-        reductionShown = juce::jmax (fresh ? frame.totalReductionDb : 0.0f, reductionShown - 20.0f * seconds);
-        gain.setReduction (reductionShown);
+        const auto* shown = fresh ? &frame : nullptr;
 
-        bands.update (fresh ? frame.bandReductionDb : nullptr, seconds);
-        speed.update (fresh ? frame.speed : -1.0f, seconds);
-        levels.update (fresh ? &frame : nullptr, processor.getTotalNumOutputChannels(), seconds);
-        history.update();
-        history.setCeilingDb ((float) output.getValue());
-        loudness.update (processor.meters.readLoudness());
+        screen.setCeilingDb ((float) output.getValue());
+        screen.setTruePeakOn (truePeak.getToggleState());
+        screen.setAutoReset (processor.getLoudnessAutoReset());
+        screen.update (shown, seconds);
+        meters.update (shown, processor.getTotalNumOutputChannels(), seconds);
 
-        // Modules that are switched off show their controls greyed out.
-        lift.setDimmed (! liftCard.isOn());
-        clipMix.setDimmed (! clipCard.isOn());
-        clipShape.setDimmed (! clipCard.isOn());
-        punch.setDimmed (! punchCard.isOn());
+        lifting.update (fresh && liftOn.getToggleState() ? frame.liftDb : 0.0f, seconds);
+        catching.update (fresh ? frame.catchReductionDb : 0.0f, seconds);
 
-        for (size_t i = 0; i < cards().size(); ++i)
+        // A module that is switched off shows its controls at reduced strength.
+        const auto liftIsOn = liftOn.getToggleState(), clipIsOn = clipOn.getToggleState(), punchIsOn = punchOn.getToggleState();
+
+        lift.setDimmed (! liftIsOn);
+        lifting.setAlpha (liftIsOn ? 1.0f : 0.42f);
+        clipMix.setDimmed (! clipIsOn);
+        clipShape.setAlpha (clipIsOn ? 1.0f : 0.42f);
+        punch.setDimmed (! punchIsOn);
+
+        if (clipIsOn != clipWasOn)
         {
-            const auto on = cards()[i]->isOn();
-
-            if (on != cardWasOn[i])
-            {
-                cardWasOn[i] = on;
-                cards()[i]->repaint();
-            }
+            clipWasOn = clipIsOn;
+            repaint (240, 680, 48, 16);   // the Shape caption
         }
 
-        updateStatus();
+        // Whether the preset is modified is not broadcast: look.
+        if (const auto modified = processor.presetManager.isModified(); modified != presetModified)
+            refreshPreset();
     }
 
-    void updateStatus()
+    //==============================================================================
+    // Presets
+
+    void changeListenerCallback (juce::ChangeBroadcaster*) override
     {
-        const ui::StatusSource* source = nullptr;
-        juce::Component* described = nullptr;
+        refreshPreset();
+    }
 
-        auto* under = juce::Desktop::getInstance().getMainMouseSource().getComponentUnderMouse();
+    void refreshPreset()
+    {
+        auto& presets = processor.presetManager;
+        const auto current = presets.currentPreset();
 
-        if (under != nullptr && isParentOf (under))
+        presetModified = presets.isModified();
+        presetDisplay.setPreset (current.category, current.name, presetModified);
+    }
+
+    void showPresetMenu()
+    {
+        auto& presets = processor.presetManager;
+        presets.refreshUserPresets();
+        menuPresets = presets.allPresets();
+
+        // One section per category, in the order the categories first appear.
         {
-            for (auto* c = under; c != nullptr && c != this; c = c->getParentComponent())
+            juce::StringArray categories;
+
+            for (const auto& preset : menuPresets)
+                categories.addIfNotAlreadyThere (preset.category);
+
+            std::stable_sort (menuPresets.begin(), menuPresets.end(), [&categories] (const auto& a, const auto& b)
             {
-                if (auto* s = dynamic_cast<const ui::StatusSource*> (c))
-                {
-                    source = s;
-                    described = c;
-                    break;
-                }
+                return categories.indexOf (a.category) < categories.indexOf (b.category);
+            });
+        }
+
+        const auto current = presets.currentPreset();
+        juce::PopupMenu menu;
+        juce::String category;
+
+        for (size_t i = 0; i < menuPresets.size(); ++i)
+        {
+            const auto& preset = menuPresets[i];
+
+            if (preset.category != category)
+            {
+                category = preset.category;
+                menu.addSectionHeader (category);
             }
+
+            const auto isCurrent = current.isValid() && preset.name == current.name && preset.isFactory == current.isFactory;
+            menu.addItem ((int) i + 1, preset.name, true, isCurrent);
         }
 
-        juce::String name, value, detail;
+        static const juce::String ellipsis (juce::CharPointer_UTF8 ("\xe2\x80\xa6"));
 
-        if (source != nullptr)
+        menu.addSeparator();
+        menu.addItem (MenuCommand::save, "Save", presets.canSave() && presetModified);
+        menu.addItem (MenuCommand::saveAs, "Save As" + ellipsis);
+        menu.addItem (MenuCommand::rename, "Rename" + ellipsis, current.isUser());
+        menu.addItem (MenuCommand::remove, "Delete" + ellipsis, current.isUser());
+        menu.addItem (MenuCommand::revert, "Revert Changes", current.isValid() && presetModified);
+        menu.addSeparator();
+        menu.addItem (MenuCommand::reveal, "Show Preset Folder");
+
+        menu.setLookAndFeel (&getLookAndFeel());
+        menu.showMenuAsync (juce::PopupMenu::Options()
+                                .withTargetComponent (presetDisplay)
+                                .withParentComponent (this)
+                                .withMinimumWidth (presetDisplay.getWidth())
+                                .withMaximumNumColumns (1),
+                            [safe = juce::Component::SafePointer<Content> (this)] (int result)
+                            {
+                                if (safe != nullptr)
+                                    safe->handleMenu (result);
+                            });
+    }
+
+    void handleMenu (int result)
+    {
+        auto& presets = processor.presetManager;
+
+        if (result >= 1 && result <= (int) menuPresets.size())
         {
-            const auto text = source->getStatusText();
-            name = text.upToFirstOccurrenceOf ("\t", false, false);
-            value = text.fromFirstOccurrenceOf ("\t", false, false);
-            detail = described->getDescription();
+            if (! presets.load (menuPresets[(size_t) result - 1]))
+                prompt.showMessage ("Preset not loaded", "The preset file could not be read.");
+
+            return;
         }
 
-        if (name != statusName || value != statusValue || detail != statusDetail)
+        switch (result)
         {
-            statusName = name;
-            statusValue = value;
-            statusDetail = detail;
-            repaint (statusArea);
+            case MenuCommand::save:    savePreset(); break;
+            case MenuCommand::saveAs:  savePresetAs(); break;
+            case MenuCommand::revert:  presets.reloadCurrent(); break;
+            case MenuCommand::reveal:  presets.revealUserFolder(); break;
+
+            case MenuCommand::rename:
+                prompt.askForText ("Rename preset", "New name", presets.currentName(), "Rename", [this] (const juce::String& name)
+                {
+                    report ("Preset not renamed", processor.presetManager.renameCurrent (name));
+                });
+                break;
+
+            case MenuCommand::remove:
+                prompt.askToConfirm ("Delete preset", "Delete \"" + presets.currentName() + "\"? Your current settings stay as they are.",
+                                     "Delete", [this]
+                {
+                    report ("Preset not deleted", processor.presetManager.deleteCurrent());
+                });
+                break;
+
+            default: break;
         }
+    }
+
+    void savePreset()
+    {
+        auto& presets = processor.presetManager;
+
+        if (presets.canSave())
+            report ("Preset not saved", presets.save());
+        else
+            savePresetAs();   // factory presets cannot be overwritten
+    }
+
+    void savePresetAs()
+    {
+        const auto current = processor.presetManager.currentPreset();
+
+        prompt.askForText ("Save preset", "Name", current.isUser() ? current.name : juce::String(), "Save", [this] (const juce::String& name)
+        {
+            auto& presets = processor.presetManager;
+
+            if (! presets.userPresetExists (name))
+            {
+                report ("Preset not saved", presets.saveAs (name));
+                return;
+            }
+
+            prompt.askToConfirm ("Replace preset", "A preset named \"" + name + "\" exists. Replace it?", "Replace", [this, name]
+            {
+                report ("Preset not saved", processor.presetManager.saveAs (name, {}, true));
+            });
+        });
+    }
+
+    void report (const juce::String& title, const juce::Result& result)
+    {
+        if (result.failed())
+            prompt.showMessage (title, result.getErrorMessage());
+
+        refreshPreset();
     }
 
     //==============================================================================
@@ -449,7 +546,7 @@ struct LufsMaxxEditor::Content final : public juce::Component
         }
         else
         {
-            aboutButton.grabKeyboardFocus();
+            aboutKey.grabKeyboardFocus();
         }
     }
 
@@ -479,58 +576,64 @@ struct LufsMaxxEditor::Content final : public juce::Component
     LufsMaxxProcessor& processor;
     juce::AudioProcessorValueTreeState& state;
 
-    juce::Font wordmarkFont, companyFont, captionFont, statusNameFont, statusValueFont;
-    juce::String statusName, statusValue, statusDetail;
+    juce::Font wordmarkLight, wordmarkBold, companyFont, titleFont, tagFont, numberFont;
+    juce::Image chassisImage;
+    float chassisScale = 0.0f;
 
-    ui::FlatButton aboutButton { "About", "About\tProduct, version and licence" };
+    // Header.
+    ui::IconKey previousKey { ember::Icon::previous, "Previous preset" };
+    ui::PresetDisplay presetDisplay;
+    ui::IconKey nextKey { ember::Icon::next, "Next preset" };
+    ui::IconKey saveKey { ember::Icon::save, "Save preset" };
+    ui::ParamToggle delta { state, params::id::delta, ui::ParamToggle::Kind::key };
+    ui::IconKey aboutKey { ember::Icon::about, "About" };
     ui::ParamToggle bypass { state, params::id::bypass, ui::ParamToggle::Kind::bypass };
 
-    ui::ParamSlider gain { state, params::id::gain, ui::ParamSlider::Kind::bigKnob };
-    ui::ParamSlider output { state, params::id::output, ui::ParamSlider::Kind::numberBox };
-    ui::ParamToggle link { state, params::id::link, ui::ParamToggle::Kind::pill, "Link" };
-    ui::ParamToggle truePeak { state, params::id::truePeak, ui::ParamToggle::Kind::pill };
+    // Screens.
+    ui::MainScreen screen { processor.meters };
+    ui::MeterStrip meters;
 
-    ui::HistoryView history { processor.meters };
-    ui::BandMeters bands;
-    ui::SpeedIndicator speed;
-    ui::LevelMeters levels;
-    ui::LoudnessPanel loudness;
-
-    ui::ModuleCard characterCard { "Character" }, liftCard { "Lift" }, clipCard { "Soft Clip" },
-                   punchCard { "Punch" }, stereoCard { "Stereo" }, utilityCard { "Utility" };
-
-    ui::ParamSlider character { state, params::id::character, ui::ParamSlider::Kind::linear };
-    juce::Label characterFast, characterSlow, styleCaption;
-    ui::ChoiceSelector style { state, params::id::style, false };
-
+    // Modules under the screen.
     ui::ParamToggle liftOn { state, params::id::liftOn, ui::ParamToggle::Kind::power };
-    ui::ParamSlider lift { state, params::id::lift, ui::ParamSlider::Kind::knob };
+    ui::ParamSlider lift { state, params::id::lift, ui::ParamSlider::Kind::inlined, "Amount" };
+    ui::ActivityMeter lifting { "Lifting", 10.0f, true, 64 };
 
     ui::ParamToggle clipOn { state, params::id::clipOn, ui::ParamToggle::Kind::power };
-    ui::ParamSlider clipMix { state, params::id::clipMix, ui::ParamSlider::Kind::knob };
-    ui::ChoiceSelector clipShape { state, params::id::clipShape, true };
+    ui::ParamSlider clipMix { state, params::id::clipMix, ui::ParamSlider::Kind::inlined, "Mix" };
+    ui::ChoiceSelector clipShape { state, params::id::clipShape, { 42, 42, 42 } };
 
     ui::ParamToggle punchOn { state, params::id::punchOn, ui::ParamToggle::Kind::power };
-    ui::ParamSlider punch { state, params::id::punch, ui::ParamSlider::Kind::knob };
+    ui::ParamSlider punch { state, params::id::punch, ui::ParamSlider::Kind::inlined, "Amount" };
+    ui::ActivityMeter catching { "Catch", 6.0f, false, 56 };
 
-    ui::ParamToggle stereoLink { state, params::id::stereoLink, ui::ParamToggle::Kind::chain };
-    juce::Label transientCaption, sustainCaption;
-    ui::ParamSlider stereoTransient { state, params::id::stereoTransient, ui::ParamSlider::Kind::linear };
-    ui::ParamSlider stereoSustain { state, params::id::stereoSustain, ui::ParamSlider::Kind::linear };
+    // Tower.
+    ui::ParamSlider gain { state, params::id::gain, ui::ParamSlider::Kind::hero, "Gain" };
+    ui::ParamToggle dc { state, params::id::dc, ui::ParamToggle::Kind::key, "DC Filter" };
+    ui::ParamToggle link { state, params::id::link, ui::ParamToggle::Kind::key, "Gain Match" };
+    ui::ParamSlider character { state, params::id::character, ui::ParamSlider::Kind::mid, "Response" };
+    ui::ChoiceSelector style { state, params::id::style, { 44, 66, 44, 44 } };
+    ui::ParamSlider stereoTransient { state, params::id::stereoTransient, ui::ParamSlider::Kind::small, "Transient" };
+    ui::ParamSlider stereoSustain { state, params::id::stereoSustain, ui::ParamSlider::Kind::small, "Sustain" };
+    ui::ParamToggle stereoLink { state, params::id::stereoLink, ui::ParamToggle::Kind::plain, "Link" };
 
-    ui::ParamToggle dc { state, params::id::dc, ui::ParamToggle::Kind::check, "DC Filter" };
-    ui::ParamToggle delta { state, params::id::delta, ui::ParamToggle::Kind::check };
+    // Output.
+    ui::ParamSlider output { state, params::id::output, ui::ParamSlider::Kind::fader, "Output" };
+    ui::ParamToggle truePeak { state, params::id::truePeak, ui::ParamToggle::Kind::key };
 
     // UI-only behaviours of the two Link switches.
     Follow gainMovesOutput { gain, output.getParameter(), link.getParameter(), -1.0f };
     Follow transientMovesSustain { stereoTransient, stereoSustain.getParameter(), stereoLink.getParameter(), 1.0f };
     Follow sustainMovesTransient { stereoSustain, stereoTransient.getParameter(), stereoLink.getParameter(), 1.0f };
 
+    std::vector<presets::Preset> menuPresets;   // what the open preset menu lists
+    bool presetModified = false;
+    bool clipWasOn = false;
+
     ui::AboutPanel about;
+    ui::PromptPanel prompt;
     std::unique_ptr<juce::Component> overlay;
 
-    float reductionShown = 0.0f;
-    std::array<bool, 6> cardWasOn {};
+    juce::TooltipWindow tooltips { this, 650 };
 };
 
 //==============================================================================
@@ -544,12 +647,14 @@ LufsMaxxEditor::LufsMaxxEditor (LufsMaxxProcessor& p)
     content->setBounds (0, 0, baseWidth, baseHeight);
     addAndMakeVisible (*content);
 
+    // Read the saved size first: applying the limits below already resizes the editor.
+    const auto size = sizeFor (owner.getEditorSize());
+
     setResizable (true, true);
     setResizeLimits (minWidth, juce::roundToInt (minWidth / aspectRatio), maxWidth, juce::roundToInt (maxWidth / aspectRatio));
     getConstrainer()->setFixedAspectRatio (aspectRatio);
 
     // Reopen at the size saved with the session.
-    const auto size = sizeFor (owner.getEditorSize());
     setSize (size.getWidth(), size.getHeight());
 
     demo = ui::DemoFeeder::createIfRequested (owner);
@@ -576,7 +681,11 @@ LufsMaxxEditor::~LufsMaxxEditor()
 
 juce::Rectangle<int> LufsMaxxEditor::sizeFor (juce::Point<int> wanted) const
 {
-    const auto width = wanted.x > 0 ? juce::jlimit (minWidth, maxWidth, wanted.x) : baseWidth;
+    // A size saved by the earlier, wider-shaped editor says nothing about this one: start at 100 %.
+    const auto usable = wanted.x > 0 && wanted.y > 0
+                        && std::abs ((double) wanted.x / (double) wanted.y - aspectRatio) < 0.02;
+
+    const auto width = usable ? juce::jlimit (minWidth, maxWidth, wanted.x) : baseWidth;
     return { width, juce::roundToInt (width / aspectRatio) };
 }
 

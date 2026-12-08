@@ -2,182 +2,190 @@
 
 #include <array>
 #include <cstdint>
+#include <vector>
 
+#include <juce_dsp/juce_dsp.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "Controls.h"
 #include "MeterBridge.h"
 
-/** The editor's displays. None of them reads the MeterBridge's held meter frame itself (that
-    must happen in one place, see MeterBridge::readFrame): the editor's timer collects it and
-    hands it to update(). Each display repaints only when what it shows has changed, and paint()
-    builds no strings, fonts or new paths. */
+/** The editor's two screens. Neither reads the MeterBridge's held meter frame itself (that must
+    happen in one place, see MeterBridge::readFrame): the editor's timer collects it and hands it
+    to update(). Each screen keeps its unchanging parts (glass, captions, scales) and the glass
+    overlay (pixel grid, sheen) as images, and repaints only when what it shows has changed. */
 namespace ui
 {
 
-/** Scrolling history of the last 8 seconds: output level (and the input level behind it) from
-    the bottom, gain reduction from the top, on one dB scale. */
-class HistoryView final : public juce::Component,
-                          public StatusSource
+/** The main screen: loudness read-outs, the scrolling history of level and gain reduction, and
+    the spectrum with the reduction of each band. Its size is fixed: 616 x 464 units. */
+class MainScreen final : public juce::Component,
+                         public juce::TooltipClient
 {
 public:
-    explicit HistoryView (MeterBridge& bridge);
+    explicit MainScreen (MeterBridge& bridge);
+    ~MainScreen() override;
 
-    /** Reads the points produced since the last call; repaints if there were any. */
-    void update();
-
-    /** The Output setting, drawn as a line when it is below 0 dB. */
-    void setCeilingDb (float ceilingDb);
-
-    juce::String getStatusText() const override;
-    void paint (juce::Graphics&) override;
-    void resized() override;
-    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
-
-    static constexpr float seconds = 8.0f;
-    static constexpr float scaleGutter = 26.0f;
-    static constexpr float rangeDb = 36.0f;
-
-private:
-    int shownPoints() const noexcept;
-
-    MeterBridge& bridge;
-    std::uint32_t readPosition = 0;
-
-    static constexpr int capacity = 2048;
-    std::array<MeterBridge::HistoryPoint, capacity> ring {};
-    std::array<MeterBridge::HistoryPoint, 128> incoming {};
-    int ringWrite = 0, ringCount = 0;
-
-    float ceilingDb = 0.0f;
-
-    juce::Path inputArea, outputArea, outputLine, reductionArea, reductionLine;
-    juce::Font scaleFont;
-    juce::StringArray scaleLabels;
-
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (HistoryView)
-};
-
-//==============================================================================
-/** Four slim meters for the gain reduction of each band, drawn from the top. */
-class BandMeters final : public juce::Component,
-                         public StatusSource
-{
-public:
-    BandMeters();
-
-    /** `bandReductionDb` holds lufsmaxx::kNumBands values, or nullptr if there was no audio. */
-    void update (const float* bandReductionDb, float secondsElapsed);
-
-    juce::String getStatusText() const override;
-    void paint (juce::Graphics&) override;
-    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
-
-    static constexpr float rangeDb = 12.0f;
-
-private:
-    std::array<float, lufsmaxx::kNumBands> shown {};
-    juce::Font labelFont;
-
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BandMeters)
-};
-
-//==============================================================================
-/** Where the smoothing speed currently sits between fast and slow. */
-class SpeedIndicator final : public juce::Component,
-                             public StatusSource
-{
-public:
-    SpeedIndicator();
-
-    /** `speed` 0 fastest .. 1 slowest; negative when there was no audio. */
-    void update (float speed, float secondsElapsed);
-
-    juce::String getStatusText() const override;
-    void paint (juce::Graphics&) override;
-    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
-
-private:
-    juce::Rectangle<float> trackArea() const;
-
-    float shown = 0.0f;
-    juce::Font captionFont, endFont;
-
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SpeedIndicator)
-};
-
-//==============================================================================
-/** Stereo input and output peak meters with peak hold. Click to clear the holds. */
-class LevelMeters final : public juce::Component,
-                          public StatusSource
-{
-public:
-    LevelMeters();
+    static constexpr int width = 616, height = 464;
 
     /** `frame` is nullptr if no audio was processed since the last call. */
-    void update (const lufsmaxx::MeterFrame* frame, int numChannels, float secondsElapsed);
+    void update (const lufsmaxx::MeterFrame* frame, float secondsElapsed);
 
-    juce::String getStatusText() const override;
-    void paint (juce::Graphics&) override;
-    void mouseDown (const juce::MouseEvent&) override;
-    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
+    /** The Output setting, drawn as the ceiling line of the history. */
+    void setCeilingDb (float ceilingDb);
 
-    static constexpr float topDb = 6.0f, bottomDb = -48.0f;
+    /** Whether True Peak limiting is on: decides when True Peak Max counts as over. */
+    void setTruePeakOn (bool isOn);
 
-private:
-    struct Bar
-    {
-        float levelDb = bottomDb;
-        float holdDb = bottomDb;
-        float holdSeconds = 0.0f;
-    };
+    /** The three band edges, in Hz. */
+    void setCrossovers (const float* frequenciesHz);
 
-    juce::Rectangle<float> barsArea() const;
-    float yFor (float db, juce::Rectangle<float> area) const noexcept;
-    void paintGroup (juce::Graphics&, juce::Rectangle<float> area, int firstBar, const juce::String& readout, float readoutDb);
-    void refreshReadouts();
-
-    std::array<Bar, 4> bars;   // in L, in R, out L, out R
-    int channels = 2;
-    float inHoldShown = bottomDb, outHoldShown = bottomDb;
-    juce::String inReadout, outReadout;
-    juce::Font scaleFont, readoutFont, labelFont;
-
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LevelMeters)
-};
-
-//==============================================================================
-/** Integrated, short-term and momentary loudness and the maximum true peak, with a reset. */
-class LoudnessPanel final : public juce::Component,
-                            public StatusSource
-{
-public:
-    LoudnessPanel();
-
-    void update (const MeterBridge::Loudness& loudness);
+    /** The Auto Reset key shows this; onAutoReset is called when the user changes it. */
+    void setAutoReset (bool isOn);
+    std::function<void (bool)> onAutoReset;
 
     /** Called when Reset is clicked. */
     std::function<void()> onReset;
 
-    juce::String getStatusText() const override;
+    juce::String getTooltip() override;
     void paint (juce::Graphics&) override;
-    void resized() override;
+    void paintOverChildren (juce::Graphics&) override;
     std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
 
 private:
     struct Readout
     {
         float value = MeterBridge::silenceLufs;
-        juce::String text { "--" };
+        juce::String text;
     };
 
-    static bool refresh (Readout&, float value);
+    struct PeakLabel
+    {
+        std::uint64_t index = 0;   // absolute history position of the peak
+        float reductionDb = 0.0f;
+        bool deepest = false;
+        float age = 0.0f;          // seconds since it was placed
+        juce::String text;
+    };
 
+    void paintStatic (juce::Graphics&);
+    void paintLoudness (juce::Graphics&);
+    void paintHistory (juce::Graphics&);
+    void paintMultiband (juce::Graphics&);
+
+    bool readHistory();
+    void judgeSegment (std::uint64_t segmentStart);
+    const MeterBridge::HistoryPoint& pointAt (std::uint64_t index) const noexcept;
+    int shownPoints() const noexcept;
+
+    bool refreshLoudness();
+    bool refreshSpectrum (float secondsElapsed);
+    void analyse (MeterBridge::Tap tap, std::vector<float>& targetDb);
+
+    juce::String readingText() const;
+
+    MeterBridge& bridge;
+
+    // Loudness.
     Readout integrated, shortTerm, momentary, truePeak;
-    FlatButton resetButton { "Reset", "Reset\tRestart the integrated loudness and true peak measurement" };
-    juce::Font captionFont, bigFont, valueFont, unitFont;
+    std::uint32_t resetsSeen = 0;
+    float resetGlow = 0.0f;
+    bool truePeakOn = false;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LoudnessPanel)
+    // History.
+    static constexpr int capacity = 2048;
+    std::array<MeterBridge::HistoryPoint, capacity> ring {};
+    std::array<MeterBridge::HistoryPoint, 128> incoming {};
+    std::array<MeterBridge::HistoryPoint, 250> segment {};
+    std::uint32_t readPosition = 0;
+    std::uint64_t pointsRead = 0, segmentsJudged = 0;
+    std::vector<PeakLabel> labels;
+    float ceilingDb = 0.0f;
+    float recovery = -1.0f;   // 0 fast .. 1 slow, negative: nothing to show
+    float silentSeconds = 0.0f;
+    int recoveryLit = 0;
+    juce::Path inputArea, outputArea, outputLine, reductionLine;
+
+    // Multiband.
+    static constexpr int fftOrder = 13, fftSize = 1 << fftOrder;
+    static constexpr int spectrumPoints = 138;
+    juce::dsp::FFT fft { fftOrder };
+    std::vector<float> window, fftData;
+    std::vector<double> prefix;
+    std::vector<float> inputTarget, outputTarget, inputShown, outputShown;
+    std::uint32_t tapSeen = 0;
+    bool spectrumValid = false;
+    std::array<float, 3> crossovers { 120.0f, 1000.0f, 6000.0f };
+    std::array<float, lufsmaxx::kNumBands> bandShown {};
+    std::array<juce::String, lufsmaxx::kNumBands> bandText;
+    std::array<juce::String, 3> crossoverText;
+    juce::Path spectrumArea, spectrumLine, inputLine, takenArea;
+
+    // Keys.
+    SoftKey autoResetKey { "Auto Reset", SoftKey::Mark::dot };
+    SoftKey resetKey { "Reset", SoftKey::Mark::reset };
+    SoftKey peakLabelsKey { "Peak Labels", SoftKey::Mark::dot };
+
+    // Fonts and images.
+    juce::Font captionFont, smallCaptionFont, titleFont, unitFont, unitSmallFont, bigFont, valueFont,
+               scaleFont, axisFont, bandNameFont, bandValueFont, pillFont;
+    juce::Image background, overlay;
+    float imageScale = 0.0f;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainScreen)
+};
+
+//==============================================================================
+/** The meter strip: a gain reduction ladder, stereo input and output peak meters with peak hold,
+    and the overs. Click to clear the holds. Its size is fixed: 124 x 552 units. */
+class MeterStrip final : public juce::Component,
+                         public juce::TooltipClient
+{
+public:
+    MeterStrip();
+
+    static constexpr int width = 124, height = 552;
+
+    /** Where the 0 dB row and the bottom row of the meters are, in this component's coordinates
+        (the Output fader beside the strip lines up with them). */
+    static constexpr int rowTop = 36, rowBottom = 500;
+
+    /** `frame` is nullptr if no audio was processed since the last call. */
+    void update (const lufsmaxx::MeterFrame* frame, int numChannels, float secondsElapsed);
+
+    juce::String getTooltip() override;
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
+
+    static constexpr float reductionRangeDb = 12.0f;
+    static constexpr float levelRangeDb = 20.0f;
+    static constexpr int reductionSegments = 48;
+
+private:
+    struct Bar
+    {
+        float levelDb = -100.0f;
+        float holdDb = -100.0f;
+        float holdSeconds = 0.0f;
+    };
+
+    void paintStatic (juce::Graphics&);
+    juce::String readingText() const;
+
+    std::array<Bar, 4> bars;   // in L, in R, out L, out R
+    int channels = 2;
+    float reductionShown = 0.0f;
+    int reductionLit = 0;
+    float inOverDb = 0.0f;     // the highest input peak over 0 dB since the last click
+    bool outOver = false;
+    juce::String reductionText, inOverText;
+
+    juce::Font scaleFont, labelFont, valueFont;
+    juce::Image background, overlay;
+    float imageScale = 0.0f;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MeterStrip)
 };
 
 } // namespace ui

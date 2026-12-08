@@ -29,77 +29,6 @@ void drawLogoMark (juce::Graphics& g, juce::Rectangle<float> area)
 }
 
 //==============================================================================
-ModuleCard::ModuleCard (const juce::String& t)
-    : title (t.toUpperCase()), titleFont (Style::caption (10.5f))
-{
-    setTitle (t);
-    setFocusContainerType (FocusContainerType::focusContainer);
-}
-
-void ModuleCard::setPowerSwitch (ParamToggle* toggle)
-{
-    power = toggle;
-
-    if (power != nullptr)
-        addAndMakeVisible (power);
-
-    resized();
-}
-
-void ModuleCard::setHeaderAccessory (juce::Component* component)
-{
-    accessory = component;
-
-    if (accessory != nullptr)
-        addAndMakeVisible (accessory);
-
-    resized();
-}
-
-bool ModuleCard::isOn() const
-{
-    return power == nullptr || power->getToggleState();
-}
-
-juce::Rectangle<int> ModuleCard::getBodyArea() const
-{
-    return getLocalBounds().withTrimmedTop (headerHeight).reduced (12, 0).withTrimmedBottom (12);
-}
-
-void ModuleCard::resized()
-{
-    auto header = getLocalBounds().removeFromTop (headerHeight).reduced (8, 5);
-
-    if (power != nullptr)
-        power->setBounds (header.removeFromLeft (20));
-
-    if (accessory != nullptr)
-        accessory->setBounds (header.removeFromRight (24));
-}
-
-void ModuleCard::paint (juce::Graphics& g)
-{
-    const auto bounds = getLocalBounds().toFloat().reduced (0.5f);
-
-    g.setColour (Style::panel);
-    g.fillRoundedRectangle (bounds, Style::radius);
-    g.setColour (isOn() && power != nullptr ? Style::accent.withAlpha (0.35f) : Style::outline);
-    g.drawRoundedRectangle (bounds, Style::radius, Style::outlineWidth);
-
-    auto header = getLocalBounds().removeFromTop (headerHeight).reduced (12, 0);
-
-    if (power != nullptr)
-        header.removeFromLeft (20);
-
-    if (accessory != nullptr)
-        header.removeFromRight (24);
-
-    g.setFont (titleFont);
-    g.setColour (isOn() ? Style::text : Style::textDim);
-    g.drawText (title, header.toFloat().translated (0.0f, 1.0f), juce::Justification::centredLeft, true);
-}
-
-//==============================================================================
 AboutPanel::AboutPanel()
     : nameFont (Style::semibold (26.0f)),
       lineFont (Style::regular (12.5f)),
@@ -137,7 +66,6 @@ juce::Rectangle<int> AboutPanel::cardArea() const
 void AboutPanel::resized()
 {
     auto card = cardArea().reduced (24);
-
     closeButton.setBounds (card.getRight() - 64, card.getY(), 64, 26);
 
     if (extra != nullptr)
@@ -146,19 +74,15 @@ void AboutPanel::resized()
 
 void AboutPanel::paint (juce::Graphics& g)
 {
-    g.fillAll (juce::Colours::black.withAlpha (0.6f));
-
-    const auto cardBounds = cardArea().toFloat();
-    g.setColour (Style::panel);
-    g.fillRoundedRectangle (cardBounds, Style::radiusLarge);
-    g.setColour (Style::outline.brighter (0.15f));
-    g.drawRoundedRectangle (cardBounds.reduced (0.5f), Style::radiusLarge, Style::outlineWidth);
+    g.fillAll (juce::Colours::black.withAlpha (0.62f));
+    Style::drawCard (g, cardArea().toFloat());
 
     auto area = cardArea().reduced (24).toFloat();
 
     auto top = area.removeFromTop (40.0f);
     drawLogoMark (g, top.removeFromLeft (34.0f).withSizeKeepingCentre (30.0f, 30.0f));
     top.removeFromLeft (10.0f);
+
     g.setFont (nameFont);
     g.setColour (Style::text);
     g.drawText ("LufsMaxx", top, juce::Justification::centredLeft, false);
@@ -176,12 +100,11 @@ void AboutPanel::paint (juce::Graphics& g)
     g.drawText ("AnyMeans", area.removeFromTop (20.0f), juce::Justification::centredLeft, false);
 
     area.removeFromTop (14.0f);
-    g.setColour (Style::outline);
-    g.fillRect (area.removeFromTop (1.0f));
+    ember::grooveH (g, area.getX(), area.getY(), area.getWidth());
 
     g.setFont (smallFont);
     g.setColour (Style::textDim);
-    g.drawText ("Set in Inter, under the SIL Open Font License 1.1", area.removeFromBottom (14.0f),
+    g.drawText ("Set in Space Grotesk and DM Mono, under the SIL Open Font License 1.1", area.removeFromBottom (14.0f),
                 juce::Justification::centredLeft, false);
 }
 
@@ -210,6 +133,169 @@ void AboutPanel::visibilityChanged()
 
 void AboutPanel::close()
 {
+    if (onClose != nullptr)
+        onClose();
+}
+
+//==============================================================================
+PromptPanel::PromptPanel()
+    : titleFont (Style::semibold (17.0f)),
+      messageFont (Style::regular (12.5f))
+{
+    setTitle ("Question");
+    setWantsKeyboardFocus (true);
+    setFocusContainerType (FocusContainerType::keyboardFocusContainer);
+
+    field.setFont (Style::regular (14.0f));
+    field.setIndents (8, 6);
+    field.setInputRestrictions (64);
+    field.setSelectAllWhenFocused (true);
+    field.onReturnKey = [this] { confirm(); };
+    field.onEscapeKey = [this] { close(); };
+
+    addChildComponent (field);
+    addAndMakeVisible (confirmButton);
+    addChildComponent (cancelButton);
+
+    confirmButton.onClick = [this] { confirm(); };
+    cancelButton.onClick = [this] { close(); };
+}
+
+PromptPanel::~PromptPanel() = default;
+
+void PromptPanel::open (const juce::String& newTitle, const juce::String& newMessage, const juce::String& confirmText,
+                        bool withText, bool withCancel)
+{
+    title = newTitle;
+    message = newMessage;
+    hasText = withText;
+
+    setTitle (title);
+    confirmButton.setButtonText (confirmText);
+    confirmButton.setTitle (confirmText);
+    field.setVisible (withText);
+    cancelButton.setVisible (withCancel);
+
+    resized();
+    setVisible (true);
+    toFront (true);
+    repaint();
+
+    if (withText)
+        field.grabKeyboardFocus();
+    else
+        confirmButton.grabKeyboardFocus();
+}
+
+void PromptPanel::askForText (const juce::String& newTitle, const juce::String& newMessage, const juce::String& initialText,
+                              const juce::String& confirmText, std::function<void (const juce::String&)> onConfirm)
+{
+    textCallback = std::move (onConfirm);
+    plainCallback = nullptr;
+    field.setText (initialText, false);
+    open (newTitle, newMessage, confirmText, true, true);
+}
+
+void PromptPanel::askToConfirm (const juce::String& newTitle, const juce::String& newMessage, const juce::String& confirmText,
+                                std::function<void()> onConfirm)
+{
+    plainCallback = std::move (onConfirm);
+    textCallback = nullptr;
+    open (newTitle, newMessage, confirmText, false, true);
+}
+
+void PromptPanel::showMessage (const juce::String& newTitle, const juce::String& newMessage)
+{
+    plainCallback = nullptr;
+    textCallback = nullptr;
+    open (newTitle, newMessage, "OK", false, false);
+}
+
+juce::Rectangle<int> PromptPanel::cardArea() const
+{
+    return getLocalBounds().withSizeKeepingCentre (380, hasText ? 196 : 164);
+}
+
+void PromptPanel::resized()
+{
+    auto card = cardArea().reduced (24);
+    auto buttons = card.removeFromBottom (26);
+
+    confirmButton.setBounds (buttons.removeFromRight (96));
+    buttons.removeFromRight (8);
+    cancelButton.setBounds (buttons.removeFromRight (84));
+
+    field.setBounds (card.removeFromBottom (44).withTrimmedBottom (14));
+}
+
+void PromptPanel::paint (juce::Graphics& g)
+{
+    g.fillAll (juce::Colours::black.withAlpha (0.62f));
+    Style::drawCard (g, cardArea().toFloat());
+
+    auto area = cardArea().reduced (24);
+
+    g.setFont (titleFont);
+    g.setColour (Style::text);
+    g.drawText (title, area.removeFromTop (24), juce::Justification::centredLeft, true);
+
+    area.removeFromTop (8);
+    g.setFont (messageFont);
+    g.setColour (Style::textSoft);
+    g.drawFittedText (message, area.removeFromTop (hasText ? 20 : 48), juce::Justification::topLeft, hasText ? 1 : 3, 1.0f);
+}
+
+void PromptPanel::mouseDown (const juce::MouseEvent& e)
+{
+    if (! cardArea().contains (e.getPosition()))
+        close();
+}
+
+bool PromptPanel::keyPressed (const juce::KeyPress& key)
+{
+    if (key == juce::KeyPress::escapeKey)
+    {
+        close();
+        return true;
+    }
+
+    if (key == juce::KeyPress::returnKey)
+    {
+        confirm();
+        return true;
+    }
+
+    return false;
+}
+
+void PromptPanel::confirm()
+{
+    // The callbacks may show this panel again (a follow-up question), so close first and call last.
+    const auto text = field.getText().trim();
+    auto textDone = std::move (textCallback);
+    auto plainDone = std::move (plainCallback);
+    const auto wantedText = hasText;
+
+    if (wantedText && text.isEmpty())
+    {
+        textCallback = std::move (textDone);
+        return;
+    }
+
+    close();
+
+    if (wantedText && textDone != nullptr)
+        textDone (text);
+    else if (plainDone != nullptr)
+        plainDone();
+}
+
+void PromptPanel::close()
+{
+    textCallback = nullptr;
+    plainCallback = nullptr;
+    setVisible (false);
+
     if (onClose != nullptr)
         onClose();
 }

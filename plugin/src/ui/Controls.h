@@ -5,9 +5,9 @@
 
 #include "Style.h"
 
-/** The editor's controls. Every one is attached to a parameter of the
-    AudioProcessorValueTreeState, so host automation, gestures and undo work, and every one has
-    an accessible title (the parameter name).
+/** The editor's controls, drawn in the Ember look (Ember.h). Every control of a parameter is
+    attached to the AudioProcessorValueTreeState, so host automation, gestures and undo work, and
+    every one has an accessible title (the parameter name). Hover help comes from setTooltip().
 
     Mouse, the same everywhere:
     - drag to adjust; Shift (or Cmd/Ctrl) while dragging or scrolling for fine steps
@@ -18,52 +18,45 @@
 namespace ui
 {
 
-/** Something that has a line to show in the editor's status line while the mouse is over it:
-    usually the control's name and its current value. */
-struct StatusSource
-{
-    virtual ~StatusSource() = default;
-    virtual juce::String getStatusText() const = 0;
-};
-
-//==============================================================================
-/** A knob, a horizontal slider or a draggable number box for one float parameter, with its
-    value shown as text (double-click the text to type a value). */
-class ParamSlider final : public juce::Slider,
-                          public StatusSource
+/** A knob or the vertical fader for one float parameter, with its caption and its value as text
+    (double-click the text to type a value). */
+class ParamSlider final : public juce::Slider
 {
 public:
     enum class Kind
     {
-        bigKnob,     ///< the Gain knob: value in the centre, gain reduction drawn around it
-        knob,        ///< small knob with the value underneath
-        linear,      ///< horizontal slider with the value at the right
-        numberBox    ///< a box showing the value; drag up/down
+        hero,      ///< the large knurled knob (Gain): caption and a large value under it
+        mid,       ///< medium knob: caption, then the value
+        small,     ///< small knob: caption, then the value
+        inlined,   ///< small knob with caption and value on one line
+        fader      ///< vertical fader: caption and value under the track
     };
 
-    ParamSlider (juce::AudioProcessorValueTreeState& state, const char* parameterId, Kind kind);
+    ParamSlider (juce::AudioProcessorValueTreeState& state, const char* parameterId, Kind kind,
+                 const juce::String& caption);
     ~ParamSlider() override;
 
     juce::RangedAudioParameter& getParameter() const noexcept   { return parameter; }
 
-    /** Gain reduction (dB, >= 0) to draw around a big knob. Repaints only when it shows. */
-    void setReduction (float reductionDb);
+    /** Knobs: sets the bounds so that the knob's centre is at (x, y) in the parent. */
+    void setKnobCentre (int x, int y);
 
-    /** Greys the value out while the module it belongs to is switched off. It stays usable. */
+    /** Faders: where the top and the bottom of the range are, in this component's coordinates.
+        Call after setBounds(). The track is drawn 8 units longer at each end. */
+    void setFaderTravel (int top, int bottom);
+
+    /** Shown at reduced strength while the module it belongs to is switched off. It stays usable. */
     void setDimmed (bool shouldBeDimmed);
-
-    /** Width of the value text of a linear slider (default 46). */
-    void setValueWidth (int width);
 
     /** Sets the value as one complete user gesture, as if it had been dragged there. */
     void setValueFromUser (double newValue);
 
-    /** Where the knob, track and value text go; used by the LookAndFeel. */
+    /** The value as the editor prints it: "+6.40 dB", with a real minus sign. */
+    juce::String getDisplayText();
+
+    /** Where the mouse moves the value; used by the LookAndFeel. */
     juce::Slider::SliderLayout getLayout() const;
 
-    juce::String getStatusText() const override;
-
-    //==============================================================================
     void paint (juce::Graphics&) override;
     void resized() override;
     void valueChanged() override;
@@ -76,43 +69,56 @@ public:
 
 private:
     class ValueField;
+    struct Knob;
 
-    juce::Rectangle<float> knobArea() const;
+    const Knob& knob() const noexcept;
+    juce::Point<float> knobCentre() const noexcept;
     juce::Rectangle<int> fieldArea() const;
-    void paintKnob (juce::Graphics&, bool big);
-    void paintLinear (juce::Graphics&);
-    void paintNumberBox (juce::Graphics&);
 
     juce::RangedAudioParameter& parameter;
     const Kind kind;
+    const juce::String caption;
+    juce::Font captionFont, valueFont;
     std::unique_ptr<ValueField> field;
     juce::AudioProcessorValueTreeState::SliderAttachment attachment;
 
-    juce::Path scratch;   // reused by paint: the Gain knob is redrawn every frame while limiting
     juce::Point<float> lastMousePosition, virtualMousePosition;
-    int valueWidth = 46;
-    float reductionDb = 0.0f;
-    juce::String reductionText { "GR 0.0 dB" };
+    float captionX = 0.0f, valueX = 0.0f;   // inlined: where caption and value start
+    int faderTop = 0, faderBottom = 1;
     bool dimmed = false;
-    juce::Font reductionFont, scaleFont;
-    juce::String scaleLow, scaleHigh;   // labels at the ends of the big knob's scale
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ParamSlider)
 };
 
 //==============================================================================
+/** Base of everything drawn as a raised key: the component is ember::keyMargin larger than the
+    key on every side, to hold the key's shadow. Place it with setKeyBounds(). */
+class KeyButton : public juce::Button
+{
+public:
+    explicit KeyButton (const juce::String& name);
+
+    /** Where the key itself goes, in the parent. */
+    void setKeyBounds (juce::Rectangle<int> keyBounds);
+    void setKeyBounds (int x, int y, int width, int height)    { setKeyBounds ({ x, y, width, height }); }
+
+    bool hitTest (int x, int y) override;
+
+protected:
+    juce::Rectangle<float> keyArea() const noexcept;
+    ember::KeyState keyState (bool isHighlighted, bool isDown) const noexcept;
+};
+
 /** An on/off switch for a bool parameter. */
-class ParamToggle final : public juce::ToggleButton,
-                          public StatusSource
+class ParamToggle final : public KeyButton
 {
 public:
     enum class Kind
     {
-        pill,      ///< rounded button with a light and its name
-        check,     ///< a light and its name, no box (small switches)
-        power,     ///< a module's on/off switch: a power symbol
-        chain,     ///< a link symbol (the stereo link)
-        bypass     ///< the header's Bypass button
+        key,       ///< a key with a lamp and its name
+        plain,     ///< a key with only its name
+        bypass,    ///< the header's Bypass key: a pill with a power symbol, lit in the alert colour
+        power      ///< a module's on/off switch: a small slide switch
     };
 
     ParamToggle (juce::AudioProcessorValueTreeState& state, const char* parameterId, Kind kind,
@@ -120,7 +126,6 @@ public:
 
     juce::RangedAudioParameter& getParameter() const noexcept   { return parameter; }
 
-    juce::String getStatusText() const override;
     void paintButton (juce::Graphics&, bool isHighlighted, bool isDown) override;
 
 private:
@@ -132,18 +137,69 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ParamToggle)
 };
 
-//==============================================================================
-/** A row (or column) of segments for a choice parameter: one segment per choice. */
-class ChoiceSelector final : public juce::Component,
-                             public StatusSource
+/** A square key with an icon (previous / next preset, save, about). */
+class IconKey final : public KeyButton
 {
 public:
-    ChoiceSelector (juce::AudioProcessorValueTreeState& state, const char* parameterId, bool vertical);
+    IconKey (ember::Icon icon, const juce::String& name);
+
+    void paintButton (juce::Graphics&, bool isHighlighted, bool isDown) override;
+
+private:
+    const ember::Icon icon;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (IconKey)
+};
+
+/** A key with text, for dialogs (Close, Save, Cancel). `statusText` is "name<TAB>what it does";
+    the part after the tab becomes the tooltip and the accessible description. Unlike the keys
+    above it is placed with plain setBounds() and fills its bounds. */
+class FlatButton final : public juce::Button
+{
+public:
+    FlatButton (const juce::String& text, const juce::String& statusText);
+
+    void paintButton (juce::Graphics&, bool isHighlighted, bool isDown) override;
+
+private:
+    juce::Font font;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FlatButton)
+};
+
+//==============================================================================
+/** A flat key on a screen (Auto Reset, Reset, Peak Labels). Not attached to a parameter: set
+    onClick, and setClickingTogglesState() for the ones that stay lit. */
+class SoftKey final : public juce::Button
+{
+public:
+    enum class Mark { none, dot, reset, expand };
+
+    SoftKey (const juce::String& text, Mark mark);
+
+    void paintButton (juce::Graphics&, bool isHighlighted, bool isDown) override;
+
+private:
+    const Mark mark;
+    juce::Font font;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SoftKey)
+};
+
+//==============================================================================
+/** A row of segments in a recessed well for a choice parameter: one segment per choice. */
+class ChoiceSelector final : public juce::Component,
+                             public juce::SettableTooltipClient
+{
+public:
+    /** `segmentWidths`: the width of each segment in units, or empty for equal widths. */
+    ChoiceSelector (juce::AudioProcessorValueTreeState& state, const char* parameterId,
+                    std::initializer_list<int> segmentWidths = {});
     ~ChoiceSelector() override;
 
-    void setDimmed (bool shouldBeDimmed);
+    /** Hover help for one option. */
+    void setSegmentTooltip (int index, const juce::String& tooltip);
 
-    juce::String getStatusText() const override;
     void paint (juce::Graphics&) override;
     void resized() override;
 
@@ -153,36 +209,62 @@ private:
     void parameterChanged (float newValue);
 
     juce::RangedAudioParameter& parameter;
-    const bool vertical;
+    juce::Array<int> widths;
     juce::OwnedArray<Segment> segments;
     juce::ParameterAttachment attachment;
-    bool dimmed = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ChoiceSelector)
 };
 
 //==============================================================================
-/** A small text button (About, Reset). */
-class FlatButton final : public juce::Button,
-                         public StatusSource
+/** A caption, a slim bar and a number: how much a module is doing right now. */
+class ActivityMeter final : public juce::Component,
+                            public juce::SettableTooltipClient
 {
 public:
-    FlatButton (const juce::String& text, const juce::String& statusText);
+    /** `rangeDb`: the reading that fills the bar. `signed`: print "+2.4 dB" for a boost. */
+    ActivityMeter (const juce::String& caption, float rangeDb, bool showPlus, int barWidth);
 
-    // Name only: the detail after the tab is the description, which the status line adds itself.
-    juce::String getStatusText() const override   { return status.upToFirstOccurrenceOf ("\t", false, false); }
-    void paintButton (juce::Graphics&, bool isHighlighted, bool isDown) override;
+    /** `valueDb` >= 0, or negative when there was no audio. Repaints only when the reading changes. */
+    void update (float valueDb, float secondsElapsed);
+
+    void paint (juce::Graphics&) override;
 
 private:
-    juce::String status;
-    juce::Font font;
+    const juce::String caption;
+    const float rangeDb;
+    const bool showPlus;
+    const int barWidth;
+    float shown = 0.0f;
+    juce::String text;
+    juce::Font captionFont, valueFont;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FlatButton)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ActivityMeter)
 };
 
 //==============================================================================
-/** The editor's LookAndFeel: colours, the embedded font for labels and text editors, the
-    corner resizer, and the slider layout of ParamSlider. */
+/** The preset display in the header: category, name, a mark while the preset is modified, and a
+    chevron. A click opens the preset menu (onClick). */
+class PresetDisplay final : public juce::Button
+{
+public:
+    PresetDisplay();
+
+    void setPreset (const juce::String& category, const juce::String& name, bool modified);
+
+    void paintButton (juce::Graphics&, bool isHighlighted, bool isDown) override;
+
+private:
+    juce::String category, name;
+    bool modified = false;
+    juce::Font categoryFont, nameFont;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PresetDisplay)
+};
+
+//==============================================================================
+/** The editor's LookAndFeel: the embedded fonts for labels and text editors, the corner resizer,
+    the slider layout of ParamSlider, and the Ember drawing of pop-up menus and tooltips. */
 class LookAndFeel final : public juce::LookAndFeel_V4
 {
 public:
@@ -193,6 +275,25 @@ public:
     void drawCornerResizer (juce::Graphics&, int w, int h, bool isMouseOver, bool isMouseDragging) override;
     void fillTextEditorBackground (juce::Graphics&, int width, int height, juce::TextEditor&) override;
     void drawTextEditorOutline (juce::Graphics&, int width, int height, juce::TextEditor&) override;
+
+    juce::Font getPopupMenuFont() override;
+    int getPopupMenuBorderSize() override;
+    void drawPopupMenuBackground (juce::Graphics&, int width, int height) override;
+    void getIdealPopupMenuItemSize (const juce::String& text, bool isSeparator, int standardMenuItemHeight,
+                                    int& idealWidth, int& idealHeight) override;
+    void drawPopupMenuItem (juce::Graphics&, const juce::Rectangle<int>& area, bool isSeparator, bool isActive,
+                            bool isHighlighted, bool isTicked, bool hasSubMenu, const juce::String& text,
+                            const juce::String& shortcutKeyText, const juce::Drawable* icon,
+                            const juce::Colour* textColour) override;
+    void drawPopupMenuSectionHeader (juce::Graphics&, const juce::Rectangle<int>& area,
+                                     const juce::String& sectionName) override;
+
+    juce::Rectangle<int> getTooltipBounds (const juce::String& tipText, juce::Point<int> screenPos,
+                                           juce::Rectangle<int> parentArea) override;
+    void drawTooltip (juce::Graphics&, const juce::String& text, int width, int height) override;
+
+private:
+    juce::Font menuFont, headerFont;
 };
 
 } // namespace ui

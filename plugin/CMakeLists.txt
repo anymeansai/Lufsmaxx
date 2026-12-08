@@ -36,14 +36,19 @@ file(GLOB_RECURSE LUFSMAXX_PLUGIN_SOURCES CONFIGURE_DEPENDS
 
 target_sources(LufsMaxx PRIVATE ${LUFSMAXX_PLUGIN_SOURCES})
 
-# Editor assets, embedded in the binary: the Inter typeface (SIL Open Font License 1.1, see
-# assets/fonts/Inter-OFL.txt). Code reads them through the generated LufsMaxxAssets.h.
+# Editor assets, embedded in the binary: the typefaces of the Ember look, Space Grotesk for labels
+# and DM Mono for numbers (both SIL Open Font License 1.1, see assets/fonts/*-OFL.txt). Code reads
+# them through the generated LufsMaxxAssets.h.
 juce_add_binary_data(LufsMaxxAssets
     HEADER_NAME LufsMaxxAssets.h
     NAMESPACE LufsMaxxAssets
     SOURCES
-        assets/fonts/Inter-Regular.ttf
-        assets/fonts/Inter-SemiBold.ttf)
+        assets/fonts/SpaceGrotesk-Regular.ttf
+        assets/fonts/SpaceGrotesk-Medium.ttf
+        assets/fonts/SpaceGrotesk-SemiBold.ttf
+        assets/fonts/DMMono-Light.ttf
+        assets/fonts/DMMono-Regular.ttf
+        assets/fonts/DMMono-Medium.ttf)
 
 # Factory presets (presets/PresetManager.cpp reads them through LufsMaxxPresets.h). One XML file
 # each; the file name order ("01-...", "02-...") is the order hosts and the editor list them in.

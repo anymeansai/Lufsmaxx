@@ -9,18 +9,22 @@
 namespace ui { class DemoFeeder; }
 namespace activation { class EditorHook; }
 
-/** The LufsMaxx editor.
+/** The LufsMaxx editor, in the Ember look (ui/Ember.h).
 
     Everything is laid out at a base size of baseWidth x baseHeight and scaled as a whole, so the
     editor can be resized by its corner from 75 % to 200 % with a fixed aspect ratio and stays
     sharp at any size and pixel density. The size is kept in the plug-in state.
 
+    Layout, left to right: the main screen (loudness, history, multiband) with the Lift, Soft Clip
+    and Punch modules under it; the tower (Gain, the limiter's Response and Style, Stereo); the
+    meter strip with the Output fader beside it. The header holds the presets, Delta and Bypass.
+
     Hooks for other parts of the plug-in (the licence screens):
     - setOverlay(): a component over the whole editor that blocks everything underneath.
     - setAboutExtra(): content under the product details in the About panel.
     Both receive components laid out in base-size units; ui::Style (ui/Style.h) has the colours,
-    fonts and radii to match the rest of the editor, and implementing ui::StatusSource gives a
-    component its own text in the status line.
+    fonts and radii to match the rest of the editor, and a tooltip set on a component shows as
+    hover help like everywhere else.
 */
 class LufsMaxxEditor final : public juce::AudioProcessorEditor,
                              private juce::Timer
@@ -46,7 +50,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
 
-    static constexpr int baseWidth = 900, baseHeight = 540;
+    static constexpr int baseWidth = 1120, baseHeight = 720;
 
 private:
     struct Content;

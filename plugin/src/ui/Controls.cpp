@@ -5,39 +5,104 @@
 namespace ui
 {
 
+using ember::Align;
+using ember::Weight;
+namespace col = ember::col;
+
 namespace
 {
-    constexpr float pi = juce::MathConstants<float>::pi;
-
-    // Knob sweep, clockwise from 12 o'clock: 7:30 to 4:30.
-    constexpr float rotaryStart = pi * 1.25f;
-    constexpr float rotaryEnd   = pi * 2.75f;
-
-    constexpr int knobFieldHeight = 16;     // value text under a small knob
-
     bool isFineAdjust (const juce::ModifierKeys& mods) noexcept
     {
         return mods.isShiftDown() || mods.isCommandDown() || mods.isCtrlDown();
     }
 
-    juce::Point<float> onCircle (juce::Point<float> centre, float radius, float angle) noexcept
-    {
-        return centre.getPointOnCircumference (radius, angle);
-    }
-
-    void strokeArc (juce::Graphics& g, juce::Path& scratch, juce::Point<float> centre, float radius,
-                    float from, float to, float thickness)
-    {
-        if (to - from < 0.001f)
-            return;
-
-        scratch.clear();
-        scratch.addCentredArc (centre.x, centre.y, radius, radius, 0.0f, from, to, true);
-        g.strokePath (scratch, juce::PathStrokeType (thickness, juce::PathStrokeType::curved,
-                                                     juce::PathStrokeType::rounded));
-    }
-
     juce::String parameterName (const juce::RangedAudioParameter& p)    { return p.getName (64); }
+
+    /** Width of `text` as it looks: without the letter space after the last letter. */
+    float visibleWidth (const juce::Font& font, const juce::String& text)
+    {
+        return ember::textWidth (font, text) - font.getExtraKerningFactor() * font.getHeight();
+    }
+
+    /** The baseline that puts capital letters of `size` in the vertical middle of `area`. */
+    float capsBaseline (juce::Rectangle<float> area, float size) noexcept
+    {
+        return area.getCentreY() + size * 0.35f;
+    }
+
+    /** `text`, shortened with an ellipsis until it is no wider than `maxWidth`. */
+    juce::String fitted (const juce::Font& font, const juce::String& text, float maxWidth)
+    {
+        if (ember::textWidth (font, text) <= maxWidth)
+            return text;
+
+        static const juce::String ellipsis (juce::CharPointer_UTF8 ("\xe2\x80\xa6"));
+
+        for (auto length = text.length() - 1; length > 0; --length)
+        {
+            const auto shorter = text.substring (0, length).trimEnd() + ellipsis;
+
+            if (ember::textWidth (font, shorter) <= maxWidth)
+                return shorter;
+        }
+
+        return {};
+    }
+
+    juce::TextLayout tooltipLayout (const juce::String& tip, float maxWidth)
+    {
+        const auto title = tip.upToFirstOccurrenceOf ("\n", false, false);
+        const auto body = tip.fromFirstOccurrenceOf ("\n", false, false);
+
+        juce::AttributedString string;
+        string.setJustification (juce::Justification::topLeft);
+        string.setLineSpacing (2.0f);
+        string.append (body.isNotEmpty() ? title + "\n" : title, ember::label (11.0f, Weight::semibold), col::ink);
+
+        if (body.isNotEmpty())
+            string.append (body, ember::label (10.5f, Weight::regular), juce::Colour (0xffb4bac8));
+
+        juce::TextLayout layout;
+        layout.createLayout (string, maxWidth);
+        return layout;
+    }
+
+    constexpr float tooltipWidth = 244.0f;
+    constexpr int tooltipPadX = 11, tooltipPadY = 9;
+}
+
+//==============================================================================
+struct ParamSlider::Knob
+{
+    int size;             // the square the LED ring fits in
+    int segments;
+    float ringWidth;
+    bool knurled;
+    int width;            // of the component
+    int below;            // how far the component reaches below the knob's centre
+    float captionSize, captionTracking, captionBase;   // baselines are below the knob's centre
+    float valueSize, valueBase;
+    int fieldWidth;
+    int dragDistance;     // mouse travel for the whole range
+};
+
+const ParamSlider::Knob& ParamSlider::knob() const noexcept
+{
+    static constexpr Knob hero    { 180, 41, 4.14f, true,  200, 142, 12.0f, 0.208f, 112.0f, 17.0f, 134.0f, 130, 320 };
+    static constexpr Knob mid     { 88,  25, 2.64f, false, 100, 84,  8.5f,  0.18f,  60.0f,  11.5f, 75.0f,  76,  240 };
+    static constexpr Knob small   { 68,  17, 2.38f, false, 80,  74,  8.5f,  0.18f,  51.0f,  11.0f, 66.0f,  76,  220 };
+    static constexpr Knob inlined { 68,  17, 2.38f, false, 132, 58,  8.5f,  0.18f,  52.0f,  11.0f, 52.0f,  64,  220 };
+
+    switch (kind)
+    {
+        case Kind::hero:     return hero;
+        case Kind::mid:      return mid;
+        case Kind::inlined:  return inlined;
+        case Kind::small:
+        case Kind::fader:    break;
+    }
+
+    return small;
 }
 
 //==============================================================================
@@ -52,8 +117,8 @@ public:
         setInterceptsMouseClicks (false, false);
         setJustificationType (juce::Justification::centred);
         setBorderSize ({});
-        setMinimumHorizontalScale (0.8f);
-        setColour (textColourId, Style::text);
+        setMinimumHorizontalScale (0.85f);
+        setColour (textColourId, col::ink);
         setAccessible (false);   // the slider itself reports the value
     }
 
@@ -84,7 +149,7 @@ public:
 
     void refresh()
     {
-        setText (owner.getTextFromValue (owner.getValue()), juce::dontSendNotification);
+        setText (owner.getDisplayText(), juce::dontSendNotification);
     }
 
 private:
@@ -92,15 +157,15 @@ private:
 };
 
 //==============================================================================
-ParamSlider::ParamSlider (juce::AudioProcessorValueTreeState& state, const char* parameterId, Kind k)
+ParamSlider::ParamSlider (juce::AudioProcessorValueTreeState& state, const char* parameterId, Kind k,
+                          const juce::String& captionText)
     : parameter (*state.getParameter (parameterId)),
       kind (k),
+      caption (captionText.toUpperCase()),
+      captionFont (ember::label (knob().captionSize, Weight::semibold, knob().captionTracking)),
+      valueFont (ember::mono (knob().valueSize)),
       field (std::make_unique<ValueField> (*this)),
-      attachment (state, parameterId, *this),
-      reductionFont (Style::semibold (11.0f)),
-      scaleFont (Style::regular (10.0f)),
-      scaleLow (juce::String (getMinimum(), 0)),
-      scaleHigh (juce::String (getMaximum(), 0))
+      attachment (state, parameterId, *this)
 {
     setTitle (parameterName (parameter));
 
@@ -113,34 +178,21 @@ ParamSlider::ParamSlider (juce::AudioProcessorValueTreeState& state, const char*
     setSliderSnapsToMousePosition (false);
     setScrollWheelEnabled (true);
 
-    switch (kind)
+    if (kind == Kind::fader)
     {
-        case Kind::bigKnob:
-            setSliderStyle (RotaryHorizontalVerticalDrag);
-            setRotaryParameters (rotaryStart, rotaryEnd, true);
-            setMouseDragSensitivity (320);
-            field->setFont (Style::semibold (24.0f));
-            break;
-
-        case Kind::knob:
-            setSliderStyle (RotaryHorizontalVerticalDrag);
-            setRotaryParameters (rotaryStart, rotaryEnd, true);
-            setMouseDragSensitivity (220);
-            field->setFont (Style::regular (12.0f));
-            break;
-
-        case Kind::linear:
-            setSliderStyle (LinearHorizontal);
-            field->setFont (Style::regular (12.0f));
-            field->setJustificationType (juce::Justification::centredRight);
-            break;
-
-        case Kind::numberBox:
-            setSliderStyle (RotaryHorizontalVerticalDrag);
-            setMouseDragSensitivity (240);
-            field->setFont (Style::semibold (13.0f));
-            break;
+        setSliderStyle (LinearVertical);
     }
+    else
+    {
+        setSliderStyle (RotaryHorizontalVerticalDrag);
+        setRotaryParameters (ember::knobStart, ember::knobEnd, true);
+        setMouseDragSensitivity (knob().dragDistance);
+    }
+
+    field->setFont (valueFont);
+
+    if (kind == Kind::inlined)
+        field->setJustificationType (juce::Justification::centredLeft);
 
     addAndMakeVisible (*field);
     field->refresh();
@@ -148,17 +200,20 @@ ParamSlider::ParamSlider (juce::AudioProcessorValueTreeState& state, const char*
 
 ParamSlider::~ParamSlider() = default;
 
-void ParamSlider::setReduction (float newReductionDb)
+void ParamSlider::setKnobCentre (int x, int y)
 {
-    newReductionDb = juce::jmax (0.0f, newReductionDb);
+    jassert (kind != Kind::fader);
+    const auto& k = knob();
+    setBounds (x - k.width / 2, y - k.size / 2, k.width, k.size / 2 + k.below);
+}
 
-    // Only what can be seen: a tenth of a dB in the text, a fraction of a degree on the ring.
-    if (std::abs (newReductionDb - reductionDb) < 0.05f)
-        return;
-
-    reductionDb = newReductionDb;
-    reductionText = reductionDb >= 0.05f ? "GR -" + juce::String (reductionDb, 1) + " dB" : juce::String ("GR 0.0 dB");
-    repaint (knobArea().toNearestInt());
+void ParamSlider::setFaderTravel (int top, int bottom)
+{
+    jassert (kind == Kind::fader && bottom > top);
+    faderTop = top;
+    faderBottom = bottom;
+    resized();
+    repaint();
 }
 
 void ParamSlider::setDimmed (bool shouldBeDimmed)
@@ -166,15 +221,8 @@ void ParamSlider::setDimmed (bool shouldBeDimmed)
     if (dimmed != shouldBeDimmed)
     {
         dimmed = shouldBeDimmed;
-        field->setColour (juce::Label::textColourId, dimmed ? Style::textDim : Style::text);
-        repaint();
+        setAlpha (dimmed ? 0.42f : 1.0f);
     }
-}
-
-void ParamSlider::setValueWidth (int width)
-{
-    valueWidth = width;
-    resized();
 }
 
 void ParamSlider::setValueFromUser (double newValue)
@@ -190,58 +238,74 @@ void ParamSlider::setValueFromUser (double newValue)
         onDragEnd();
 }
 
-juce::String ParamSlider::getStatusText() const
+juce::String ParamSlider::getDisplayText()
 {
-    return parameterName (parameter) + "\t" + const_cast<ParamSlider*> (this)->getTextFromValue (getValue());
+    auto text = getTextFromValue (getValue());
+
+    // Levels show their sign, so a boost reads as one at a glance.
+    if (parameter.getLabel() == "dB" && text.getDoubleValue() > 0.0)
+        text = "+" + text;
+
+    return ember::withMinus (text);
 }
 
 //==============================================================================
-juce::Rectangle<float> ParamSlider::knobArea() const
+juce::Point<float> ParamSlider::knobCentre() const noexcept
 {
-    auto bounds = getLocalBounds().toFloat();
-
-    if (kind == Kind::knob)
-        bounds.removeFromBottom ((float) knobFieldHeight + 2.0f);
-
-    const auto size = juce::jmin (bounds.getWidth(), bounds.getHeight());
-    return bounds.withSizeKeepingCentre (size, size);
+    return { (float) getWidth() * 0.5f, (float) knob().size * 0.5f };
 }
 
 juce::Rectangle<int> ParamSlider::fieldArea() const
 {
-    auto bounds = getLocalBounds();
+    const auto& k = knob();
+    const auto fontHeight = valueFont.getHeight();
+    const auto height = (int) std::ceil (fontHeight) + 4;
 
-    switch (kind)
+    // A Label centres its text vertically; this puts the baseline where the design has it.
+    auto topFor = [&] (float baseline)
     {
-        case Kind::bigKnob:
-        {
-            const auto knob = knobArea();
-            const auto width = juce::roundToInt (knob.getWidth() * 0.5f);
-            return juce::Rectangle<int> (width, 28).withCentre (knob.getCentre().toInt().translated (0, -6));
-        }
+        return juce::roundToInt (baseline - valueFont.getAscent() - ((float) height - fontHeight) * 0.5f);
+    };
 
-        case Kind::knob:       return bounds.removeFromBottom (knobFieldHeight);
-        case Kind::linear:     return bounds.removeFromRight (valueWidth);
-        case Kind::numberBox:  return bounds.withTrimmedLeft (14).withTrimmedRight (6);
-    }
+    if (kind == Kind::fader)
+        return { 0, topFor ((float) faderBottom + 40.0f), getWidth(), height };
 
-    return {};
+    const auto centre = knobCentre();
+
+    if (kind == Kind::inlined)
+        return { juce::roundToInt (valueX), topFor (centre.y + k.valueBase), getWidth() - juce::roundToInt (valueX), height };
+
+    return juce::Rectangle<int> (k.fieldWidth, height).withPosition (juce::roundToInt (centre.x) - k.fieldWidth / 2,
+                                                                     topFor (centre.y + k.valueBase));
 }
 
 juce::Slider::SliderLayout ParamSlider::getLayout() const
 {
     SliderLayout layout;
 
-    if (kind == Kind::linear)
-        layout.sliderBounds = getLocalBounds().withTrimmedRight (valueWidth + 6).reduced (7, 0);
+    if (kind == Kind::fader)
+        layout.sliderBounds = { getWidth() / 2 - 18, faderTop, 36, faderBottom - faderTop };
     else
-        layout.sliderBounds = knobArea().toNearestInt();
+        layout.sliderBounds = juce::Rectangle<int> (knob().size, knob().size).withCentre (knobCentre().toInt());
 
     return layout;
 }
 
 void ParamSlider::resized()
 {
+    if (kind == Kind::inlined)
+    {
+        // Caption and value side by side, centred as a pair under the knob. The value's width is
+        // taken from the longest text it can show, so the pair does not shift while it changes.
+        const auto longest = juce::jmax (ember::textWidth (valueFont, ember::withMinus (getTextFromValue (getMaximum()))),
+                                         ember::textWidth (valueFont, ember::withMinus (getTextFromValue (getMinimum()))));
+        const auto captionWidth = visibleWidth (captionFont, caption);
+        const auto total = captionWidth + 8.0f + longest;
+
+        captionX = knobCentre().x - total * 0.5f;
+        valueX = captionX + captionWidth + 8.0f;
+    }
+
     juce::Slider::resized();
     field->setBounds (fieldArea());
 }
@@ -296,257 +360,201 @@ void ParamSlider::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWh
 //==============================================================================
 void ParamSlider::paint (juce::Graphics& g)
 {
-    switch (kind)
-    {
-        case Kind::bigKnob:    paintKnob (g, true);  break;
-        case Kind::knob:       paintKnob (g, false); break;
-        case Kind::linear:     paintLinear (g);      break;
-        case Kind::numberBox:  paintNumberBox (g);   break;
-    }
-}
-
-void ParamSlider::paintKnob (juce::Graphics& g, bool big)
-{
-    const auto area = knobArea();
-    const auto centre = area.getCentre();
-    const auto radius = area.getWidth() * 0.5f;
     const auto hot = isMouseOverOrDragging() && isEnabled();
-
     const auto proportion = (float) valueToProportionOfLength (getValue());
-    const auto angle = rotaryStart + proportion * (rotaryEnd - rotaryStart);
 
-    const auto trackRadius = big ? radius - 13.0f : radius - 3.0f;
-    const auto trackWidth  = big ? 6.0f : 3.5f;
-    const auto bodyRadius  = big ? radius - 24.0f : radius - 9.0f;
-
-    if (big)
+    if (kind == Kind::fader)
     {
-        // Gain reduction, on an outer ring and on the same dB scale as the Gain: the part of
-        // the Gain that the limiter takes back, ending at the pointer. With more reduction than
-        // Gain (a hot input) it starts at 0 dB so its full length still shows.
-        const auto ringRadius = radius - 3.0f;
+        const auto centreX = (float) getWidth() * 0.5f;
+        const auto travel = (float) (faderBottom - faderTop);
 
-        g.setColour (Style::track.withAlpha (0.55f));
-        strokeArc (g, scratch, centre, ringRadius, rotaryStart, rotaryEnd, 1.0f);
+        ember::faderTrack (g, { centreX - 2.0f, (float) faderTop - 8.0f, 4.0f, travel + 16.0f });
 
-        if (reductionDb > 0.0f)
-        {
-            const auto top = juce::jmin (getMaximum(), juce::jmax (getValue(), getMinimum() + (double) reductionDb));
-            const auto toAngle = rotaryStart + (float) valueToProportionOfLength (top) * (rotaryEnd - rotaryStart);
-            const auto fromAngle = rotaryStart + (float) valueToProportionOfLength (top - (double) reductionDb) * (rotaryEnd - rotaryStart);
+        g.setColour (col::tick);
 
-            g.setColour (Style::accent);
-            strokeArc (g, scratch, centre, ringRadius, fromAngle, juce::jmax (toAngle, fromAngle + 0.02f), 4.0f);
-        }
+        for (int i = 0; i < 5; ++i)
+            g.fillRect (centreX + 22.0f, (float) faderTop + travel * (float) i * 0.25f - 0.5f, 6.0f, 1.0f);
 
-        // Ends of the scale.
-        g.setFont (scaleFont);
-        g.setColour (Style::textDim);
-        const auto low = onCircle (centre, radius - 2.0f, rotaryStart);
-        const auto high = onCircle (centre, radius - 2.0f, rotaryEnd);
-        g.drawText (scaleLow, juce::Rectangle<float> (24.0f, 12.0f).withCentre (low.translated (6.0f, 12.0f)), juce::Justification::centred, false);
-        g.drawText (scaleHigh, juce::Rectangle<float> (24.0f, 12.0f).withCentre (high.translated (-6.0f, 12.0f)), juce::Justification::centred, false);
+        const auto y = (float) faderTop + (1.0f - proportion) * travel;
+        ember::faderCap (g, juce::Rectangle<float> (36.0f, 16.0f).withCentre ({ centreX, y }), hot);
+
+        g.setColour (col::inkSoft);
+        ember::text (g, captionFont, caption, centreX, (float) faderBottom + 22.0f, Align::centre);
+        return;
     }
 
-    g.setColour (Style::track);
-    strokeArc (g, scratch, centre, trackRadius, rotaryStart, rotaryEnd, trackWidth);
+    const auto& k = knob();
+    const auto centre = knobCentre();
 
-    g.setColour (dimmed ? Style::textDim.withAlpha (0.6f) : Style::valueArc);
-    strokeArc (g, scratch, centre, trackRadius, rotaryStart, angle, trackWidth);
+    ember::drawKnobBody (g, centre, k.size, k.knurled);
+    ember::ledRing (g, centre, (float) k.size, proportion, k.segments, k.ringWidth, hot);
+    ember::knobPointer (g, centre, (float) k.size, proportion, k.knurled);
 
-    // Body.
-    const auto body = juce::Rectangle<float> (bodyRadius * 2.0f, bodyRadius * 2.0f).withCentre (centre);
-    g.setGradientFill (juce::ColourGradient (hot ? Style::hover.brighter (0.08f) : Style::raised.brighter (0.06f), body.getTopLeft(),
-                                             Style::panel, body.getBottomRight(), false));
-    g.fillEllipse (body);
-    g.setColour (Style::outline.brighter (0.1f));
-    g.drawEllipse (body.reduced (0.5f), 1.0f);
+    g.setColour (kind == Kind::hero ? col::ink : col::inkSoft);
 
-    // Pointer.
-    g.setColour (dimmed ? Style::textDim : Style::text);
-    const auto inner = big ? bodyRadius - 13.0f : bodyRadius * 0.35f;
-    const auto outer = big ? bodyRadius - 5.0f : bodyRadius - 2.5f;
-    g.drawLine ({ onCircle (centre, inner, angle), onCircle (centre, outer, angle) }, big ? 2.5f : 2.0f);
-
-    if (big)
-    {
-        const auto textArea = juce::Rectangle<float> (bodyRadius * 1.4f, 16.0f).withCentre (centre.translated (0.0f, 18.0f));
-
-        g.setFont (reductionFont);
-        g.setColour (reductionDb >= 0.05f ? Style::accent : Style::textDim);
-        g.drawText (reductionText, textArea, juce::Justification::centred, false);
-    }
+    if (kind == Kind::inlined)
+        ember::text (g, captionFont, caption, captionX, centre.y + k.captionBase);
+    else
+        ember::text (g, captionFont, caption, centre.x, centre.y + k.captionBase, Align::centre);
 }
 
-void ParamSlider::paintLinear (juce::Graphics& g)
+//==============================================================================
+KeyButton::KeyButton (const juce::String& name)
+    : juce::Button (name)
 {
-    const auto region = getLayout().sliderBounds.toFloat();
-    const auto y = region.getCentreY();
-    const auto proportion = (float) valueToProportionOfLength (getValue());
-    const auto x = region.getX() + proportion * region.getWidth();
-    const auto hot = isMouseOverOrDragging() && isEnabled();
-
-    const auto track = juce::Rectangle<float> (region.getX() - 3.0f, y - 2.0f, region.getWidth() + 6.0f, 4.0f);
-    g.setColour (Style::track);
-    g.fillRoundedRectangle (track, 2.0f);
-
-    g.setColour (dimmed ? Style::textDim.withAlpha (0.6f) : Style::valueArc);
-    g.fillRoundedRectangle (track.withRight (x), 2.0f);
-
-    const auto thumb = juce::Rectangle<float> (12.0f, 12.0f).withCentre ({ x, y });
-
-    if (hot)
-    {
-        g.setColour (Style::text.withAlpha (0.12f));
-        g.fillEllipse (thumb.expanded (4.0f));
-    }
-
-    g.setColour (dimmed ? Style::textSoft : Style::text);
-    g.fillEllipse (thumb);
-    g.setColour (Style::panel);
-    g.drawEllipse (thumb, 1.5f);
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
 }
 
-void ParamSlider::paintNumberBox (juce::Graphics& g)
+void KeyButton::setKeyBounds (juce::Rectangle<int> keyBounds)
 {
-    const auto bounds = getLocalBounds().toFloat().reduced (0.5f);
-    const auto hot = isMouseOverOrDragging() && isEnabled();
+    setBounds (keyBounds.expanded (ember::keyMargin));
+}
 
-    g.setColour (hot ? Style::hover : Style::raised);
-    g.fillRoundedRectangle (bounds, Style::radiusSmall);
-    g.setColour (hot ? Style::textDim : Style::outline.brighter (0.15f));
-    g.drawRoundedRectangle (bounds, Style::radiusSmall, Style::outlineWidth);
+bool KeyButton::hitTest (int x, int y)
+{
+    return getLocalBounds().reduced (ember::keyMargin).contains (x, y);
+}
 
-    // Two small arrows: this box can be dragged.
-    const auto cx = bounds.getX() + 9.0f;
-    const auto cy = bounds.getCentreY();
-    juce::Path arrows;
-    arrows.addTriangle (cx - 3.0f, cy - 2.0f, cx + 3.0f, cy - 2.0f, cx, cy - 6.0f);
-    arrows.addTriangle (cx - 3.0f, cy + 2.0f, cx + 3.0f, cy + 2.0f, cx, cy + 6.0f);
-    g.setColour (hot ? Style::textSoft : Style::textDim);
-    g.fillPath (arrows);
+juce::Rectangle<float> KeyButton::keyArea() const noexcept
+{
+    return getLocalBounds().reduced (ember::keyMargin).toFloat();
+}
+
+ember::KeyState KeyButton::keyState (bool isHighlighted, bool isDown) const noexcept
+{
+    return { getToggleState(), (isHighlighted || isDown) && isEnabled(), isDown };
 }
 
 //==============================================================================
 ParamToggle::ParamToggle (juce::AudioProcessorValueTreeState& state, const char* parameterId, Kind k,
                           const juce::String& caption)
-    : parameter (*state.getParameter (parameterId)),
+    : KeyButton (parameterName (*state.getParameter (parameterId))),
+      parameter (*state.getParameter (parameterId)),
       kind (k),
-      font (Style::semibold (11.5f)),
+      font (ember::label (8.5f, Weight::semibold, 0.14f)),
       attachment (state, parameterId, *this)
 {
-    setButtonText (caption.isNotEmpty() ? caption : parameterName (parameter));
+    setButtonText ((caption.isNotEmpty() ? caption : parameterName (parameter)).toUpperCase());
     setTitle (parameterName (parameter));
-    setMouseCursor (juce::MouseCursor::PointingHandCursor);
-}
-
-juce::String ParamToggle::getStatusText() const
-{
-    return parameterName (parameter) + "\t" + (getToggleState() ? "On" : "Off");
 }
 
 void ParamToggle::paintButton (juce::Graphics& g, bool isHighlighted, bool isDown)
 {
-    const auto on = getToggleState();
-    const auto bounds = getLocalBounds().toFloat().reduced (0.5f);
-    const auto hot = isHighlighted || isDown;
-
-    if (kind == Kind::check)
-    {
-        auto content = bounds;
-        const auto led = juce::Rectangle<float> (7.0f, 7.0f).withCentre ({ content.getX() + 4.5f, content.getCentreY() });
-        content.removeFromLeft (15.0f);
-
-        if (on)
-        {
-            g.setColour (Style::accent.withAlpha (0.25f));
-            g.fillEllipse (led.expanded (3.0f));
-        }
-
-        g.setColour (on ? Style::accent : (hot ? Style::textDim : Style::track.brighter (0.2f)));
-        g.fillEllipse (led);
-
-        g.setFont (font);
-        g.setColour (on || hot ? Style::text : Style::textSoft);
-        g.drawFittedText (getButtonText(), content.toNearestInt(), juce::Justification::centredLeft, 1, 0.85f);
-        return;
-    }
-
-    if (kind == Kind::pill || kind == Kind::bypass)
-    {
-        const auto activeFill = kind == Kind::bypass ? Style::accentSoft : Style::raised.brighter (0.05f);
-
-        g.setColour (on ? activeFill : (hot ? Style::hover : Style::raised));
-        g.fillRoundedRectangle (bounds, Style::radiusSmall);
-        g.setColour (on ? Style::accent.withAlpha (kind == Kind::bypass ? 0.9f : 0.55f)
-                        : (hot ? Style::textDim : Style::outline.brighter (0.15f)));
-        g.drawRoundedRectangle (bounds, Style::radiusSmall, Style::outlineWidth);
-
-        auto content = bounds.reduced (9.0f, 0.0f);
-        const auto iconArea = content.removeFromLeft (12.0f);
-        content.removeFromLeft (6.0f);
-
-        if (kind == Kind::bypass)
-        {
-            const auto c = iconArea.getCentre();
-            juce::Path icon;
-            icon.addCentredArc (c.x, c.y, 4.5f, 4.5f, 0.0f, pi * 0.22f, pi * 1.78f, true);
-            icon.startNewSubPath (c.x, c.y - 6.0f);
-            icon.lineTo (c.x, c.y - 1.5f);
-            g.setColour (on ? Style::accent : (hot ? Style::text : Style::textSoft));
-            g.strokePath (icon, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        }
-        else
-        {
-            const auto led = juce::Rectangle<float> (7.0f, 7.0f).withCentre (iconArea.getCentre());
-
-            if (on)
-            {
-                g.setColour (Style::accent.withAlpha (0.25f));
-                g.fillEllipse (led.expanded (3.0f));
-            }
-
-            g.setColour (on ? Style::accent : Style::track.brighter (0.2f));
-            g.fillEllipse (led);
-        }
-
-        g.setFont (font);
-        g.setColour (on || hot ? Style::text : Style::textSoft);
-        g.drawFittedText (getButtonText(), content.toNearestInt(), juce::Justification::centredLeft, 1, 0.85f);
-        return;
-    }
-
-    const auto size = juce::jmin (bounds.getWidth(), bounds.getHeight());
-    const auto square = bounds.withSizeKeepingCentre (size, size);
-    const auto c = square.getCentre();
-    const auto colour = on ? Style::accent : (hot ? Style::text : Style::textDim);
-    const juce::PathStrokeType stroke (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
-
-    if (hot)
-    {
-        g.setColour (Style::hover);
-        g.fillRoundedRectangle (square, Style::radiusSmall);
-    }
-
-    juce::Path icon;
+    const auto area = keyArea();
+    const auto state = keyState (isHighlighted, isDown);
 
     if (kind == Kind::power)
     {
-        const auto r = size * 0.3f;
-        icon.addCentredArc (c.x, c.y + 0.5f, r, r, 0.0f, pi * 0.22f, pi * 1.78f, true);
-        icon.startNewSubPath (c.x, c.y - r - 1.5f);
-        icon.lineTo (c.x, c.y - 1.0f);
-    }
-    else // chain
-    {
-        const auto w = size * 0.36f, h = size * 0.26f;
-        const auto gap = on ? -w * 0.32f : w * 0.12f;
-        icon.addRoundedRectangle (c.x - gap * 0.5f - w, c.y - h * 0.5f, w, h, h * 0.5f);
-        icon.addRoundedRectangle (c.x + gap * 0.5f, c.y - h * 0.5f, w, h, h * 0.5f);
+        ember::powerSwitch (g, area, state.on, state.hot);
+        return;
     }
 
+    const auto bypass = kind == Kind::bypass;
+    ember::key (g, area, state, bypass ? area.getHeight() * 0.5f : 6.0f);
+
+    const auto textWidth = visibleWidth (font, getButtonText());
+    const auto markWidth = kind == Kind::key ? 5.0f : (bypass ? 11.0f : 0.0f);
+    const auto gap = markWidth > 0.0f ? 7.0f : 0.0f;
+    auto x = area.getCentreX() - (markWidth + gap + textWidth) * 0.5f;
+    const auto colour = ember::keyTextColour (state, bypass);
+
+    if (kind == Kind::key)
+        ember::lamp (g, { x + 2.5f, area.getCentreY() }, state.on);
+
     g.setColour (colour);
-    g.strokePath (icon, stroke);
+
+    if (bypass)
+        ember::icon (g, ember::Icon::power, juce::Rectangle<float> (11.0f, 11.0f).withCentre ({ x + 5.5f, area.getCentreY() }), 2.2f);
+
+    x += markWidth + gap;
+    ember::text (g, font, getButtonText(), x, capsBaseline (area, 8.5f));
+}
+
+//==============================================================================
+IconKey::IconKey (ember::Icon i, const juce::String& name)
+    : KeyButton (name), icon (i)
+{
+    setTitle (name);
+}
+
+void IconKey::paintButton (juce::Graphics& g, bool isHighlighted, bool isDown)
+{
+    const auto area = keyArea();
+    const auto state = keyState (isHighlighted, isDown);
+
+    ember::key (g, area, state);
+    g.setColour (ember::keyTextColour (state).withMultipliedAlpha (isEnabled() ? 1.0f : 0.4f));
+    ember::icon (g, icon, juce::Rectangle<float> (13.0f, 13.0f).withCentre (area.getCentre()));
+}
+
+//==============================================================================
+FlatButton::FlatButton (const juce::String& buttonText, const juce::String& statusText)
+    : juce::Button (buttonText), font (ember::label (9.0f, Weight::semibold, 0.12f))
+{
+    setTitle (buttonText);
+    setDescription (statusText.fromFirstOccurrenceOf ("\t", false, false));
+    setTooltip (getDescription());
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+}
+
+void FlatButton::paintButton (juce::Graphics& g, bool isHighlighted, bool isDown)
+{
+    const auto area = getLocalBounds().toFloat().reduced (1.0f);
+    const ember::KeyState state { false, (isHighlighted || isDown) && isEnabled(), isDown };
+
+    ember::key (g, area, state);
+
+    const auto caption = getButtonText().toUpperCase();
+    const auto width = visibleWidth (font, caption);
+    const auto available = area.getWidth() - 10.0f;
+    auto fittedFont = font;
+
+    if (width > available && width > 0.0f)
+        fittedFont.setHorizontalScale (juce::jmax (0.7f, available / width));
+
+    g.setColour (ember::keyTextColour (state).withMultipliedAlpha (isEnabled() ? 1.0f : 0.4f));
+    ember::text (g, fittedFont, caption, area.getCentreX(), capsBaseline (area, 9.0f), Align::centre);
+}
+
+//==============================================================================
+SoftKey::SoftKey (const juce::String& name, Mark m)
+    : juce::Button (name), mark (m), font (ember::label (8.0f, Weight::semibold, 0.14f))
+{
+    setButtonText (name.toUpperCase());
+    setTitle (name);
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+}
+
+void SoftKey::paintButton (juce::Graphics& g, bool isHighlighted, bool isDown)
+{
+    const auto area = getLocalBounds().toFloat();
+    const ember::KeyState state { getToggleState(), isHighlighted || isDown, isDown };
+    const auto colour = ember::softKeyTextColour (state);
+
+    ember::softKey (g, area, state);
+
+    const auto caption = getButtonText();
+    const auto textWidth = caption.isEmpty() ? 0.0f : visibleWidth (font, caption);
+    const auto markWidth = mark == Mark::dot ? 4.0f : mark == Mark::reset ? 10.0f : mark == Mark::expand ? 11.0f : 0.0f;
+    const auto gap = markWidth > 0.0f && textWidth > 0.0f ? 6.0f : 0.0f;
+    auto x = area.getCentreX() - (markWidth + gap + textWidth) * 0.5f;
+    const auto markArea = juce::Rectangle<float> (markWidth, markWidth).withCentre ({ x + markWidth * 0.5f, area.getCentreY() });
+
+    g.setColour (colour);
+
+    if (mark == Mark::dot)
+        g.fillEllipse (markArea);
+    else if (mark == Mark::reset)
+        ember::icon (g, ember::Icon::reset, markArea, 2.2f);
+    else if (mark == Mark::expand)
+        ember::icon (g, ember::Icon::expand, markArea, 2.0f);
+
+    x += markWidth + gap;
+
+    if (state.on)
+        ember::glowText (g, font, caption, x, capsBaseline (area, 8.0f), Align::left, colour, col::glow.withAlpha (0.55f), 4);
+    else
+        ember::text (g, font, caption, x, capsBaseline (area, 8.0f));
 }
 
 //==============================================================================
@@ -554,7 +562,8 @@ class ChoiceSelector::Segment final : public juce::Button
 {
 public:
     Segment (ChoiceSelector& o, const juce::String& name, int i)
-        : juce::Button (name), owner (o), index (i), font (Style::semibold (11.0f))
+        : juce::Button (name), owner (o), index (i), text (name.toUpperCase()),
+          font (ember::label (8.5f, Weight::semibold, 0.12f))
     {
         setTitle (name);
         setClickingTogglesState (true);
@@ -571,41 +580,27 @@ public:
 
     void paintButton (juce::Graphics& g, bool isHighlighted, bool isDown) override
     {
+        const auto area = getLocalBounds().toFloat();
         const auto on = getToggleState();
-        const auto bounds = getLocalBounds().toFloat().reduced (2.0f);
 
         if (on)
-        {
-            g.setColour (Style::hover.brighter (0.06f));
-            g.fillRoundedRectangle (bounds, Style::radiusSmall - 1.0f);
+            ember::wellSegment (g, area);
 
-            g.setColour (owner.dimmed ? Style::textDim : Style::accent);
-
-            if (owner.vertical)
-                g.fillRoundedRectangle (bounds.withWidth (2.0f).reduced (0.0f, bounds.getHeight() * 0.25f), 1.0f);
-            else
-                g.fillRoundedRectangle (bounds.withTop (bounds.getBottom() - 2.0f).reduced (bounds.getWidth() * 0.3f, 0.0f), 1.0f);
-        }
-        else if (isHighlighted || isDown)
-        {
-            g.setColour (Style::hover);
-            g.fillRoundedRectangle (bounds, Style::radiusSmall - 1.0f);
-        }
-
-        g.setFont (font);
-        g.setColour (on || isHighlighted ? Style::text : Style::textSoft);
-        g.drawFittedText (getButtonText(), getLocalBounds().reduced (3, 0), juce::Justification::centred, 1, 0.8f);
+        g.setColour (on ? col::lit : ((isHighlighted || isDown) ? col::ink : col::inkSoft));
+        ember::text (g, font, text, area.getCentreX(), capsBaseline (area, 8.5f), Align::centre);
     }
 
 private:
     ChoiceSelector& owner;
     const int index;
+    const juce::String text;
     juce::Font font;
 };
 
-ChoiceSelector::ChoiceSelector (juce::AudioProcessorValueTreeState& state, const char* parameterId, bool isVertical)
+ChoiceSelector::ChoiceSelector (juce::AudioProcessorValueTreeState& state, const char* parameterId,
+                                std::initializer_list<int> segmentWidths)
     : parameter (*state.getParameter (parameterId)),
-      vertical (isVertical),
+      widths (segmentWidths),
       attachment (parameter, [this] (float value) { parameterChanged (value); }, state.undoManager)
 {
     setTitle (parameterName (parameter));
@@ -620,6 +615,12 @@ ChoiceSelector::ChoiceSelector (juce::AudioProcessorValueTreeState& state, const
 
 ChoiceSelector::~ChoiceSelector() = default;
 
+void ChoiceSelector::setSegmentTooltip (int index, const juce::String& tooltip)
+{
+    if (auto* segment = segments[index])
+        segment->setTooltip (tooltip);
+}
+
 void ChoiceSelector::parameterChanged (float value)
 {
     const auto index = juce::roundToInt (value);
@@ -628,80 +629,138 @@ void ChoiceSelector::parameterChanged (float value)
         segments[i]->setToggleState (i == index, juce::dontSendNotification);
 }
 
-void ChoiceSelector::setDimmed (bool shouldBeDimmed)
-{
-    if (dimmed != shouldBeDimmed)
-    {
-        dimmed = shouldBeDimmed;
-        repaint();
-
-        for (auto* segment : segments)
-            segment->repaint();
-    }
-}
-
-juce::String ChoiceSelector::getStatusText() const
-{
-    return parameterName (parameter) + "\t" + parameter.getCurrentValueAsText();
-}
-
 void ChoiceSelector::paint (juce::Graphics& g)
 {
-    const auto bounds = getLocalBounds().toFloat().reduced (0.5f);
-    g.setColour (Style::well);
-    g.fillRoundedRectangle (bounds, Style::radiusSmall);
-    g.setColour (Style::outline);
-    g.drawRoundedRectangle (bounds, Style::radiusSmall, Style::outlineWidth);
+    // One unit is left free under the well for its lit lower edge.
+    ember::well (g, getLocalBounds().toFloat().withTrimmedBottom (1.0f));
 }
 
 void ChoiceSelector::resized()
 {
     const auto count = segments.size();
-    auto area = getLocalBounds();
+    auto area = getLocalBounds().withTrimmedBottom (1).reduced (2);
+    const auto gap = 2;
+    const auto equal = count > 0 ? (area.getWidth() - gap * (count - 1)) / count : 0;
 
     for (int i = 0; i < count; ++i)
     {
-        if (vertical)
-        {
-            const auto height = area.getHeight() / (count - i);
-            segments[i]->setBounds (area.removeFromTop (height));
-        }
-        else
-        {
-            const auto width = area.getWidth() / (count - i);
-            segments[i]->setBounds (area.removeFromLeft (width));
-        }
+        const auto width = i == count - 1 ? area.getWidth() : (widths.size() == count ? widths[i] : equal);
+        segments[i]->setBounds (area.removeFromLeft (width));
+        area.removeFromLeft (gap);
     }
 }
 
 //==============================================================================
-FlatButton::FlatButton (const juce::String& buttonText, const juce::String& statusText)
-    : juce::Button (buttonText), status (statusText), font (Style::semibold (11.5f))
+ActivityMeter::ActivityMeter (const juce::String& captionText, float range, bool plus, int width)
+    : caption (captionText.toUpperCase()), rangeDb (range), showPlus (plus), barWidth (width),
+      text ("0.0 dB"),
+      captionFont (ember::label (8.0f, Weight::semibold, 0.18f)),
+      valueFont (ember::mono (9.0f))
 {
-    setTitle (buttonText);
-    // The status line shows "name<TAB>value" from getStatusText() plus this description, so the
-    // description must hold only the part after the tab, or the text would appear twice.
-    setDescription (statusText.fromFirstOccurrenceOf ("\t", false, false));
+    setTitle (captionText);
+}
+
+void ActivityMeter::update (float valueDb, float secondsElapsed)
+{
+    const auto target = juce::jmax (0.0f, valueDb);
+    const auto next = target >= shown ? target : juce::jmax (target, shown - 12.0f * secondsElapsed);
+
+    if (std::abs (next - shown) < 0.02f && ! (next <= 0.0f && shown > 0.0f))
+        return;
+
+    shown = next;
+
+    const auto rounded = std::round (shown * 10.0f) / 10.0f;
+    text = (showPlus && rounded > 0.0f ? "+" : "") + juce::String (rounded, 1) + " dB";
+    repaint();
+}
+
+void ActivityMeter::paint (juce::Graphics& g)
+{
+    const auto area = getLocalBounds().toFloat();
+    const auto captionWidth = visibleWidth (captionFont, caption);
+    const auto valueWidth = ember::textWidth (valueFont, showPlus ? "+10.0 dB" : "10.0 dB");
+    auto x = area.getCentreX() - (captionWidth + 8.0f + (float) barWidth + 8.0f + valueWidth) * 0.5f;
+
+    g.setColour (col::inkSoft);
+    ember::text (g, captionFont, caption, x, area.getCentreY() + 2.8f);
+    x += captionWidth + 8.0f;
+
+    ember::activityBar (g, { x, area.getCentreY() - 3.0f, (float) barWidth, 6.0f }, shown / rangeDb);
+    x += (float) barWidth + 8.0f;
+
+    g.setColour (col::inkSoft);
+    ember::text (g, valueFont, text, x, area.getCentreY() + 3.2f);
+}
+
+//==============================================================================
+PresetDisplay::PresetDisplay()
+    : juce::Button ("Preset"),
+      categoryFont (ember::label (8.0f, Weight::semibold, 0.125f)),
+      nameFont (ember::label (12.0f, Weight::regular))
+{
+    setTitle ("Preset");
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
 }
 
-void FlatButton::paintButton (juce::Graphics& g, bool isHighlighted, bool isDown)
+void PresetDisplay::setPreset (const juce::String& newCategory, const juce::String& newName, bool isModified)
 {
-    const auto bounds = getLocalBounds().toFloat().reduced (0.5f);
+    const auto upper = newCategory.toUpperCase();
+
+    if (upper == category && newName == name && isModified == modified)
+        return;
+
+    category = upper;
+    name = newName;
+    modified = isModified;
+
+    setDescription (name.isEmpty() ? juce::String ("No preset") : name + (modified ? ", modified" : ""));
+    repaint();
+}
+
+void PresetDisplay::paintButton (juce::Graphics& g, bool isHighlighted, bool isDown)
+{
+    const auto area = getLocalBounds().toFloat().reduced (1.0f, 1.0f).withTrimmedBottom (1.0f);
     const auto hot = isHighlighted || isDown;
 
-    g.setColour (isDown ? Style::hover.brighter (0.05f) : (hot ? Style::hover : Style::raised));
-    g.fillRoundedRectangle (bounds, Style::radiusSmall);
-    g.setColour (hot ? Style::textDim : Style::outline.brighter (0.15f));
-    g.drawRoundedRectangle (bounds, Style::radiusSmall, Style::outlineWidth);
+    ember::lcd (g, area);
 
-    g.setFont (font);
-    g.setColour (hot ? Style::text : Style::textSoft);
-    g.drawFittedText (getButtonText(), getLocalBounds().reduced (6, 0), juce::Justification::centred, 1, 0.85f);
+    const auto baseline = area.getCentreY() + 4.2f;
+    const auto chevronArea = juce::Rectangle<float> (12.0f, 12.0f).withCentre ({ area.getRight() - 14.0f, area.getCentreY() });
+    const auto dividerX = area.getRight() - 27.0f;
+    const auto dotX = dividerX - 14.0f;
+    auto x = area.getX() + 12.0f;
+
+    if (category.isNotEmpty())
+    {
+        g.setColour (col::screenSoft);
+        ember::text (g, categoryFont, category, x, baseline - 0.4f);
+        x += visibleWidth (categoryFont, category) + 12.0f;
+    }
+
+    const auto shownName = name.isEmpty() ? juce::String ("No preset") : name;
+    ember::glowText (g, nameFont, fitted (nameFont, shownName, dotX - 10.0f - x), x, baseline, Align::left,
+                     name.isEmpty() ? col::screenSoft : col::screenInk, col::glow.withAlpha (name.isEmpty() ? 0.0f : 0.45f), 4);
+
+    if (modified)
+    {
+        juce::Path dot;
+        dot.addEllipse (juce::Rectangle<float> (6.0f, 6.0f).withCentre ({ dotX, area.getCentreY() }));
+        ember::shadow (g, dot, col::glow.withAlpha (0.9f), 4);
+        g.setColour (col::glow);
+        g.fillPath (dot);
+    }
+
+    g.setColour (juce::Colours::white.withAlpha (hot ? 0.3f : 0.16f));
+    g.fillRect (dividerX, area.getCentreY() - 7.0f, 1.0f, 14.0f);
+    g.setColour (hot ? col::screenInk : col::screenSoft);
+    ember::icon (g, ember::Icon::down, chevronArea);
 }
 
 //==============================================================================
 LookAndFeel::LookAndFeel()
+    : menuFont (ember::label (11.5f, Weight::regular)),
+      headerFont (ember::label (8.0f, Weight::semibold, 0.16f))
 {
     setColour (juce::ResizableWindow::backgroundColourId, Style::background);
 
@@ -717,6 +776,11 @@ LookAndFeel::LookAndFeel()
     setColour (juce::TextEditor::outlineColourId, Style::outline);
     setColour (juce::TextEditor::focusedOutlineColourId, Style::accent);
     setColour (juce::CaretComponent::caretColourId, Style::text);
+
+    setColour (juce::PopupMenu::backgroundColourId, col::panel);
+    setColour (juce::PopupMenu::textColourId, col::ink);
+    setColour (juce::PopupMenu::highlightedBackgroundColourId, col::glow.withAlpha (0.16f));
+    setColour (juce::PopupMenu::highlightedTextColourId, col::lit);
 }
 
 juce::Slider::SliderLayout LookAndFeel::getSliderLayout (juce::Slider& slider)
@@ -734,11 +798,7 @@ juce::Font LookAndFeel::getLabelFont (juce::Label& label)
 
 void LookAndFeel::drawCornerResizer (juce::Graphics& g, int w, int h, bool isMouseOver, bool isMouseDragging)
 {
-    const auto size = (float) juce::jmin (w, h);
-    g.setColour ((isMouseOver || isMouseDragging) ? Style::textSoft : Style::textDim.withAlpha (0.6f));
-
-    for (float i = 0.3f; i < 1.0f; i += 0.3f)
-        g.drawLine ((float) w - size * i, (float) h - 2.0f, (float) w - 2.0f, (float) h - size * i, 1.2f);
+    ember::cornerGrip (g, juce::Rectangle<int> (w, h).toFloat().reduced (2.0f), isMouseOver || isMouseDragging);
 }
 
 void LookAndFeel::fillTextEditorBackground (juce::Graphics& g, int width, int height, juce::TextEditor& editor)
@@ -753,6 +813,125 @@ void LookAndFeel::drawTextEditorOutline (juce::Graphics& g, int width, int heigh
     g.setColour (editor.findColour (focused ? juce::TextEditor::focusedOutlineColourId
                                             : juce::TextEditor::outlineColourId));
     g.drawRoundedRectangle (juce::Rectangle<int> (width, height).toFloat().reduced (0.5f), Style::radiusSmall, 1.0f);
+}
+
+//==============================================================================
+juce::Font LookAndFeel::getPopupMenuFont()
+{
+    return menuFont;
+}
+
+int LookAndFeel::getPopupMenuBorderSize()
+{
+    return 5;
+}
+
+void LookAndFeel::drawPopupMenuBackground (juce::Graphics& g, int width, int height)
+{
+    const auto bounds = juce::Rectangle<int> (width, height).toFloat();
+
+    g.fillAll (juce::Colour (0xff050608));
+    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff1c1f27), 0.0f, 0.0f,
+                                             juce::Colour (0xff14161b), 0.0f, bounds.getBottom(), false));
+    g.fillRoundedRectangle (bounds.reduced (1.0f), 5.0f);
+    g.setColour (juce::Colours::white.withAlpha (0.08f));
+    g.drawRoundedRectangle (bounds.reduced (1.5f), 4.5f, 1.0f);
+}
+
+void LookAndFeel::getIdealPopupMenuItemSize (const juce::String& text, bool isSeparator, int,
+                                             int& idealWidth, int& idealHeight)
+{
+    if (isSeparator)
+    {
+        idealWidth = 50;
+        idealHeight = 9;
+        return;
+    }
+
+    idealWidth = juce::roundToInt (ember::textWidth (menuFont, text)) + 52;
+    idealHeight = 24;
+}
+
+void LookAndFeel::drawPopupMenuItem (juce::Graphics& g, const juce::Rectangle<int>& area, bool isSeparator, bool isActive,
+                                     bool isHighlighted, bool isTicked, bool hasSubMenu, const juce::String& text,
+                                     const juce::String& shortcutKeyText, const juce::Drawable*, const juce::Colour*)
+{
+    const auto bounds = area.toFloat();
+
+    if (isSeparator)
+    {
+        ember::grooveH (g, bounds.getX() + 8.0f, bounds.getCentreY() - 1.0f, bounds.getWidth() - 16.0f);
+        return;
+    }
+
+    const auto lit = isHighlighted && isActive;
+
+    if (lit)
+    {
+        g.setColour (col::glow.withAlpha (0.16f));
+        g.fillRoundedRectangle (bounds.reduced (4.0f, 1.0f), 4.0f);
+    }
+
+    if (isTicked)
+    {
+        juce::Path dot;
+        dot.addEllipse (juce::Rectangle<float> (5.0f, 5.0f).withCentre ({ bounds.getX() + 15.0f, bounds.getCentreY() }));
+        ember::shadow (g, dot, col::glow.withAlpha (0.9f), 3);
+        g.setColour (col::lamp);
+        g.fillPath (dot);
+    }
+
+    const auto colour = ! isActive ? col::inkFaint.withAlpha (0.55f) : (lit || isTicked ? col::lit : col::ink);
+    const auto baseline = bounds.getCentreY() + 4.0f;
+
+    g.setColour (colour);
+    ember::text (g, menuFont, text, bounds.getX() + 26.0f, baseline);
+
+    if (shortcutKeyText.isNotEmpty())
+    {
+        g.setColour (col::inkFaint);
+        ember::text (g, menuFont, shortcutKeyText, bounds.getRight() - 12.0f, baseline, Align::right);
+    }
+
+    if (hasSubMenu)
+    {
+        g.setColour (colour);
+        ember::icon (g, ember::Icon::next, juce::Rectangle<float> (11.0f, 11.0f).withCentre ({ bounds.getRight() - 13.0f, bounds.getCentreY() }));
+    }
+}
+
+void LookAndFeel::drawPopupMenuSectionHeader (juce::Graphics& g, const juce::Rectangle<int>& area, const juce::String& sectionName)
+{
+    g.setColour (col::inkFaint);
+    ember::text (g, headerFont, sectionName.toUpperCase(), (float) area.getX() + 12.0f, (float) area.getCentreY() + 4.5f);
+}
+
+//==============================================================================
+juce::Rectangle<int> LookAndFeel::getTooltipBounds (const juce::String& tipText, juce::Point<int> screenPos,
+                                                    juce::Rectangle<int> parentArea)
+{
+    const auto layout = tooltipLayout (tipText, tooltipWidth);
+    const auto width = juce::roundToInt (std::ceil (layout.getWidth())) + 2 * tooltipPadX;
+    const auto height = juce::roundToInt (std::ceil (layout.getHeight())) + 2 * tooltipPadY;
+
+    return juce::Rectangle<int> (screenPos.x > parentArea.getCentreX() ? screenPos.x - (width + 12) : screenPos.x + 16,
+                                 screenPos.y > parentArea.getCentreY() ? screenPos.y - (height + 8) : screenPos.y + 18,
+                                 width, height)
+               .constrainedWithin (parentArea);
+}
+
+void LookAndFeel::drawTooltip (juce::Graphics& g, const juce::String& text, int width, int height)
+{
+    const auto bounds = juce::Rectangle<int> (width, height).toFloat();
+
+    g.fillAll (juce::Colour (0xff050608));
+    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff20232c), 0.0f, 0.0f,
+                                             juce::Colour (0xff16181e), 0.0f, bounds.getBottom(), false));
+    g.fillRoundedRectangle (bounds.reduced (1.0f), 5.0f);
+    g.setColour (juce::Colours::white.withAlpha (0.1f));
+    g.drawRoundedRectangle (bounds.reduced (1.5f), 4.5f, 1.0f);
+
+    tooltipLayout (text, tooltipWidth).draw (g, bounds.reduced ((float) tooltipPadX, (float) tooltipPadY));
 }
 
 } // namespace ui

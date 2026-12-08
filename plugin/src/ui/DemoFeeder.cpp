@@ -224,6 +224,11 @@ std::unique_ptr<DemoFeeder> DemoFeeder::createIfRequested ([[maybe_unused]] juce
         && juce::JUCEApplicationBase::isStandaloneApp()
         && juce::JUCEApplicationBase::getCommandLineParameterArray().contains ("--demo"))
     {
+        // "--demo-preset=N" starts the demo on factory preset N, to look at other settings.
+        for (const auto& argument : juce::JUCEApplicationBase::getCommandLineParameterArray())
+            if (argument.startsWith ("--demo-preset="))
+                processor.setCurrentProgram (argument.fromFirstOccurrenceOf ("=", false, false).getIntValue());
+
         return std::make_unique<Feeder> (processor);
     }
    #endif

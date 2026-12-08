@@ -11,40 +11,6 @@ namespace ui
 void drawLogoMark (juce::Graphics&, juce::Rectangle<float> area);
 
 //==============================================================================
-/** A module in the bottom strip: a card with a title, an optional on/off switch in its header,
-    and an optional small control at the right of the header. The editor places the module's
-    controls inside getBodyArea(). */
-class ModuleCard final : public juce::Component
-{
-public:
-    explicit ModuleCard (const juce::String& title);
-
-    /** The module's on/off switch (owned by the caller), shown left of the title. */
-    void setPowerSwitch (ParamToggle* toggle);
-
-    /** A small control (owned by the caller) at the right end of the header. */
-    void setHeaderAccessory (juce::Component* component);
-
-    /** True if the module has no switch or its switch is on. */
-    bool isOn() const;
-
-    juce::Rectangle<int> getBodyArea() const;
-
-    void paint (juce::Graphics&) override;
-    void resized() override;
-
-    static constexpr int headerHeight = 30;
-
-private:
-    juce::String title;
-    ParamToggle* power = nullptr;
-    juce::Component* accessory = nullptr;
-    juce::Font titleFont;
-
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ModuleCard)
-};
-
-//==============================================================================
 /** Product name, version and company, over a dimmed editor. Closes on Escape, on its Close
     button, or on a click outside the card. Below the text is an area for content supplied by
     others (the licence status): see setExtra(). */
@@ -76,6 +42,54 @@ private:
     juce::Font nameFont, lineFont, companyFont, smallFont;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AboutPanel)
+};
+
+//==============================================================================
+/** A small question over a dimmed editor: a name to type (Save As, Rename), a yes/no question
+    (Delete, Replace) or a message. Return confirms, Escape or a click outside the card cancels.
+    The editor keeps one, hidden, and shows it with one of the ask...() calls. */
+class PromptPanel final : public juce::Component
+{
+public:
+    PromptPanel();
+    ~PromptPanel() override;
+
+    /** Asks for a line of text. `onConfirm` gets what was typed, trimmed; it is not called for
+        an empty text. */
+    void askForText (const juce::String& title, const juce::String& message, const juce::String& initialText,
+                     const juce::String& confirmText, std::function<void (const juce::String&)> onConfirm);
+
+    /** Asks a yes/no question. */
+    void askToConfirm (const juce::String& title, const juce::String& message, const juce::String& confirmText,
+                       std::function<void()> onConfirm);
+
+    /** Shows a message with a single OK. */
+    void showMessage (const juce::String& title, const juce::String& message);
+
+    /** Called after the panel has hidden itself (to hand the keyboard focus back). */
+    std::function<void()> onClose;
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+    bool keyPressed (const juce::KeyPress&) override;
+
+private:
+    juce::Rectangle<int> cardArea() const;
+    void open (const juce::String& title, const juce::String& message, const juce::String& confirmText, bool withText, bool withCancel);
+    void confirm();
+    void close();
+
+    juce::String title, message;
+    juce::TextEditor field;
+    FlatButton confirmButton { "OK", "OK\tConfirm" };
+    FlatButton cancelButton { "Cancel", "Cancel\tClose without changing anything" };
+    std::function<void (const juce::String&)> textCallback;
+    std::function<void()> plainCallback;
+    bool hasText = false;
+    juce::Font titleFont, messageFont;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PromptPanel)
 };
 
 } // namespace ui

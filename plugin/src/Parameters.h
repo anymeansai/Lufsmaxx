@@ -20,7 +20,7 @@ namespace id
     inline constexpr const char* output          = "output";
     inline constexpr const char* link            = "link";             ///< "Gain Match"; UI behaviour only, see below
     inline constexpr const char* truePeak        = "truepeak";
-    inline constexpr const char* character       = "character";
+    inline constexpr const char* character       = "character";        ///< shown as "Response" (the ID is permanent)
     inline constexpr const char* style           = "style";
     inline constexpr const char* liftOn          = "liftOn";
     inline constexpr const char* lift            = "lift";

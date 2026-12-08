@@ -37,7 +37,7 @@ xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/LufsMaxx.vst3
 | Output | Output ceiling (-20 to 0 dBFS). |
 | Link | While on, dragging Gain moves Output the other way, for level-matched listening. |
 | True Peak | Limits peaks between samples too. |
-| Character | Low: fast and loud. High: slow and smooth. |
+| Response | Fast (low): dense and loud. Slow (high): smooth and open. |
 | Style | Open, Balanced, Tight, Hard: how slow the smoothing may get. |
 | Lift | Raises quiet passages by up to the set amount (upward compression). |
 | Soft Clip | Shapes peaks before the limiter. Mix and Low / Mid / High drive. |

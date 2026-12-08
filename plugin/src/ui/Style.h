@@ -2,19 +2,18 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
-/** The LufsMaxx look, shared by every editor component (and by the licence screens).
+#include "Ember.h"
 
-    All sizes are in editor units: the editor is laid out at its base size of 900 x 540 and the
-    whole thing is scaled as one, so a component never needs to know the current zoom.
+/** The LufsMaxx side of the look.
 
-    Colours: dark and calm, with one vivid accent (`accent`) kept for what matters: gain
-    reduction and things that are switched on. Text colours keep a contrast of at least 4.5:1
-    against `panel` and `raised`.
+    The look itself is Ember (Ember.h), which every AnyMeans plug-in shares. This file gives the
+    parts of LufsMaxx that are laid out like ordinary dialogs (the About panel, the licence
+    screens, prompts) a small set of colours, fonts and radii taken from it, and hands Ember the
+    fonts embedded in this plug-in.
 
-    Fonts come from Inter (SIL Open Font License, see plugin/assets/fonts), embedded in the
-    binary, so nothing depends on the fonts installed on the system. Building a Font allocates:
-    in paint code that runs every frame, use Font objects that were made once (for example in a
-    constructor).
+    All sizes are in editor units: the editor is laid out at its base size and scaled as a whole,
+    so a component never needs to know the current zoom. Building a Font allocates: in paint code
+    that runs every frame, use Font objects that were made once (for example in a constructor).
 */
 namespace ui
 {
@@ -23,51 +22,44 @@ struct Style
 {
     //==============================================================================
     // Surfaces, darkest first.
-    static inline const juce::Colour background  { 0xff0b0d10 };   ///< behind the panels
-    static inline const juce::Colour well        { 0xff0e1014 };   ///< inside displays and meters
-    static inline const juce::Colour panel       { 0xff14171c };   ///< main panels
-    static inline const juce::Colour raised      { 0xff1b1f25 };   ///< cards, boxes, buttons
-    static inline const juce::Colour hover       { 0xff232831 };   ///< raised surface under the mouse
-    static inline const juce::Colour outline     { 0xff262b33 };
-    static inline const juce::Colour grid        { 0xff1d2229 };   ///< scale lines inside displays
-    static inline const juce::Colour track       { 0xff2c323b };   ///< unfilled part of knobs and sliders
+    static inline const juce::Colour background  { 0xff0c0d11 };   ///< behind everything; text on accent fills
+    static inline const juce::Colour well        { 0xff07080a };   ///< inside text fields
+    static inline const juce::Colour panel       { 0xff171a20 };   ///< dialog cards
+    static inline const juce::Colour raised      { 0xff22252d };   ///< disabled buttons
+    static inline const juce::Colour hover       { 0xff2c303a };
+    static inline const juce::Colour outline     { 0xff2b2f39 };
 
     // Text.
-    static inline const juce::Colour text        { 0xffe8ebef };   ///< values, titles
-    static inline const juce::Colour textSoft    { 0xffaab2bd };   ///< secondary values
-    static inline const juce::Colour textDim     { 0xff8d96a2 };   ///< captions and scale labels
+    static inline const juce::Colour text        { 0xffe8ebf2 };   ///< values, titles
+    static inline const juce::Colour textSoft    { 0xffb4bac8 };   ///< body text
+    static inline const juce::Colour textDim     { 0xff98a0b2 };   ///< captions
 
-    // Signal.
-    static inline const juce::Colour accent      { 0xffff5a36 };   ///< gain reduction, active states
-    static inline const juce::Colour accentSoft  { 0x59ff5a36 };   ///< fills under accent lines
-    static inline const juce::Colour level       { 0xff5d8fbb };   ///< output level
-    static inline const juce::Colour levelBright { 0xffa6c8e8 };   ///< level outlines, peak marks
-    static inline const juce::Colour levelDim    { 0xff2a3d4e };   ///< input level behind the output
-    static inline const juce::Colour valueArc    { 0xffd3d9e1 };   ///< knob and slider value
+    // Light.
+    static inline const juce::Colour accent      { 0xfff9a13a };   ///< the ember: active states, primary buttons
+    static inline const juce::Colour accentSoft  { 0x59f9a13a };
 
     //==============================================================================
-    static constexpr float radiusSmall = 3.0f;    ///< buttons, boxes, meters
-    static constexpr float radius      = 6.0f;    ///< cards
-    static constexpr float radiusLarge = 9.0f;    ///< main panels, About panel
+    static constexpr float radiusSmall = 4.0f;    ///< text fields
+    static constexpr float radius      = 6.0f;    ///< keys
+    static constexpr float radiusLarge = 12.0f;   ///< dialog cards
 
     static constexpr float outlineWidth = 1.0f;
 
     //==============================================================================
-    /** Inter Regular / SemiBold at `height` editor units. */
+    /** Space Grotesk Regular / SemiBold at a JUCE font height of `height` editor units, for
+        dialog text. (Controls and displays use ember::label() and ember::mono() instead.) */
     static juce::Font regular (float height);
     static juce::Font semibold (float height);
 
-    /** The caption face: SemiBold with a little letter spacing, meant for UPPERCASE text. */
+    /** The caption face: SemiBold with letter spacing, meant for UPPERCASE text. */
     static juce::Font caption (float height = 10.0f);
 
     /** Keeps the embedded typefaces loaded. The editor holds one for its lifetime so that fonts
         are not loaded again for every component; anything else may hold one too. */
-    struct Typefaces
-    {
-        Typefaces();
+    using Typefaces = ember::Typefaces;
 
-        juce::Typeface::Ptr regular, semibold;
-    };
+    /** A dialog card: the panel colour with a lit top edge and a deep shadow. */
+    static void drawCard (juce::Graphics&, juce::Rectangle<float> bounds);
 };
 
 } // namespace ui
