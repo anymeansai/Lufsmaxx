@@ -1,5 +1,9 @@
 # LufsMaxx interface, version 2: visual direction and layout
 
+> **Superseded in part (layout v3).** Positions and sizes now live in `docs/UI-LAYOUT.md`, and the
+> look (colours, materials, knob art) comes from an external skin. Sections 3 to 7 below are kept
+> for reference only. Sections 8 to 13 (behaviour) still apply, using the v3 positions.
+
 Status: design spec, ready to build. Mockups (SVG source and 2x PNG renders) are in this folder:
 
 | File | Shows |
