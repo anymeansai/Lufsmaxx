@@ -1,150 +1,212 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="250" viewBox="0 0 720 250">
-<rect width="100%" height="100%" fill="#ececec"/>
-<rect x="0" y="0" width="720" height="32" rx="0" fill="#dcdcdc" stroke="none" stroke-width="1" opacity="1"/>
-<line x1="0" y1="32" x2="720" y2="32" stroke="#8a8a8a" stroke-width="1"/>
-<text x="12" y="21" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#222222" text-anchor="start" font-weight="700" letter-spacing="2">LUFSMAXX</text>
-<rect x="220" y="6" width="20" height="20" rx="4" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
-<text x="230.0" y="19.96" font-family="Inter, DejaVu Sans, sans-serif" font-size="11" fill="#222222" text-anchor="middle" font-weight="600">‹</text>
-<rect x="244" y="6" width="180" height="20" rx="4" fill="#c4c4c4" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
-<text x="254" y="19.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="9.5" fill="#222222" text-anchor="start" font-weight="400">Club Master</text>
-<circle cx="318" cy="16" r="2.4" fill="#222222" stroke="none" stroke-width="1"/>
-<text x="416" y="19.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="9" fill="#6b6b6b" text-anchor="end" font-weight="400">▾</text>
-<rect x="428" y="6" width="20" height="20" rx="4" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
-<text x="438.0" y="19.96" font-family="Inter, DejaVu Sans, sans-serif" font-size="11" fill="#222222" text-anchor="middle" font-weight="600">›</text>
-<rect x="452" y="6" width="20" height="20" rx="4" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
-<text x="462.0" y="18.7" font-family="Inter, DejaVu Sans, sans-serif" font-size="7.5" fill="#222222" text-anchor="middle" font-weight="600">S</text>
-<rect x="540" y="6" width="52" height="20" rx="4" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
-<circle cx="549" cy="16.0" r="2.6" fill="#c4c4c4" stroke="none" stroke-width="1"/>
-<text x="571.0" y="18.52" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#222222" text-anchor="middle" font-weight="600">DELTA</text>
-<rect x="598" y="6" width="20" height="20" rx="4" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
-<text x="608.0" y="19.6" font-family="Inter, DejaVu Sans, sans-serif" font-size="10" fill="#222222" text-anchor="middle" font-weight="600">⇱</text>
-<rect x="626" y="5" width="82" height="22" rx="11" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
-<text x="667" y="20" font-family="Inter, DejaVu Sans, sans-serif" font-size="8" fill="#222222" text-anchor="middle" font-weight="600">⏻ BYPASS</text>
-<rect x="8" y="38" width="704" height="100" rx="8" fill="#dcdcdc" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
-<text x="20" y="55" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" text-anchor="start" font-weight="600" letter-spacing="1">INTEGRATED</text>
-<text x="18" y="86" font-family="Inter, DejaVu Sans, sans-serif" font-size="27" fill="#222222" text-anchor="start" font-weight="300">−9.2</text>
-<text x="82" y="86" font-family="Inter, DejaVu Sans, sans-serif" font-size="8" fill="#6b6b6b" text-anchor="start" font-weight="600">LUFS</text>
-<text x="20" y="103" font-family="Inter, DejaVu Sans, sans-serif" font-size="8.5" fill="#222222" text-anchor="start" font-weight="400">S −8.7   M −7.9   TP −1.0</text>
-<rect x="20" y="112" width="72" height="18" rx="4" fill="#555555" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
-<circle cx="29" cy="121.0" r="2.6" fill="#222222" stroke="none" stroke-width="1"/>
-<text x="61.0" y="123.34" font-family="Inter, DejaVu Sans, sans-serif" font-size="6.5" fill="#f7f7f7" text-anchor="middle" font-weight="600">AUTO RESET</text>
-<rect x="96" y="112" width="46" height="18" rx="4" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
-<text x="119.0" y="123.34" font-family="Inter, DejaVu Sans, sans-serif" font-size="6.5" fill="#222222" text-anchor="middle" font-weight="600">RESET</text>
-<line x1="182" y1="46" x2="182" y2="130" stroke="#b9b9b9" stroke-width="1"/>
-<path d="M209.4,102.6 A32,32 0 1 1 254.6,102.6" fill="none" stroke="#c4c4c4" stroke-width="3" opacity="1"/>
-<path d="M209.4,102.6 A32,32 0 0 1 208.0,58.8" fill="none" stroke="#555555" stroke-width="3" opacity="1"/>
-<circle cx="232" cy="80" r="24" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1.2"/>
-<line x1="225.69906701510413" y1="74.44498033128133" x2="216.69773417953863" y2="66.5092379473975" stroke="#222222" stroke-width="2"/>
-<text x="232" y="128" font-family="Inter, DejaVu Sans, sans-serif" font-size="8.5" fill="#222222" text-anchor="middle" font-weight="600">GAIN  +6.40</text>
-<path d="M303.3,84.7 A18,18 0 1 1 328.7,84.7" fill="none" stroke="#c4c4c4" stroke-width="3" opacity="1"/>
-<path d="M303.3,84.7 A18,18 0 1 1 329.0,84.4" fill="none" stroke="#555555" stroke-width="3" opacity="1"/>
-<circle cx="316" cy="72" r="14" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1.2"/>
-<line x1="319.5454919180234" y1="75.38223107714875" x2="324.6104803723425" y2="80.2139897587898" stroke="#222222" stroke-width="2"/>
-<text x="316" y="105" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" text-anchor="middle" font-weight="600" letter-spacing="1">OUTPUT</text>
-<text x="316" y="118" font-family="Inter, DejaVu Sans, sans-serif" font-size="8" fill="#222222" text-anchor="middle" font-weight="400">−0.10</text>
-<path d="M373.3,84.7 A18,18 0 1 1 398.7,84.7" fill="none" stroke="#c4c4c4" stroke-width="3" opacity="1"/>
-<path d="M373.3,84.7 A18,18 0 0 1 368.2,69.2" fill="none" stroke="#555555" stroke-width="3" opacity="1"/>
-<circle cx="386" cy="72" r="14" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1.2"/>
-<line x1="381.1603271310838" y1="71.23347112130287" x2="374.24650874691787" y2="70.13842986602126" stroke="#222222" stroke-width="2"/>
-<text x="386" y="105" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" text-anchor="middle" font-weight="600" letter-spacing="1">CHARACTER</text>
-<text x="386" y="118" font-family="Inter, DejaVu Sans, sans-serif" font-size="8" fill="#222222" text-anchor="middle" font-weight="400">2.00</text>
-<rect x="436" y="48" width="92" height="22" rx="4" fill="#555555" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
-<circle cx="445" cy="59.0" r="2.6" fill="#222222" stroke="none" stroke-width="1"/>
-<text x="487.0" y="61.52" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#f7f7f7" text-anchor="middle" font-weight="600">TRUE PEAK</text>
-<rect x="436" y="76" width="92" height="22" rx="4" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
-<circle cx="445" cy="87.0" r="2.6" fill="#c4c4c4" stroke="none" stroke-width="1"/>
-<text x="487.0" y="89.52" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#222222" text-anchor="middle" font-weight="600">GAIN MATCH</text>
-<rect x="436" y="104" width="92" height="22" rx="4" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
-<circle cx="445" cy="115.0" r="2.6" fill="#c4c4c4" stroke="none" stroke-width="1"/>
-<text x="487.0" y="117.52" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#222222" text-anchor="middle" font-weight="600">DC FILTER</text>
-<rect x="604" y="48" width="5" height="76" rx="2" fill="#c4c4c4" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
-<rect x="605" y="69.28" width="3" height="54.72" rx="1" fill="#555555" stroke="none" stroke-width="1" opacity="1"/>
-<rect x="611" y="48" width="5" height="76" rx="2" fill="#c4c4c4" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
-<rect x="612" y="70.80000000000001" width="3" height="53.199999999999996" rx="1" fill="#555555" stroke="none" stroke-width="1" opacity="1"/>
-<rect x="624" y="48" width="18" height="76" rx="2" fill="#c4c4c4" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
-<rect x="626" y="50.0" width="14" height="5.4" rx="1" fill="#555555" stroke="none" stroke-width="1" opacity="1"/>
-<rect x="626" y="57.4" width="14" height="5.4" rx="1" fill="#555555" stroke="none" stroke-width="1" opacity="1"/>
-<rect x="626" y="64.8" width="14" height="5.4" rx="1" fill="#555555" stroke="none" stroke-width="1" opacity="1"/>
-<rect x="626" y="72.2" width="14" height="5.4" rx="1" fill="#f7f7f7" stroke="none" stroke-width="1" opacity="1"/>
-<rect x="626" y="79.6" width="14" height="5.4" rx="1" fill="#f7f7f7" stroke="none" stroke-width="1" opacity="1"/>
-<rect x="626" y="87.0" width="14" height="5.4" rx="1" fill="#f7f7f7" stroke="none" stroke-width="1" opacity="1"/>
-<rect x="626" y="94.4" width="14" height="5.4" rx="1" fill="#f7f7f7" stroke="none" stroke-width="1" opacity="1"/>
-<rect x="626" y="101.80000000000001" width="14" height="5.4" rx="1" fill="#f7f7f7" stroke="none" stroke-width="1" opacity="1"/>
-<rect x="626" y="109.2" width="14" height="5.4" rx="1" fill="#f7f7f7" stroke="none" stroke-width="1" opacity="1"/>
-<rect x="626" y="116.60000000000001" width="14" height="5.4" rx="1" fill="#f7f7f7" stroke="none" stroke-width="1" opacity="1"/>
-<rect x="655" y="48" width="5" height="76" rx="2" fill="#c4c4c4" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
-<rect x="656" y="73.84" width="3" height="50.160000000000004" rx="1" fill="#555555" stroke="none" stroke-width="1" opacity="1"/>
-<rect x="662" y="48" width="5" height="76" rx="2" fill="#c4c4c4" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
-<rect x="663" y="74.6" width="3" height="49.4" rx="1" fill="#555555" stroke="none" stroke-width="1" opacity="1"/>
-<text x="610" y="133" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" text-anchor="middle" font-weight="600">IN</text>
-<text x="633" y="133" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" text-anchor="middle" font-weight="600">GR</text>
-<text x="661" y="133" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" text-anchor="middle" font-weight="600">OUT</text>
-<rect x="8" y="146" width="704" height="82" rx="8" fill="#dcdcdc" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
-<line x1="116" y1="152" x2="116" y2="222" stroke="#b9b9b9" stroke-width="1"/>
-<path d="M113,153 L118,158 L113,163" fill="none" stroke="#6b6b6b" stroke-width="1.5" opacity="1"/>
-<line x1="304" y1="152" x2="304" y2="222" stroke="#b9b9b9" stroke-width="1"/>
-<path d="M301,153 L306,158 L301,163" fill="none" stroke="#6b6b6b" stroke-width="1.5" opacity="1"/>
-<line x1="584" y1="152" x2="584" y2="222" stroke="#b9b9b9" stroke-width="1"/>
-<path d="M581,153 L586,158 L581,163" fill="none" stroke="#6b6b6b" stroke-width="1.5" opacity="1"/>
-<rect x="22" y="152" width="22" height="12" rx="6.0" fill="#c4c4c4" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
-<circle cx="38.0" cy="158.0" r="4.0" fill="#555555" stroke="#8a8a8a" stroke-width="1"/>
-<text x="50" y="162" font-family="Inter, DejaVu Sans, sans-serif" font-size="8" fill="#222222" text-anchor="start" font-weight="700" letter-spacing="1">LIFT</text>
-<path d="M42.1,197.9 A14,14 0 1 1 61.9,197.9" fill="none" stroke="#c4c4c4" stroke-width="3" opacity="1"/>
-<path d="M42.1,197.9 A14,14 0 0 1 40.7,179.8" fill="none" stroke="#555555" stroke-width="3" opacity="1"/>
-<circle cx="52" cy="188" r="11" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1.2"/>
-<line x1="48.885284571656456" y1="185.73702677867396" x2="44.43569110259424" y2="182.50420789106536" stroke="#222222" stroke-width="2"/>
-<text x="52" y="212" font-family="Inter, DejaVu Sans, sans-serif" font-size="6.5" fill="#6b6b6b" text-anchor="middle" font-weight="600" letter-spacing="1">AMOUNT</text>
-<text x="52" y="224.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="7.5" fill="#222222" text-anchor="middle" font-weight="400">+3.0</text>
-<rect x="84" y="176" width="5" height="28" rx="2" fill="#c4c4c4" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
-<rect x="85" y="192.8" width="3" height="11.200000000000001" rx="1" fill="#555555" stroke="none" stroke-width="1" opacity="1"/>
-<rect x="126" y="152" width="22" height="12" rx="6.0" fill="#c4c4c4" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
-<circle cx="142.0" cy="158.0" r="4.0" fill="#555555" stroke="#8a8a8a" stroke-width="1"/>
-<text x="154" y="162" font-family="Inter, DejaVu Sans, sans-serif" font-size="8" fill="#222222" text-anchor="start" font-weight="700" letter-spacing="1">SOFT CLIP</text>
-<path d="M142.1,197.9 A14,14 0 1 1 161.9,197.9" fill="none" stroke="#c4c4c4" stroke-width="3" opacity="1"/>
-<path d="M142.1,197.9 A14,14 0 0 1 152.0,174.0" fill="none" stroke="#555555" stroke-width="3" opacity="1"/>
-<circle cx="152" cy="188" r="11" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1.2"/>
-<line x1="152.0" y1="184.15" x2="152.0" y2="178.65" stroke="#222222" stroke-width="2"/>
-<text x="152" y="212" font-family="Inter, DejaVu Sans, sans-serif" font-size="6.5" fill="#6b6b6b" text-anchor="middle" font-weight="600" letter-spacing="1">MIX</text>
-<text x="152" y="224.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="7.5" fill="#222222" text-anchor="middle" font-weight="400">50 %</text>
-<text x="242" y="178" font-family="Inter, DejaVu Sans, sans-serif" font-size="6.5" fill="#6b6b6b" text-anchor="middle" font-weight="600">SHAPE</text>
-<rect x="186" y="184" width="36" height="18" rx="4" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
-<text x="204.0" y="195.34" font-family="Inter, DejaVu Sans, sans-serif" font-size="6.5" fill="#222222" text-anchor="middle" font-weight="600">LOW</text>
-<rect x="224" y="184" width="36" height="18" rx="4" fill="#555555" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
-<text x="242.0" y="195.34" font-family="Inter, DejaVu Sans, sans-serif" font-size="6.5" fill="#f7f7f7" text-anchor="middle" font-weight="600">MID</text>
-<rect x="262" y="184" width="36" height="18" rx="4" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
-<text x="280.0" y="195.34" font-family="Inter, DejaVu Sans, sans-serif" font-size="6.5" fill="#222222" text-anchor="middle" font-weight="600">HIGH</text>
-<text x="316" y="162" font-family="Inter, DejaVu Sans, sans-serif" font-size="8" fill="#222222" text-anchor="start" font-weight="700" letter-spacing="1">LIMITER</text>
-<text x="399" y="178" font-family="Inter, DejaVu Sans, sans-serif" font-size="6.5" fill="#6b6b6b" text-anchor="middle" font-weight="600">STYLE</text>
-<rect x="316" y="184" width="40" height="18" rx="4" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
-<text x="336.0" y="195.34" font-family="Inter, DejaVu Sans, sans-serif" font-size="6.5" fill="#222222" text-anchor="middle" font-weight="600">OPEN</text>
-<rect x="358" y="184" width="40" height="18" rx="4" fill="#555555" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
-<text x="378.0" y="195.34" font-family="Inter, DejaVu Sans, sans-serif" font-size="6.5" fill="#f7f7f7" text-anchor="middle" font-weight="600">BAL</text>
-<rect x="400" y="184" width="40" height="18" rx="4" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
-<text x="420.0" y="195.34" font-family="Inter, DejaVu Sans, sans-serif" font-size="6.5" fill="#222222" text-anchor="middle" font-weight="600">TIGHT</text>
-<rect x="442" y="184" width="40" height="18" rx="4" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
-<text x="462.0" y="195.34" font-family="Inter, DejaVu Sans, sans-serif" font-size="6.5" fill="#222222" text-anchor="middle" font-weight="600">HARD</text>
-<path d="M500.1,197.9 A14,14 0 1 1 519.9,197.9" fill="none" stroke="#c4c4c4" stroke-width="3" opacity="1"/>
-<path d="M500.1,197.9 A14,14 0 0 1 500.1,197.9" fill="none" stroke="#555555" stroke-width="3" opacity="1"/>
-<circle cx="510" cy="188" r="11" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1.2"/>
-<line x1="507.2776388924318" y1="190.72236110756822" x2="503.38855159590577" y2="194.61144840409423" stroke="#222222" stroke-width="2"/>
-<text x="510" y="212" font-family="Inter, DejaVu Sans, sans-serif" font-size="6.5" fill="#6b6b6b" text-anchor="middle" font-weight="600" letter-spacing="1">TRANS</text>
-<text x="510" y="224.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="7.5" fill="#222222" text-anchor="middle" font-weight="400">0 %</text>
-<rect x="530" y="180" width="16" height="16" rx="4" fill="#555555" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
-<text x="538.0" y="191.24" font-family="Inter, DejaVu Sans, sans-serif" font-size="9" fill="#f7f7f7" text-anchor="middle" font-weight="600">∞</text>
-<path d="M554.1,197.9 A14,14 0 1 1 573.9,197.9" fill="none" stroke="#c4c4c4" stroke-width="3" opacity="1"/>
-<path d="M554.1,197.9 A14,14 0 0 1 554.1,197.9" fill="none" stroke="#555555" stroke-width="3" opacity="1"/>
-<circle cx="564" cy="188" r="11" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1.2"/>
-<line x1="561.2776388924318" y1="190.72236110756822" x2="557.3885515959058" y2="194.61144840409423" stroke="#222222" stroke-width="2"/>
-<text x="564" y="212" font-family="Inter, DejaVu Sans, sans-serif" font-size="6.5" fill="#6b6b6b" text-anchor="middle" font-weight="600" letter-spacing="1">SUSTAIN</text>
-<text x="564" y="224.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="7.5" fill="#222222" text-anchor="middle" font-weight="400">0 %</text>
-<rect x="594" y="152" width="22" height="12" rx="6.0" fill="#c4c4c4" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
-<circle cx="600.0" cy="158.0" r="4.0" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1"/>
-<text x="622" y="162" font-family="Inter, DejaVu Sans, sans-serif" font-size="8" fill="#222222" text-anchor="start" font-weight="700" letter-spacing="1">PUNCH</text>
-<path d="M614.1,197.9 A14,14 0 1 1 633.9,197.9" fill="none" stroke="#c4c4c4" stroke-width="3" opacity="1"/>
-<path d="M614.1,197.9 A14,14 0 0 1 614.1,197.9" fill="none" stroke="#555555" stroke-width="3" opacity="1"/>
-<circle cx="624" cy="188" r="11" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1.2"/>
-<line x1="621.2776388924318" y1="190.72236110756822" x2="617.3885515959058" y2="194.61144840409423" stroke="#222222" stroke-width="2"/>
-<text x="624" y="212" font-family="Inter, DejaVu Sans, sans-serif" font-size="6.5" fill="#6b6b6b" text-anchor="middle" font-weight="600" letter-spacing="1">AMOUNT</text>
-<text x="624" y="224.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="7.5" fill="#222222" text-anchor="middle" font-weight="400">0 %</text>
-<text x="10" y="246" font-family="Inter, DejaVu Sans, sans-serif" font-size="7.5" fill="#1f5fbf" text-anchor="start" font-weight="400">Compact view, base 720 × 236 units. No graph; every parameter stays reachable.</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="780" height="306" viewBox="0 0 780 306">
+<rect x="0" y="0" width="780" height="306" fill="#ffffff"/>
+<rect x="0.00" y="0.00" width="780.00" height="256.00" rx="0" fill="#ececec" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<rect x="0.00" y="0.00" width="780.00" height="32.00" rx="0" fill="#dcdcdc" stroke="none" stroke-width="1" opacity="1"/>
+<line x1="0.00" y1="32.00" x2="780.00" y2="32.00" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<text x="8.00" y="21.00" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#222222" text-anchor="start" font-weight="700" letter-spacing="2">LUFSMAXX</text>
+<text x="112.00" y="21.00" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" text-anchor="start" font-weight="600" letter-spacing="1.5">ANYMEANS</text>
+<rect x="282.00" y="6.00" width="20.00" height="20.00" rx="4" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<path d="M294.0833333333333,11.833333333333332 L289.9166666666667,16.0 L294.0833333333333,20.166666666666668" fill="none" stroke="#222222" stroke-width="1.8" opacity="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="306.00" y="6.00" width="168.00" height="20.00" rx="4" fill="#c4c4c4" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<text x="314.00" y="19.50" font-family="Inter, DejaVu Sans, sans-serif" font-size="9.5" fill="#222222" text-anchor="start" font-weight="400">Transparent Ceiling</text>
+<circle cx="407.55" cy="16.00" r="2.4" fill="#222222" stroke="none" stroke-width="1" opacity="1"/>
+<line x1="452.00" y1="10.00" x2="452.00" y2="22.00" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<path d="M459,14 L463,18 L467,14" fill="none" stroke="#222222" stroke-width="1.4" opacity="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="478.00" y="6.00" width="20.00" height="20.00" rx="4" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<path d="M485.9166666666667,11.833333333333332 L490.0833333333333,16.0 L485.9166666666667,20.166666666666668" fill="none" stroke="#222222" stroke-width="1.8" opacity="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="502.00" y="6.00" width="20.00" height="20.00" rx="4" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<path d="M507.0,16.833333333333332 L507.0,21.0 L517.0,21.0 L517.0,16.833333333333332" fill="none" stroke="#222222" stroke-width="1.5" opacity="1" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M512.0,10.166666666666666 L512.0,17.666666666666668 M509.0833333333333,14.75 L512.0,17.666666666666668 L514.9166666666666,14.75" fill="none" stroke="#222222" stroke-width="1.5" opacity="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="580.00" y="6.00" width="56.00" height="20.00" rx="4" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<text x="608.00" y="18.70" font-family="Inter, DejaVu Sans, sans-serif" font-size="7.5" fill="#222222" text-anchor="middle" font-weight="600">DELTA</text>
+<rect x="644.00" y="6.00" width="20.00" height="20.00" rx="4" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<rect x="648.17" y="11.00" width="11.67" height="10.00" rx="1.5" fill="none" stroke="#222222" stroke-width="1.2" opacity="1"/>
+<rect x="648.17" y="11.00" width="11.67" height="6.67" rx="1" fill="#222222" stroke="#222222" stroke-width="1" opacity="1"/>
+<rect x="668.00" y="6.00" width="20.00" height="20.00" rx="4" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<text x="678.00" y="19.33" font-family="Inter, DejaVu Sans, sans-serif" font-size="10.0" fill="#222222" text-anchor="middle" font-weight="700">i</text>
+<rect x="700.00" y="6.00" width="72.00" height="20.00" rx="10.0" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<path d="M719.21,13.22 A4.0,4.0 0 1 1 714.62,13.22" fill="none" stroke="#222222" stroke-width="1.4" opacity="1" stroke-linejoin="round" stroke-linecap="round"/>
+<line x1="716.92" y1="11.00" x2="716.92" y2="15.90" stroke="#222222" stroke-width="1.4" opacity="1"/>
+<text x="726.92" y="18.70" font-family="Inter, DejaVu Sans, sans-serif" font-size="7.5" fill="#222222" text-anchor="start" font-weight="600" letter-spacing="0.5">BYPASS</text>
+<rect x="8.00" y="40.00" width="128.00" height="108.00" rx="8" fill="#dcdcdc" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<path d="M53.62,98.38 A26,26 0 1 1 90.38,98.38" fill="none" stroke="#c4c4c4" stroke-width="3" opacity="1" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M53.62,98.38 A26,26 0 0 1 52.50,62.81" fill="none" stroke="#555555" stroke-width="3" opacity="1" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="72.00" cy="80.00" r="19" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1.2" opacity="1"/>
+<line x1="67.01" y1="75.60" x2="59.89" y2="69.32" stroke="#222222" stroke-width="2" opacity="1"/>
+<text x="37.20" y="118.52" font-family="Inter, DejaVu Sans, sans-serif" font-size="7.5" fill="#6b6b6b" text-anchor="start" font-weight="600" letter-spacing="0.5">GAIN</text>
+<g font-family="Inter, DejaVu Sans, sans-serif" font-size="9" fill="#222222" font-weight="500"><text x="61.25" y="118.52">+</text><text x="67.25" y="118.52">6</text><text x="72.84" y="118.52">.</text><text x="75.38" y="118.52">4</text><text x="81.26" y="118.52">0</text><text x="89.49" y="118.52">d</text><text x="95.06" y="118.52">B</text></g>
+<rect x="16.00" y="124.00" width="48.00" height="16.00" rx="4" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<text x="40.00" y="134.52" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#222222" text-anchor="middle" font-weight="600">DC FILTER</text>
+<rect x="68.00" y="124.00" width="60.00" height="16.00" rx="4" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<text x="98.00" y="134.52" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#222222" text-anchor="middle" font-weight="600">GAIN MATCH</text>
+<rect x="144.00" y="40.00" width="128.00" height="108.00" rx="8" fill="#dcdcdc" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<text x="152.00" y="56.00" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" text-anchor="start" font-weight="600" letter-spacing="1">INTEGRATED</text>
+<g font-family="Inter, DejaVu Sans, sans-serif" font-size="28" fill="#222222" font-weight="300"><text x="150.91" y="90.00">−</text><text x="172.66" y="90.00">1</text><text x="187.48" y="90.00">4</text><text x="205.16" y="90.00">.</text><text x="213.33" y="90.00">2</text></g>
+<text x="234.98" y="90.00" font-family="Inter, DejaVu Sans, sans-serif" font-size="7.5" fill="#6b6b6b" text-anchor="start" font-weight="600">LUFS</text>
+<text x="152.00" y="106.00" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" text-anchor="start" font-weight="700">S</text>
+<g font-family="Inter, DejaVu Sans, sans-serif" font-size="8" fill="#222222" font-weight="400"><text x="159.53" y="106.00">−</text><text x="165.74" y="106.00">1</text><text x="170.08" y="106.00">3</text><text x="175.07" y="106.00">.</text><text x="177.41" y="106.00">8</text></g>
+<text x="190.00" y="106.00" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" text-anchor="start" font-weight="700">M</text>
+<g font-family="Inter, DejaVu Sans, sans-serif" font-size="8" fill="#222222" font-weight="400"><text x="199.47" y="106.00">−</text><text x="205.68" y="106.00">1</text><text x="210.05" y="106.00">2</text><text x="215.01" y="106.00">.</text><text x="217.35" y="106.00">9</text></g>
+<text x="228.00" y="106.00" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" text-anchor="start" font-weight="700">TP</text>
+<g font-family="Inter, DejaVu Sans, sans-serif" font-size="8" fill="#222222" font-weight="400"><text x="240.15" y="106.00">−</text><text x="245.47" y="106.00">0</text><text x="250.50" y="106.00">.</text><text x="253.70" y="106.00">1</text></g>
+<rect x="152.00" y="124.00" width="60.00" height="16.00" rx="4" fill="#555555" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<text x="182.00" y="134.52" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#f7f7f7" text-anchor="middle" font-weight="600">AUTO RESET</text>
+<rect x="216.00" y="124.00" width="48.00" height="16.00" rx="4" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<text x="240.00" y="134.52" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#222222" text-anchor="middle" font-weight="600">RESET</text>
+<rect x="280.00" y="40.00" width="184.00" height="208.00" rx="8" fill="#dcdcdc" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<text x="288.00" y="56.00" font-family="Inter, DejaVu Sans, sans-serif" font-size="7.5" fill="#222222" text-anchor="start" font-weight="700" letter-spacing="1.5">LIMITER</text>
+<path d="M359.27,92.73 A18,18 0 1 1 384.73,92.73" fill="none" stroke="#c4c4c4" stroke-width="2.5" opacity="1" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M359.27,92.73 A18,18 0 0 1 354.22,77.18" fill="none" stroke="#555555" stroke-width="2.5" opacity="1" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="372.00" cy="80.00" r="13" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1.2" opacity="1"/>
+<line x1="367.51" y1="79.29" x2="361.09" y2="78.27" stroke="#222222" stroke-width="2" opacity="1"/>
+<text x="334.12" y="118.52" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" text-anchor="start" font-weight="600" letter-spacing="0.5">CHARACTER</text>
+<g font-family="Inter, DejaVu Sans, sans-serif" font-size="8.5" fill="#222222" font-weight="500"><text x="385.70" y="118.52">2</text><text x="390.92" y="118.52">.</text><text x="393.36" y="118.52">0</text><text x="398.87" y="118.52">0</text></g>
+<text x="349.00" y="95.00" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" text-anchor="end" font-weight="600" letter-spacing="0.3">LOUD</text>
+<text x="395.00" y="95.00" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" text-anchor="start" font-weight="600" letter-spacing="0.3">SMOOTH</text>
+<rect x="292.00" y="124.00" width="34.00" height="16.00" rx="3" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<text x="309.00" y="134.52" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#222222" text-anchor="middle" font-weight="600">OPEN</text>
+<rect x="328.00" y="124.00" width="52.00" height="16.00" rx="3" fill="#555555" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<text x="354.00" y="134.52" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#f7f7f7" text-anchor="middle" font-weight="600">BALANCED</text>
+<rect x="382.00" y="124.00" width="34.00" height="16.00" rx="3" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<text x="399.00" y="134.52" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#222222" text-anchor="middle" font-weight="600">TIGHT</text>
+<rect x="418.00" y="124.00" width="34.00" height="16.00" rx="3" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<text x="435.00" y="134.52" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#222222" text-anchor="middle" font-weight="600">HARD</text>
+<line x1="288.00" y1="152.00" x2="456.00" y2="152.00" stroke="#b4b4b4" stroke-width="1" opacity="1" stroke-dasharray="4 3"/>
+<text x="288.00" y="173.00" font-family="Inter, DejaVu Sans, sans-serif" font-size="7.5" fill="#222222" text-anchor="start" font-weight="700" letter-spacing="1.5">STEREO</text>
+<path d="M318.10,204.90 A14,14 0 1 1 337.90,204.90" fill="none" stroke="#c4c4c4" stroke-width="2.5" opacity="1" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M318.10,204.90 A14,14 0 0 1 314.17,192.81" fill="none" stroke="#555555" stroke-width="2.5" opacity="1" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="328.00" cy="195.00" r="10" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1.2" opacity="1"/>
+<line x1="324.54" y1="194.45" x2="319.60" y2="193.67" stroke="#222222" stroke-width="2" opacity="1"/>
+<text x="291.04" y="218.00" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" text-anchor="start" font-weight="600" letter-spacing="0.5">TRANSIENT</text>
+<g font-family="Inter, DejaVu Sans, sans-serif" font-size="8" fill="#222222" font-weight="500"><text x="339.44" y="218.00">2</text><text x="344.50" y="218.00">0</text><text x="351.83" y="218.00">%</text></g>
+<path d="M406.10,204.90 A14,14 0 1 1 425.90,204.90" fill="none" stroke="#c4c4c4" stroke-width="2.5" opacity="1" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M406.10,204.90 A14,14 0 0 1 409.64,182.53" fill="none" stroke="#555555" stroke-width="2.5" opacity="1" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="416.00" cy="195.00" r="10" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1.2" opacity="1"/>
+<line x1="414.41" y1="191.88" x2="412.14" y2="187.43" stroke="#222222" stroke-width="2" opacity="1"/>
+<text x="384.37" y="218.00" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" text-anchor="start" font-weight="600" letter-spacing="0.5">SUSTAIN</text>
+<g font-family="Inter, DejaVu Sans, sans-serif" font-size="8" fill="#222222" font-weight="500"><text x="421.95" y="218.00">4</text><text x="427.18" y="218.00">0</text><text x="434.50" y="218.00">%</text></g>
+<path d="M328.0,221 L328.0,232 L349.0,232" fill="none" stroke="#6b6b6b" stroke-width="1" opacity="1" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M416.0,221 L416.0,232 L395.0,232" fill="none" stroke="#6b6b6b" stroke-width="1" opacity="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="352.00" y="224.00" width="40.00" height="16.00" rx="4" fill="#555555" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<text x="372.00" y="234.52" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#f7f7f7" text-anchor="middle" font-weight="600">LINK</text>
+<rect x="472.00" y="40.00" width="128.00" height="108.00" rx="8" fill="#dcdcdc" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<text x="480.00" y="56.00" font-family="Inter, DejaVu Sans, sans-serif" font-size="7.5" fill="#222222" text-anchor="start" font-weight="700" letter-spacing="1.5">MULTIBAND</text>
+<g font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" font-weight="400"><text x="520.06" y="70.52">0</text></g>
+<g font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" font-weight="400"><text x="546.34" y="70.52">−</text><text x="551.77" y="70.52">1</text><text x="555.60" y="70.52">2</text></g>
+<text x="592.00" y="70.52" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" text-anchor="end" font-weight="600">dB</text>
+<text x="480.00" y="86.52" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" text-anchor="start" font-weight="700">LOW</text>
+<rect x="520.00" y="80.00" width="40.00" height="7.00" rx="2" fill="#c4c4c4" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<rect x="521.00" y="81.00" width="13.30" height="5.00" rx="1" fill="#555555" stroke="none" stroke-width="1" opacity="1"/>
+<g font-family="Inter, DejaVu Sans, sans-serif" font-size="8.5" fill="#222222" font-weight="600"><text x="573.11" y="86.52">−</text><text x="578.64" y="86.52">4</text><text x="584.00" y="86.52">.</text><text x="586.60" y="86.52">2</text></g>
+<text x="480.00" y="102.52" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" text-anchor="start" font-weight="700">LOW MID</text>
+<rect x="520.00" y="96.00" width="40.00" height="7.00" rx="2" fill="#c4c4c4" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<rect x="521.00" y="97.00" width="6.65" height="5.00" rx="1" fill="#555555" stroke="none" stroke-width="1" opacity="1"/>
+<g font-family="Inter, DejaVu Sans, sans-serif" font-size="8.5" fill="#222222" font-weight="600"><text x="573.11" y="102.52">−</text><text x="578.82" y="102.52">2</text><text x="584.00" y="102.52">.</text><text x="587.45" y="102.52">1</text></g>
+<text x="480.00" y="118.52" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" text-anchor="start" font-weight="700">HIGH MID</text>
+<rect x="520.00" y="112.00" width="40.00" height="7.00" rx="2" fill="#c4c4c4" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<rect x="521.00" y="113.00" width="9.18" height="5.00" rx="1" fill="#555555" stroke="none" stroke-width="1" opacity="1"/>
+<g font-family="Inter, DejaVu Sans, sans-serif" font-size="8.5" fill="#222222" font-weight="600"><text x="573.11" y="118.52">−</text><text x="578.82" y="118.52">2</text><text x="584.00" y="118.52">.</text><text x="586.53" y="118.52">9</text></g>
+<text x="480.00" y="134.52" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" text-anchor="start" font-weight="700">HIGH</text>
+<rect x="520.00" y="128.00" width="40.00" height="7.00" rx="2" fill="#c4c4c4" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<rect x="521.00" y="129.00" width="4.12" height="5.00" rx="1" fill="#555555" stroke="none" stroke-width="1" opacity="1"/>
+<g font-family="Inter, DejaVu Sans, sans-serif" font-size="8.5" fill="#222222" font-weight="600"><text x="573.11" y="134.52">−</text><text x="579.67" y="134.52">1</text><text x="584.00" y="134.52">.</text><text x="586.55" y="134.52">3</text></g>
+<rect x="8.00" y="156.00" width="128.00" height="92.00" rx="8" fill="#dcdcdc" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<rect x="16.00" y="164.00" width="22.00" height="12.00" rx="6.0" fill="#c4c4c4" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<circle cx="32.00" cy="170.00" r="4.0" fill="#555555" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<text x="44.00" y="173.00" font-family="Inter, DejaVu Sans, sans-serif" font-size="7.5" fill="#222222" text-anchor="start" font-weight="700" letter-spacing="1.5">LIFT</text>
+<path d="M62.10,204.90 A14,14 0 1 1 81.90,204.90" fill="none" stroke="#c4c4c4" stroke-width="2.5" opacity="1" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M62.10,204.90 A14,14 0 0 1 60.67,186.77" fill="none" stroke="#555555" stroke-width="2.5" opacity="1" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="72.00" cy="195.00" r="10" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1.2" opacity="1"/>
+<line x1="69.17" y1="192.94" x2="65.12" y2="190.00" stroke="#222222" stroke-width="2" opacity="1"/>
+<text x="35.12" y="218.00" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" text-anchor="start" font-weight="600" letter-spacing="0.5">AMOUNT</text>
+<g font-family="Inter, DejaVu Sans, sans-serif" font-size="8" fill="#222222" font-weight="500"><text x="73.56" y="218.00">+</text><text x="78.91" y="218.00">3</text><text x="83.87" y="218.00">.</text><text x="86.17" y="218.00">0</text><text x="93.49" y="218.00">d</text><text x="98.44" y="218.00">B</text></g>
+<text x="24.87" y="234.52" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" text-anchor="start" font-weight="600" letter-spacing="1">LIFTING</text>
+<rect x="66.00" y="230.00" width="26.00" height="5.00" rx="2.5" fill="#c4c4c4" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<rect x="67.00" y="231.00" width="5.76" height="3.00" rx="1" fill="#555555" stroke="none" stroke-width="1" opacity="1"/>
+<g font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#222222" font-weight="400"><text x="99.95" y="234.52">+</text><text x="104.67" y="234.52">2</text><text x="109.01" y="234.52">.</text><text x="110.97" y="234.52">4</text></g>
+<rect x="144.00" y="156.00" width="128.00" height="92.00" rx="8" fill="#dcdcdc" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<rect x="152.00" y="164.00" width="22.00" height="12.00" rx="6.0" fill="#c4c4c4" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<circle cx="168.00" cy="170.00" r="4.0" fill="#555555" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<text x="180.00" y="173.00" font-family="Inter, DejaVu Sans, sans-serif" font-size="7.5" fill="#222222" text-anchor="start" font-weight="700" letter-spacing="1.5">SOFT CLIP</text>
+<path d="M198.10,204.90 A14,14 0 1 1 217.90,204.90" fill="none" stroke="#c4c4c4" stroke-width="2.5" opacity="1" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M198.10,204.90 A14,14 0 0 1 208.00,181.00" fill="none" stroke="#555555" stroke-width="2.5" opacity="1" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="208.00" cy="195.00" r="10" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1.2" opacity="1"/>
+<line x1="208.00" y1="191.50" x2="208.00" y2="186.50" stroke="#222222" stroke-width="2" opacity="1"/>
+<text x="185.96" y="218.00" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" text-anchor="start" font-weight="600" letter-spacing="0.5">MIX</text>
+<g font-family="Inter, DejaVu Sans, sans-serif" font-size="8" fill="#222222" font-weight="500"><text x="204.51" y="218.00">5</text><text x="209.59" y="218.00">0</text><text x="216.91" y="218.00">%</text></g>
+<rect x="155.00" y="224.00" width="34.00" height="16.00" rx="3" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<text x="172.00" y="234.52" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#222222" text-anchor="middle" font-weight="600">LOW</text>
+<rect x="191.00" y="224.00" width="34.00" height="16.00" rx="3" fill="#555555" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<text x="208.00" y="234.52" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#f7f7f7" text-anchor="middle" font-weight="600">MID</text>
+<rect x="227.00" y="224.00" width="34.00" height="16.00" rx="3" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<text x="244.00" y="234.52" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#222222" text-anchor="middle" font-weight="600">HIGH</text>
+<rect x="472.00" y="156.00" width="128.00" height="92.00" rx="8" fill="#dcdcdc" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<rect x="480.00" y="164.00" width="22.00" height="12.00" rx="6.0" fill="#c4c4c4" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<circle cx="486.00" cy="170.00" r="4.0" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<text x="508.00" y="173.00" font-family="Inter, DejaVu Sans, sans-serif" font-size="7.5" fill="#222222" text-anchor="start" font-weight="700" letter-spacing="1.5">PUNCH</text>
+<path d="M526.10,204.90 A14,14 0 1 1 545.90,204.90" fill="none" stroke="#c4c4c4" stroke-width="2.5" opacity="0.45" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M526.10,204.90 A14,14 0 0 1 522.17,192.81" fill="none" stroke="#555555" stroke-width="2.5" opacity="0.45" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="536.00" cy="195.00" r="10" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1.2" opacity="1"/>
+<line x1="532.54" y1="194.45" x2="527.60" y2="193.67" stroke="#222222" stroke-width="2" opacity="0.45"/>
+<text x="503.92" y="218.00" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" text-anchor="start" font-weight="600" letter-spacing="0.5" opacity="0.45">AMOUNT</text>
+<g font-family="Inter, DejaVu Sans, sans-serif" font-size="8" fill="#222222" font-weight="500" opacity="0.45"><text x="542.40" y="218.00">4</text><text x="547.63" y="218.00">0</text><text x="554.95" y="218.00">%</text></g>
+<text x="489.76" y="234.52" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" text-anchor="start" font-weight="600" letter-spacing="1" opacity="0.45">CATCH</text>
+<rect x="526.00" y="230.00" width="28.00" height="5.00" rx="2.5" fill="#c4c4c4" stroke="#8a8a8a" stroke-width="1" opacity="0.45"/>
+<g font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#222222" font-weight="400" opacity="0.45"><text x="562.06" y="234.52">0</text><text x="566.47" y="234.52">.</text><text x="568.48" y="234.52">0</text></g>
+<rect x="608.00" y="40.00" width="164.00" height="208.00" rx="8" fill="#dcdcdc" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<rect x="640.00" y="56.00" width="14.00" height="128.00" rx="2" fill="#c4c4c4" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<rect x="642.00" y="58.00" width="10.00" height="8.50" rx="1" fill="#555555" stroke="none" stroke-width="1" opacity="1"/>
+<rect x="642.00" y="68.50" width="10.00" height="8.50" rx="1" fill="#555555" stroke="none" stroke-width="1" opacity="1"/>
+<rect x="642.00" y="79.00" width="10.00" height="8.50" rx="1" fill="#555555" stroke="none" stroke-width="1" opacity="1"/>
+<rect x="642.00" y="89.50" width="10.00" height="8.50" rx="1" fill="#f7f7f7" stroke="none" stroke-width="1" opacity="1"/>
+<rect x="642.00" y="100.00" width="10.00" height="8.50" rx="1" fill="#f7f7f7" stroke="none" stroke-width="1" opacity="1"/>
+<rect x="642.00" y="110.50" width="10.00" height="8.50" rx="1" fill="#f7f7f7" stroke="none" stroke-width="1" opacity="1"/>
+<rect x="642.00" y="121.00" width="10.00" height="8.50" rx="1" fill="#f7f7f7" stroke="none" stroke-width="1" opacity="1"/>
+<rect x="642.00" y="131.50" width="10.00" height="8.50" rx="1" fill="#f7f7f7" stroke="none" stroke-width="1" opacity="1"/>
+<rect x="642.00" y="142.00" width="10.00" height="8.50" rx="1" fill="#f7f7f7" stroke="none" stroke-width="1" opacity="1"/>
+<rect x="642.00" y="152.50" width="10.00" height="8.50" rx="1" fill="#f7f7f7" stroke="none" stroke-width="1" opacity="1"/>
+<rect x="642.00" y="163.00" width="10.00" height="8.50" rx="1" fill="#f7f7f7" stroke="none" stroke-width="1" opacity="1"/>
+<rect x="642.00" y="173.50" width="10.00" height="8.50" rx="1" fill="#f7f7f7" stroke="none" stroke-width="1" opacity="1"/>
+<g font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" font-weight="400"><text x="631.52" y="58.50">0</text></g>
+<g font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" font-weight="400"><text x="626.88" y="122.50">−</text><text x="631.56" y="122.50">6</text></g>
+<g font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" font-weight="400"><text x="622.34" y="186.50">−</text><text x="627.77" y="186.50">1</text><text x="631.60" y="186.50">2</text></g>
+<rect x="674.00" y="56.00" width="4.00" height="128.00" rx="2" fill="#c4c4c4" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<rect x="675.00" y="56.00" width="2.00" height="128.00" rx="1" fill="#555555" stroke="none" stroke-width="1" opacity="1"/>
+<line x1="674.50" y1="56.00" x2="677.50" y2="56.00" stroke="#222222" stroke-width="1.4" opacity="1"/>
+<rect x="680.00" y="56.00" width="4.00" height="128.00" rx="2" fill="#c4c4c4" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<rect x="681.00" y="56.00" width="2.00" height="128.00" rx="1" fill="#555555" stroke="none" stroke-width="1" opacity="1"/>
+<line x1="680.50" y1="56.00" x2="683.50" y2="56.00" stroke="#222222" stroke-width="1.4" opacity="1"/>
+<rect x="708.00" y="56.00" width="4.00" height="128.00" rx="2" fill="#c4c4c4" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<rect x="709.00" y="75.84" width="2.00" height="108.16" rx="1" fill="#555555" stroke="none" stroke-width="1" opacity="1"/>
+<line x1="708.50" y1="56.64" x2="711.50" y2="56.64" stroke="#222222" stroke-width="1.4" opacity="1"/>
+<rect x="714.00" y="56.00" width="4.00" height="128.00" rx="2" fill="#c4c4c4" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<rect x="715.00" y="77.76" width="2.00" height="106.24" rx="1" fill="#555555" stroke="none" stroke-width="1" opacity="1"/>
+<line x1="714.50" y1="57.28" x2="717.50" y2="57.28" stroke="#222222" stroke-width="1.4" opacity="1"/>
+<g font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" font-weight="400"><text x="693.79" y="58.50">0</text></g>
+<g font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" font-weight="400"><text x="689.15" y="122.50">−</text><text x="694.58" y="122.50">1</text><text x="698.33" y="122.50">0</text></g>
+<g font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" font-weight="400"><text x="689.15" y="186.50">−</text><text x="693.87" y="186.50">2</text><text x="698.33" y="186.50">0</text></g>
+<g font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#222222" font-weight="400"><text x="671.21" y="52.00">+</text><text x="675.90" y="52.00">3</text><text x="680.26" y="52.00">.</text><text x="682.32" y="52.00">3</text></g>
+<rect x="708.00" y="49.00" width="10.00" height="4.00" rx="1" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<rect x="740.50" y="51.00" width="3.00" height="138.00" rx="1.5" fill="#c4c4c4" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<line x1="707.00" y1="56.64" x2="731.00" y2="56.64" stroke="#222222" stroke-width="1" opacity="1" stroke-dasharray="2 2"/>
+<rect x="731.00" y="51.64" width="22.00" height="10.00" rx="2" fill="#f7f7f7" stroke="#8a8a8a" stroke-width="1.2" opacity="1"/>
+<line x1="735.00" y1="56.64" x2="749.00" y2="56.64" stroke="#222222" stroke-width="1.4" opacity="1"/>
+<text x="647.00" y="206.00" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" text-anchor="middle" font-weight="700">GR</text>
+<text x="679.00" y="206.00" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" text-anchor="middle" font-weight="700">IN</text>
+<text x="713.00" y="206.00" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" text-anchor="middle" font-weight="700">OUT</text>
+<text x="742.00" y="206.00" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#6b6b6b" text-anchor="middle" font-weight="700">OUTPUT</text>
+<g font-family="Inter, DejaVu Sans, sans-serif" font-size="8.5" fill="#222222" font-weight="600"><text x="637.50" y="218.00">−</text><text x="643.15" y="218.00">3</text><text x="648.39" y="218.00">.</text><text x="650.81" y="218.00">4</text></g>
+<g font-family="Inter, DejaVu Sans, sans-serif" font-size="8.5" fill="#222222" font-weight="400"><text x="729.78" y="218.00">−</text><text x="735.42" y="218.00">0</text><text x="740.78" y="218.00">.</text><text x="744.17" y="218.00">1</text><text x="748.73" y="218.00">0</text></g>
+<rect x="662.00" y="224.00" width="68.00" height="16.00" rx="4" fill="#555555" stroke="#8a8a8a" stroke-width="1" opacity="1"/>
+<text x="696.00" y="234.52" font-family="Inter, DejaVu Sans, sans-serif" font-size="7" fill="#f7f7f7" text-anchor="middle" font-weight="600">TRUE PEAK</text>
+<path d="M69.0,150.5 L72.0,153.5 L75.0,150.5" fill="none" stroke="#6b6b6b" stroke-width="1.6" opacity="1" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M138.5,167.0 L141.5,170 L138.5,173.0" fill="none" stroke="#6b6b6b" stroke-width="1.6" opacity="1" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M274.5,167.0 L277.5,170 L274.5,173.0" fill="none" stroke="#6b6b6b" stroke-width="1.6" opacity="1" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M466.5,167.0 L469.5,170 L466.5,173.0" fill="none" stroke="#6b6b6b" stroke-width="1.6" opacity="1" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M602.5,167.0 L605.5,170 L602.5,173.0" fill="none" stroke="#6b6b6b" stroke-width="1.6" opacity="1" stroke-linejoin="round" stroke-linecap="round"/>
+<line x1="777.60" y1="254.50" x2="778.50" y2="253.60" stroke="#6b6b6b" stroke-width="1" opacity="1"/>
+<line x1="775.60" y1="254.50" x2="778.50" y2="251.60" stroke="#6b6b6b" stroke-width="1" opacity="1"/>
+<line x1="773.60" y1="254.50" x2="778.50" y2="249.60" stroke="#6b6b6b" stroke-width="1" opacity="1"/>
+<text x="8.00" y="274.00" font-family="Inter, DejaVu Sans, sans-serif" font-size="8" fill="#1f5fbf" text-anchor="start" font-weight="400">Compact view v4, base 780 × 256. Columns: 8–136 Gain / Lift · 144–272 loudness / Soft Clip · 280–464 Limiter / Stereo · 472–600 bands / Punch · 608–772 meters. Module row in signal order.</text>
+<text x="8.00" y="290.00" font-family="Inter, DejaVu Sans, sans-serif" font-size="8" fill="#1f5fbf" text-anchor="start" font-weight="400">Every parameter and on/off stays reachable. Keys show state by fill (no lamps); selector rows have no caption. Output at its default −0.10 dB. Blue = notes.</text>
 </svg>

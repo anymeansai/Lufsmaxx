@@ -1,8 +1,47 @@
 # LufsMaxx interface, version 2: visual direction and layout
 
-> **Superseded in part (layout v3).** Positions and sizes now live in `docs/UI-LAYOUT.md`, and the
-> look (colours, materials, knob art) comes from an external skin. Sections 3 to 7 below are kept
-> for reference only. Sections 8 to 13 (behaviour) still apply, using the v3 positions.
+> **Superseded in part (layout v4).** Positions and sizes now live in `docs/UI-LAYOUT.md` (v4),
+> and the look (colours, materials, knob art) comes from an external skin. Sections 3 to 7 below
+> are kept for reference only. Sections 8 to 13 (behaviour) still apply, using the v4 positions,
+> with these v4 changes:
+>
+> - **Section 8 (History).** Peak Labels and Recovery sit in the History title row. Recovery is
+>   read-only: five segments lit from the fast end up to `MeterFrame::speed`. It is not draggable;
+>   its hover area is the indicator rect (tooltip only). The dB grid is drawn above the level fills,
+>   as a low-contrast overlay, so every line crosses the whole plot. The 0 dB line sits 8 below the
+>   well top. A peak label whose pill would cross the reduction trace is skipped.
+> - **Section 9 (Spectrum).** MULTIBAND is always on screen under History; its expand key gives
+>   it the whole graph area. The band strip becomes band cells: the band name over its live
+>   reduction value, so the value is no longer under the lid. Each lid hangs from 0 dB on the
+>   plot's own dB scale (12 dB reaches the −12 line), drawn as a translucent overlay above the
+>   traces. Between the input and output traces, one "taken away" fill for every band (the same as
+>   the legend swatch), not a colour per band. The plot shares the History plot's x (64 to 520)
+>   and its left dB-label gutter. Frequency labels: 20, the three crossovers (121 Hz, 1.4 kHz,
+>   6.8 kHz) and 20k; expanded adds 50, 200 and 500. A decade label within 10 units of another
+>   label is left out (100, 1k, 2k, 5k, 10k); their grid lines stay. The default (short) view has
+>   no frequency grid.
+> - **Section 10 (Presets).** The category caption's slot is as wide as TRANSPARENT; the name
+>   starts 8 after it and truncates with an ellipsis before the modified dot (full view at most
+>   120 wide, compact 123.6). The compact view has no category caption: the category is the first
+>   line of the window's tooltip.
+> - **Section 11 (Meters).** Left to right: GR, then IN and OUT, then the Output fader. GR keeps its
+>   own 0 to −12 dB scale and stands apart. IN (`MeterFrame::inputPeak`, after Gain) and OUT share
+>   one 0 to −20 dBFS ruler with the fader, drawn once between them, so 0 dBFS is the same row on
+>   both. Above IN, an over readout shows the held post-Gain peak above 0 dBFS ("0.0" when nothing
+>   went over). OUT has an over lamp that holds until clicked. A click on a meter clears its holds
+>   (and IN's readout, OUT's lamp). The loudness numbers sit in the display panel's head; v4 has no
+>   ribbon and no loudness bar. **Reset feedback** (below) still applies, but the glow is on the
+>   four loudness readout rects (`loud.integrated`, `loud.short_term`, `loud.momentary`,
+>   `loud.true_peak_max` in the rects JSON, both views), not on a ribbon edge.
+> - **Section 12 (Output).** Output is a vertical fader beside the OUT meter, not a knob. While
+>   Gain Match is on, the fader cap is drawn in a "following Gain" state (this replaces the lighter
+>   arc).
+> - **Section 15 (Sizes).** Base sizes are 1120 x 720 (full) and 780 x 256 (compact). Scale: full
+>   75 % to 200 %, compact 100 % to 200 %. Switching to compact keeps the scale but clamps it to at
+>   least 100 %; switching back to full restores the full view's last scale (so the two views keep
+>   separate scales where the clamp applies). The corner resizer has a rect in both views
+>   (UI-LAYOUT sections 2 and 4). `screenFocus` is replaced by `mbExpanded` (MULTIBAND expanded or
+>   not, default off).
 
 Status: design spec, ready to build. Mockups (SVG source and 2x PNG renders) are in this folder:
 
