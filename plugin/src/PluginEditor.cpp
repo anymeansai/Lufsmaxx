@@ -210,10 +210,20 @@ struct LufsMaxxEditor::Content final : public juce::Component,
 
         // Dialogs.
         addChildComponent (about);
-        about.onClose = [this] { showAbout (false); };
+        about.onClose = [this] { showAbout (false, about.wasClosedByKeyboard()); };
 
         addChildComponent (prompt);
-        prompt.onClose = [this] { presetDisplay.grabKeyboardFocus(); };
+        // Back to the preset display only after a keyboard close: after a mouse close no key has
+        // the focus (hiding the panel gave it away), so a later Return goes to the host, not to
+        // the preset menu.
+        prompt.onClose = [this]
+        {
+            if (prompt.wasClosedByKeyboard())
+            {
+                presetDisplay.grabKeyboardFocus();
+                presetDisplay.showFocusRing();
+            }
+        };
 
         layOut();
     }
@@ -787,7 +797,10 @@ struct LufsMaxxEditor::Content final : public juce::Component,
     }
 
     //==============================================================================
-    void showAbout (bool shouldShow)
+    /** Shows or hides About and settings. On hiding, `focusGear` gives the keyboard focus back to
+        the gear key (a keyboard close); otherwise no key has it (a mouse close: hiding the panel
+        gave the focus away), so a later Return goes to the host and never reopens the panel. */
+    void showAbout (bool shouldShow, bool focusGear = false)
     {
         about.setVisible (shouldShow);
 
@@ -805,9 +818,10 @@ struct LufsMaxxEditor::Content final : public juce::Component,
             if (onAboutShown != nullptr)
                 onAboutShown();   // the update hook reads the switch from the user settings file again
         }
-        else
+        else if (focusGear)
         {
             aboutKey.grabKeyboardFocus();
+            aboutKey.showFocusRing();
         }
     }
 
@@ -866,6 +880,13 @@ struct LufsMaxxEditor::Content final : public juce::Component,
     void showNoticeOrCompany()
     {
         const auto showNotice = notice.has_value() && overlay == nullptr;
+
+        // The notice going (a dismissal from the keyboard) leaves no key with the focus. Without
+        // this, hiding it with the focus on its x would ask the window for a key to focus: in the
+        // Standalone, its "Settings..." key, which a later Return would press.
+        if (! showNotice && updateBar.hasKeyboardFocus (true))
+            updateBar.giveAwayKeyboardFocus();
+
         updateBar.setVisible (showNotice);
 
         if (companyShown == showNotice)

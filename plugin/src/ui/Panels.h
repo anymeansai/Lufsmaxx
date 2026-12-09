@@ -68,6 +68,12 @@ public:
     /** Called when the panel wants to be closed. */
     std::function<void()> onClose;
 
+    /** True when the last close came from the keyboard (Escape, or Return on Close; also an
+        accessibility press), false for the mouse (a Close click, a click outside the card). Only a
+        keyboard close gives the focus back to the gear key; after a mouse close no key has it,
+        so a later Return goes to the host, not to a key the user did not click. */
+    bool wasClosedByKeyboard() const noexcept   { return closedByKeyboard; }
+
     /** Gives the keyboard focus to Close, the first key in the panel; Tab then moves among the
         panel's keys only (the editor calls this when it shows the panel). */
     void focusClose();
@@ -85,7 +91,7 @@ private:
     juce::Rectangle<int> cardArea() const;
     juce::Rectangle<int> innerArea() const;   // the card less its margins (top 32, others 24)
     void paintDetails (juce::Graphics&, juce::Rectangle<float> column);
-    void close();
+    void close (bool byKeyboard);
 
     /** True in the compact editor (256 high): the card is wide and low. */
     bool isWide() const noexcept   { return getHeight() < 368; }
@@ -99,6 +105,7 @@ private:
     LabelledSwitch updateSwitch { "Check for updates" };
     std::unique_ptr<juce::Component> extra;
     juce::Font nameFont, lineFont, companyFont, smallFont, captionFont, headingFont;
+    bool closedByKeyboard = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AboutPanel)
 };
@@ -128,6 +135,15 @@ public:
     /** Called after the panel has hidden itself (to hand the keyboard focus back). */
     std::function<void()> onClose;
 
+    /** True when the last close came from the keyboard (Return, Escape, or a key pressed from
+        the keyboard; also an accessibility press), false for the mouse (a click on a key or
+        outside the card). Only a keyboard close hands the focus back to the preset display. */
+    bool wasClosedByKeyboard() const noexcept   { return closedByKeyboard; }
+
+    /** The OK (or Save, Delete...) key and the Cancel key (tests). */
+    juce::Button& getConfirmButton() noexcept   { return confirmButton; }
+    juce::Button& getCancelButton() noexcept    { return cancelButton; }
+
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
@@ -136,8 +152,8 @@ public:
 private:
     juce::Rectangle<int> cardArea() const;
     void open (const juce::String& title, const juce::String& message, const juce::String& confirmText, bool withText, bool withCancel);
-    void confirm();
-    void close();
+    void confirm (bool byKeyboard);
+    void close (bool byKeyboard);
 
     juce::String title, message;
     juce::TextEditor field;
@@ -146,6 +162,7 @@ private:
     std::function<void (const juce::String&)> textCallback;
     std::function<void()> plainCallback;
     bool hasText = false;
+    bool closedByKeyboard = false;
     juce::Font titleFont, messageFont;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PromptPanel)

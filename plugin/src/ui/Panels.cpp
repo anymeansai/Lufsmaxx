@@ -63,7 +63,7 @@ AboutPanel::AboutPanel()
     setFocusContainerType (FocusContainerType::keyboardFocusContainer);
 
     addAndMakeVisible (closeButton);
-    closeButton.onClick = [this] { close(); };
+    closeButton.onClick = [this] { close (! closeButton.wasLastClickByMouse()); };
 
     // Tab order in both views: Close, the switch, then the extra section's keys (Deactivate).
     // Without it the order follows the layout, which differs between the two views.
@@ -235,14 +235,14 @@ void AboutPanel::paint (juce::Graphics& g)
 void AboutPanel::mouseDown (const juce::MouseEvent& e)
 {
     if (! cardArea().contains (e.getPosition()))
-        close();
+        close (false);
 }
 
 bool AboutPanel::keyPressed (const juce::KeyPress& key)
 {
     if (key == juce::KeyPress::escapeKey)
     {
-        close();
+        close (true);
         return true;
     }
 
@@ -261,8 +261,16 @@ void AboutPanel::focusClose()
         closeButton.grabKeyboardFocus();
 }
 
-void AboutPanel::close()
+void AboutPanel::close (bool byKeyboard)
 {
+    closedByKeyboard = byKeyboard;
+
+    // A mouse close leaves no key with the focus. Without this, hiding the panel with the focus
+    // in it would ask the window for a key to focus: in the Standalone, its "Settings..." key,
+    // which a later Return would press.
+    if (! byKeyboard)
+        giveAwayKeyboardFocus();
+
     if (onClose != nullptr)
         onClose();
 }
@@ -280,15 +288,15 @@ PromptPanel::PromptPanel()
     field.setIndents (8, 6);
     field.setInputRestrictions (64);
     field.setSelectAllWhenFocused (true);
-    field.onReturnKey = [this] { confirm(); };
-    field.onEscapeKey = [this] { close(); };
+    field.onReturnKey = [this] { confirm (true); };
+    field.onEscapeKey = [this] { close (true); };
 
     addChildComponent (field);
     addAndMakeVisible (confirmButton);
     addChildComponent (cancelButton);
 
-    confirmButton.onClick = [this] { confirm(); };
-    cancelButton.onClick = [this] { close(); };
+    confirmButton.onClick = [this] { confirm (! confirmButton.wasLastClickByMouse()); };
+    cancelButton.onClick = [this] { close (! cancelButton.wasLastClickByMouse()); };
 }
 
 PromptPanel::~PromptPanel() = default;
@@ -378,27 +386,27 @@ void PromptPanel::paint (juce::Graphics& g)
 void PromptPanel::mouseDown (const juce::MouseEvent& e)
 {
     if (! cardArea().contains (e.getPosition()))
-        close();
+        close (false);
 }
 
 bool PromptPanel::keyPressed (const juce::KeyPress& key)
 {
     if (key == juce::KeyPress::escapeKey)
     {
-        close();
+        close (true);
         return true;
     }
 
     if (key == juce::KeyPress::returnKey)
     {
-        confirm();
+        confirm (true);
         return true;
     }
 
     return false;
 }
 
-void PromptPanel::confirm()
+void PromptPanel::confirm (bool byKeyboard)
 {
     // The callbacks may show this panel again (a follow-up question), so close first and call last.
     const auto text = field.getText().trim();
@@ -412,7 +420,7 @@ void PromptPanel::confirm()
         return;
     }
 
-    close();
+    close (byKeyboard);
 
     if (wantedText && textDone != nullptr)
         textDone (text);
@@ -420,10 +428,16 @@ void PromptPanel::confirm()
         plainDone();
 }
 
-void PromptPanel::close()
+void PromptPanel::close (bool byKeyboard)
 {
+    closedByKeyboard = byKeyboard;
     textCallback = nullptr;
     plainCallback = nullptr;
+
+    // A mouse close leaves no key with the focus (as AboutPanel::close).
+    if (! byKeyboard)
+        giveAwayKeyboardFocus();
+
     setVisible (false);
 
     if (onClose != nullptr)

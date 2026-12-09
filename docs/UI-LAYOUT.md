@@ -793,7 +793,7 @@ Their behaviour and placement stay as in those sections; this file does not draw
 | Tooltip panel | 9-slice; text width up to 240 plus 12 padding each side | panel and edge; caret 6 units, in four directions (top, bottom, left, right); title and body text styles; the thin rule above a knob's gesture line (UI-SPEC 13) |
 | Preset menu panel | 9-slice; as wide as the preset window, at least 240 | panel and shadow; category header row (caption style); preset row: normal, hover, current (with the check mark), disabled (Rename and Delete on factory presets); "modified" tag; separator line |
 | Dialog dim layer | the whole window | one translucent layer over the editor behind any card |
-| Licence card; About and settings card | licence 380 x 300; About and settings 440 x 356 (336 without the SETTINGS row), compact view 616 x 224 | card; logo tile 26 x 26; text-field well, 32 high, with normal, focused and error states; status lamp: error and success; the **Check for updates** switch: on, off, hover, keyboard focus |
+| Licence card; About and settings card | licence 380 x 300; About and settings 440 x 364 (344 without the SETTINGS row), compact view 616 x 232 | card; logo tile 26 x 26; text-field well, 32 high, with normal, focused and error states; status lamp: error and success; the **Check for updates** switch: on, off, hover, keyboard focus |
 | Preset dialog card | 320 wide, height by content | the same card style for Save As, Rename and Delete; the same text-field well |
 | Dialog keys | as keys, 24 high | secondary key (Cancel, Buy a licence, Deactivate, Close) and **one primary key** (Activate, Save, Replace, Delete): each normal, hover, pressed, disabled |
 

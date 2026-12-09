@@ -1450,16 +1450,21 @@ void testDismissedList()
                 "0.10.2, then 0.10.3: both kept, newest last");
         expect (both.has_value() && ! noticeFor (newerReply ("0.10.2"), "0.4.1", both->dismissedVersions, Platform::other, "LufsMaxx").has_value(),
                 "the latest back to 0.10.2 (a rollback): no notice");
-        expect (! noticeFor (newerReply ("0.10.2"), "0.4.1", juce::StringArray { "0.10.3" }, Platform::other, "LufsMaxx").has_value(),
-                "only 0.10.3 dismissed, latest 0.10.2 (older): no notice");
-        expect (! noticeFor (newerReply ("0.10.1"), "0.4.1", juce::StringArray { "0.10.2" }, Platform::other, "LufsMaxx").has_value(),
-                "dismissed 0.10.2, the store rolls back to 0.10.1 (never dismissed): no notice");
+        expect (noticeFor (newerReply ("0.10.2"), "0.4.1", juce::StringArray { "0.10.3" }, Platform::other, "LufsMaxx").has_value(),
+                "only 0.10.3 dismissed, latest 0.10.2 (older, never dismissed): the notice (owner rule: that exact version)");
+        expect (noticeFor (newerReply ("0.10.1"), "0.4.1", juce::StringArray { "0.10.2" }, Platform::other, "LufsMaxx").has_value(),
+                "dismissed 0.10.2, the store rolls back to 0.10.1 (never dismissed): the notice");
+        expect (noticeFor (newerReply ("0.4.2"), "0.4.1", juce::StringArray { "0.5.0" }, Platform::other, "LufsMaxx").has_value(),
+                "dismissed 0.5.0, the store pulls it and serves 0.4.2: the notice");
+        expect (noticeFor (newerReply ("0.11.0"), "0.4.1", juce::StringArray { "10.0.0" }, Platform::other, "LufsMaxx").has_value(),
+                "a wrong 10.0.0 dismissed, the real 0.11.0 later: the notice");
         expect (noticeFor (newerReply ("0.10.3"), "0.4.1", juce::StringArray { "0.10.2" }, Platform::other, "LufsMaxx").has_value(),
                 "dismissed 0.10.2, latest 0.10.3 (newer): the notice");
+        expect (! noticeFor (newerReply ("0.10.2.0"), "0.4.1", juce::StringArray { "0.10.2" }, Platform::other, "LufsMaxx").has_value(),
+                "dismissed 0.10.2, latest 0.10.2.0 (the same version): no notice");
         expect (isDismissed ("0.10.2", juce::StringArray { "0.10.2" }) && ! isDismissed ("0.10.1", juce::StringArray { "0.10.2" })
-                    && isHiddenByDismissal ("0.10.1", juce::StringArray { "0.10.2" }) && ! isHiddenByDismissal ("0.10.3", juce::StringArray { "0.10.2" })
-                    && ! isHiddenByDismissal ("0.10.1", juce::StringArray { "not a version" }),
-                "isDismissed: on the list; isHiddenByDismissal: on it or older than an entry (entries that are not versions hide nothing)");
+                    && ! isDismissed ("0.10.3", juce::StringArray { "0.10.2" }) && ! isDismissed ("0.10.1", juce::StringArray { "not a version" }),
+                "isDismissed: that exact version only (entries that are not versions hide nothing)");
         expect (noticeFor (newerReply ("0.10.2"), "0.4.1", juce::StringArray { "0.9.0" }, Platform::other, "LufsMaxx").has_value(),
                 "0.9.0 dismissed, latest 0.10.2: the notice");
 

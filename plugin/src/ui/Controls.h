@@ -108,9 +108,42 @@ private:
 };
 
 //==============================================================================
+/** A button that shows a keyboard focus ring (1 unit, Style::accent, as FlatButton's) only while
+    it has the focus from the keyboard: Tab, or showFocusRing() after the editor hands the focus
+    back for a keyboard action. A mouse click that gives it the focus shows no ring. */
+class FocusRingButton : public juce::Button
+{
+public:
+    explicit FocusRingButton (const juce::String& name) : juce::Button (name) {}
+
+    /** Shows the ring while this button keeps the focus (call after grabKeyboardFocus() for a
+        keyboard action). Does nothing without the focus. */
+    void showFocusRing();
+
+    /** True while the ring shows. */
+    bool isFocusRingShown() const noexcept   { return ringShown && hasKeyboardFocus (false); }
+
+    /** True when the last focus came from Tab or showFocusRing(), not a click (until it goes). */
+    bool wasFocusedByKeyboard() const noexcept   { return ringShown; }
+
+    /** @internal */
+    void focusGained (FocusChangeType) override;
+    /** @internal */
+    void focusLost (FocusChangeType) override;
+
+protected:
+    /** Draws the ring round `shape` (the key's outline, corner `radius`) while it shows. */
+    void paintFocusRing (juce::Graphics&, juce::Rectangle<float> shape, float radius) const;
+
+private:
+    bool ringShown = false;
+};
+
+//==============================================================================
 /** Base of everything drawn as a raised key: the component is ember::keyMargin larger than the
-    key on every side, to hold the key's shadow. Place it with setKeyBounds(). */
-class KeyButton : public juce::Button
+    key on every side, to hold the key's shadow. Place it with setKeyBounds(). Tab to it, and
+    it shows the focus ring round the key. */
+class KeyButton : public FocusRingButton
 {
 public:
     explicit KeyButton (const juce::String& name);
@@ -210,8 +243,19 @@ public:
 
     void paintButton (juce::Graphics&, bool isHighlighted, bool isDown) override;
 
+    /** True when the last click came from the mouse; false for Return (or Space) on the focused
+        key and for an accessibility press. A panel closed with the mouse gives the keyboard focus
+        back to no key. */
+    bool wasLastClickByMouse() const noexcept   { return lastClickByMouse; }
+
+    /** @internal */
+    using juce::Button::clicked;
+    /** @internal */
+    void clicked (const juce::ModifierKeys&) override;
+
 private:
     juce::Font font;
+    bool lastClickByMouse = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FlatButton)
 };
@@ -257,8 +301,12 @@ public:
 
     void paintButton (juce::Graphics&, bool isHighlighted, bool isDown) override;
 
-    /** Space flips the switch, as Return does. */
+    /** Space flips the switch, as Return does: once per press. A held key repeats its key
+        presses; those flip nothing until the key is up again (keyStateChanged) or the switch
+        loses the focus. */
     bool keyPressed (const juce::KeyPress&) override;
+    bool keyStateChanged (bool keyWentDown) override;
+    void focusLost (FocusChangeType) override;
 
     /** A toggle button for screen readers, checked while on (juce::Button reports a plain button). */
     std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
@@ -266,6 +314,7 @@ public:
 private:
     juce::Font font;
     int labelWidth = 0, switchX = 0;   // from the font, in the constructor
+    int heldKey = 0;                   // the key (Space or Return) whose press flipped the switch, while it is down
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LabelledSwitch)
 };
@@ -357,8 +406,8 @@ private:
 //==============================================================================
 /** The preset display in the header: category, name, a mark while the preset is modified, and a
     chevron. A click opens the preset menu (onClick). The compact one is smaller and leaves the
-    category out. */
-class PresetDisplay final : public juce::Button
+    category out. Tab to it, and it shows the focus ring round the window. */
+class PresetDisplay final : public FocusRingButton
 {
 public:
     explicit PresetDisplay (bool compactIn = false);

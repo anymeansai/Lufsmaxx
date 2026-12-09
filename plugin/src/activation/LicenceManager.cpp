@@ -373,7 +373,7 @@ LicenceManager::Outcome LicenceManager::runActivation (const juce::String& keyAs
     if (response.status == 409)
     {
         message = sentence (text.isNotEmpty() ? text : "This key is already active on another computer")
-                  + " Deactivate it there (About > Deactivate), or contact " + supportEmail + ".";
+                  + " Deactivate it there (About and settings > Deactivate), or contact " + supportEmail + ".";
         return outcome;
     }
 

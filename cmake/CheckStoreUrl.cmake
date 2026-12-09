@@ -3,7 +3,7 @@
 #   cmake -DFILES=<a;b;...> -DEXPECTED=<n> -DOWN=<a;...> -DOWN_EXPECTED=<m> -DSTORE=<url> -P CheckStoreUrl.cmake
 #
 # FILES: every binary to check; none may hold the old store address (the host name that ends in
-# "workers" "." "dev"). OWN: the binaries that use the store (activation or the update check);
+# "workers" "." "dev", in any case). OWN: the binaries that use the store (activation or the update check);
 # each must hold STORE, the configured address. EXPECTED and OWN_EXPECTED are the list lengths
 # the caller meant to pass, so a list split on its way here fails instead of checking less.
 
@@ -29,7 +29,7 @@ foreach(f IN LISTS FILES OWN)
 endforeach()
 
 foreach(f IN LISTS FILES)
-    file(STRINGS "${f}" hits REGEX "workers[.]dev")
+    file(STRINGS "${f}" hits REGEX "[Ww][Oo][Rr][Kk][Ee][Rr][Ss][.][Dd][Ee][Vv]")
     if(hits)
         message(FATAL_ERROR "${f}: holds the old store address")
     endif()

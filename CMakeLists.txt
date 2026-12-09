@@ -30,9 +30,10 @@ set(LUFSMAXX_STORE_URL_DOC
 # never keeps the old store address, and is never printed unless it is a local test server
 # (http://127.0.0.1 or localhost). With LUFSMAXX_STORE_URL not set yet, an old local test server
 # is kept and any other old value is dropped with a warning. With LUFSMAXX_STORE_URL set (an
-# explicit -D, or the cache), LUFSMAXX_STORE_URL is kept; only an old local test server that
-# differs from it stops the configure step, so an old -D aimed at a local test server never
-# leaves a folder that asks the real store. The next configure goes through.
+# explicit -D, or the cache), LUFSMAXX_STORE_URL is kept, except that an old local test server
+# that differs from it replaces it, with a warning that names both: an old -D aimed at a local
+# test server never leaves a folder that asks the real store, also when the build re-runs CMake
+# on its own. For the real store again, pass -DLUFSMAXX_STORE_URL=https://store.anymeansaudio.com.
 if(DEFINED CACHE{LUFSMAXX_UPDATE_URL})
     string(REGEX REPLACE "/$" "" lufsmaxx_old_url "${LUFSMAXX_UPDATE_URL}")
     set(lufsmaxx_old_is_local FALSE)
@@ -47,13 +48,14 @@ if(DEFINED CACHE{LUFSMAXX_UPDATE_URL})
         if(lufsmaxx_old_url STREQUAL lufsmaxx_store_url)
             message(STATUS "LUFSMAXX_UPDATE_URL is now LUFSMAXX_STORE_URL: same value, old name dropped")
         elseif(lufsmaxx_old_is_local)
-            message(FATAL_ERROR
+            message(WARNING
                 "This build folder was given an old LUFSMAXX_UPDATE_URL for a local test server "
-                "(${lufsmaxx_old_url}), and has LUFSMAXX_STORE_URL=${LUFSMAXX_STORE_URL}. "
-                "LUFSMAXX_UPDATE_URL is now LUFSMAXX_STORE_URL. For the local test server, pass "
-                "-DLUFSMAXX_STORE_URL=${lufsmaxx_old_url} instead. To keep "
-                "LUFSMAXX_STORE_URL=${LUFSMAXX_STORE_URL}, configure again: the old name is gone "
-                "from this folder now.")
+                "(${lufsmaxx_old_url}) and had LUFSMAXX_STORE_URL=${LUFSMAXX_STORE_URL}. "
+                "LUFSMAXX_UPDATE_URL is now LUFSMAXX_STORE_URL: this folder now uses the local test "
+                "server, LUFSMAXX_STORE_URL=${lufsmaxx_old_url}. For "
+                "LUFSMAXX_STORE_URL=${LUFSMAXX_STORE_URL} again, pass "
+                "-DLUFSMAXX_STORE_URL=${LUFSMAXX_STORE_URL}.")
+            set(LUFSMAXX_STORE_URL "${lufsmaxx_old_url}" CACHE STRING "${LUFSMAXX_STORE_URL_DOC}" FORCE)
         else()
             message(STATUS "LUFSMAXX_UPDATE_URL is now LUFSMAXX_STORE_URL: old value dropped, LUFSMAXX_STORE_URL kept")
         endif()
@@ -77,6 +79,13 @@ if(NOT LUFSMAXX_STORE_URL MATCHES "^https://[A-Za-z0-9.-]+(:[0-9][0-9]?[0-9]?[0-
    AND NOT LUFSMAXX_STORE_URL MATCHES "^http://(127\\.0\\.0\\.1|localhost)(:[0-9][0-9]?[0-9]?[0-9]?[0-9]?)?/?$")
     message(FATAL_ERROR "LUFSMAXX_STORE_URL must be https://<host>[:port] (a host of letters, digits, '.' "
                         "and '-') or http://127.0.0.1 / localhost (a local test server)")
+endif()
+
+# Never the old store address (a host that ends in "workers" "." "dev"), in any case. The pattern
+# does not match its own text, so tools/check_repo_names.sh passes this file.
+string(TOLOWER "${LUFSMAXX_STORE_URL}" lufsmaxx_url_lower)
+if(lufsmaxx_url_lower MATCHES "workers[.]dev")
+    message(FATAL_ERROR "LUFSMAXX_STORE_URL is the old store address. The store is https://store.anymeansaudio.com")
 endif()
 
 add_subdirectory(third_party)

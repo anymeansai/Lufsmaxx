@@ -1481,6 +1481,93 @@ void testClickFocus()
 }
 
 //==============================================================================
+/** A dialog closed with the mouse gives the keyboard focus back to no key (a later Return goes
+    to the host); closed from the keyboard, it gives it back to the gear key or the preset
+    display. The panels report which it was; the editor acts on it. */
+void testPanelCloseFocus()
+{
+    section ("dialogs: only a keyboard close hands the focus back");
+    const juce::ModifierKeys mouse (juce::ModifierKeys::leftButtonModifier), keyboard;
+
+    // What sendClickMessage does for a click: clicked (modifiers), then onClick.
+    const auto press = [] (juce::Button& b, juce::ModifierKeys mods)
+    {
+        if (auto* flat = dynamic_cast<ui::FlatButton*> (&b))
+            flat->clicked (mods);
+
+        if (b.onClick != nullptr)
+            b.onClick();
+    };
+
+    {
+        ui::AboutPanel about;
+        about.setBounds (0, 0, 1120, 720);
+        auto closes = 0;
+        about.onClose = [&closes] { ++closes; };
+
+        press (about.getCloseButton(), mouse);
+        expect (closes == 1 && ! about.wasClosedByKeyboard(), "About: a Close click is a mouse close");
+        press (about.getCloseButton(), keyboard);
+        expect (closes == 2 && about.wasClosedByKeyboard(), "About: Return on Close (or an accessibility press) is a keyboard close");
+        press (about.getCloseButton(), mouse);
+        expect (about.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)) && closes == 4 && about.wasClosedByKeyboard(),
+                "About: Escape is a keyboard close");
+    }
+
+    {
+        ui::PromptPanel prompt;
+        prompt.setBounds (0, 0, 1120, 720);
+        auto closes = 0, confirms = 0;
+        prompt.onClose = [&closes] { ++closes; };
+
+        prompt.askToConfirm ("Delete preset", "Delete it?", "Delete", [&confirms] { ++confirms; });
+        press (prompt.getCancelButton(), mouse);
+        expect (closes == 1 && confirms == 0 && ! prompt.wasClosedByKeyboard(), "prompt: a Cancel click is a mouse close");
+
+        prompt.askToConfirm ("Delete preset", "Delete it?", "Delete", [&confirms] { ++confirms; });
+        press (prompt.getConfirmButton(), mouse);
+        expect (closes == 2 && confirms == 1 && ! prompt.wasClosedByKeyboard(), "prompt: a Delete click is a mouse close");
+
+        prompt.askToConfirm ("Delete preset", "Delete it?", "Delete", [&confirms] { ++confirms; });
+        expect (prompt.keyPressed (juce::KeyPress (juce::KeyPress::returnKey)) && closes == 3 && confirms == 2 && prompt.wasClosedByKeyboard(),
+                "prompt: Return is a keyboard close");
+
+        prompt.askToConfirm ("Delete preset", "Delete it?", "Delete", [&confirms] { ++confirms; });
+        expect (prompt.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)) && closes == 4 && confirms == 2 && prompt.wasClosedByKeyboard(),
+                "prompt: Escape is a keyboard close");
+
+        prompt.askToConfirm ("Delete preset", "Delete it?", "Delete", [&confirms] { ++confirms; });
+        press (prompt.getCancelButton(), keyboard);
+        expect (closes == 5 && prompt.wasClosedByKeyboard(), "prompt: Return on Cancel is a keyboard close");
+    }
+}
+
+/** Keys and the preset display show the focus ring only for a focus from the keyboard (Tab),
+    not for one a click gave. */
+void testFocusRing()
+{
+    section ("focus ring: for Tab, not for a click");
+    ui::IconKey key (ember::Icon::save, "Save preset");
+    ui::PresetDisplay display;
+
+    for (auto* b : std::initializer_list<ui::FocusRingButton*> { &key, &display })
+    {
+        const juce::String name (b == &key ? "a key: " : "the preset display: ");
+        b->focusGained (juce::Component::focusChangedByMouseClick);
+        expect (! b->wasFocusedByKeyboard(), name + "a click gives no ring");
+        b->focusGained (juce::Component::focusChangedByTabKey);
+        expect (b->wasFocusedByKeyboard(), name + "Tab gives the ring");
+        b->focusLost (juce::Component::focusChangedByMouseClick);
+        expect (! b->wasFocusedByKeyboard(), name + "the ring goes with the focus");
+        b->focusGained (juce::Component::focusChangedDirectly);
+        expect (! b->wasFocusedByKeyboard(), name + "a direct grab (the view key after a switch by mouse) gives no ring");
+        b->showFocusRing();
+        expect (! b->wasFocusedByKeyboard(), name + "showFocusRing() without the focus shows nothing");
+        b->focusLost (juce::Component::focusChangedDirectly);
+    }
+}
+
+//==============================================================================
 /** Sets an environment variable for the rest of a scope, and puts back what was there. */
 struct ScopedVariable
 {
@@ -2246,8 +2333,15 @@ void testAboutFocus()
         panel->onUpdateSwitch = [&flips] (bool) { ++flips; };
         const auto spaceUsed = sw.keyPressed (juce::KeyPress (juce::KeyPress::spaceKey));
         expect (spaceUsed && flips == 1 && sw.getToggleState() != before, name + "Space flips the switch once");
+        // A held Space: JUCE passes its repeats to keyPressed with no key-up between them.
+        for (int i = 0; i < 5; ++i)
+            expect (sw.keyPressed (juce::KeyPress (juce::KeyPress::spaceKey)), name + "a repeat of a held Space is the switch's");
+
+        expect (flips == 1 && sw.getToggleState() != before, name + "Space held: the repeats flip nothing (one flip per press)");
+        sw.focusLost (juce::Component::focusChangedDirectly);   // the press ends (here: the focus goes; a key-up does the same)
         expect (sw.keyPressed (juce::KeyPress (juce::KeyPress::spaceKey)) && flips == 2 && sw.getToggleState() == before,
-                name + "Space again flips it back");
+                name + "the next press flips it back");
+        sw.focusLost (juce::Component::focusChangedDirectly);
         expect (! sw.keyPressed (juce::KeyPress (juce::KeyPress::spaceKey, juce::ModifierKeys::commandModifier, 0)) && flips == 2,
                 name + "Cmd+Space is not the switch's (it goes on to the host) and flips nothing");
     }
@@ -2472,6 +2566,8 @@ int main()
     testUpdateNotice();
     testNoticeHit();
     testClickFocus();
+    testPanelCloseFocus();
+    testFocusRing();
     testHttpTransport();
     testUpdateEditors();
     testUpdateSwitch();

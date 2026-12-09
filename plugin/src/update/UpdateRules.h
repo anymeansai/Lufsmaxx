@@ -99,18 +99,14 @@ struct Notice
     bool operator== (const Notice&) const = default;
 };
 
-/** True when `version` equals (compared as versions: "1.0" equals "1.0.0") one of `dismissed`:
-    it is on the list already. */
+/** True when `version` equals (compared as versions: "1.0" equals "1.0.0") one of `dismissed`.
+    Only that exact version (the owner's rule): dismissing 0.10.3 does not hide 0.10.2, and
+    dismissing 0.10.2 does not hide 0.10.1 after a store rollback. */
 bool isDismissed (const juce::String& version, const juce::StringArray& dismissed);
 
-/** True when `version` is one of `dismissed` or older than one of them (compared as versions).
-    The notice never comes back for a version the user dismissed, nor for an older one after a
-    store rollback: dismissing 0.10.2 also hides 0.10.1. A newer version (0.10.3) shows. */
-bool isHiddenByDismissal (const juce::String& version, const juce::StringArray& dismissed);
-
 /** The notice for `reply`, or nothing: no notice unless latestVersion is a version newer than
-    `currentVersion` (which must itself be a version) and not hidden by `dismissedVersions`
-    (isHiddenByDismissal). The text is the store's message, or builtText() when there is none, whatever
+    `currentVersion` (which must itself be a version) and not one of `dismissedVersions`
+    (isDismissed). The text is the store's message, or builtText() when there is none, whatever
     the version's length (NoticeBar fits a long one on screen; the hover help holds it whole).
     The notice holds the installer for `platform` (downloadUrlFor), or an empty url (no Download
     key). */

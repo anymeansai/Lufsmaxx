@@ -100,16 +100,23 @@ body). All values are editor units.
   available").
 - All notice text is 8 pt or more. The hover help holds the whole text: the built sentence, or
   the store's message up to 300 characters (a longer one is cut there, with "…"). × hides the
-  notice for that version and for any older one, so a store that rolls back to an older version
-  never brings the notice back. A newer version shows a new notice.
+  notice for that exact version only (the owner's rule). The dismissed versions are kept as a
+  list, so a store that rolls back to a version the user dismissed never brings it back; any
+  other version newer than the plug-in, older or newer than a dismissed one, shows a notice.
 - Download is printed in the lamp's light (lit), not in the grey of the header's keys, so in the
   compact view its arrow is never taken for the Save preset key's arrow into a tray. It turns
   white-hot under the mouse.
 - A click never moves the keyboard focus to a key the user did not click: not a click on the
   background, a knob or the notice's text, not a click on Download or × (neither takes the focus),
-  and not the notice going after a dismissal. So a later Return (go to start in many hosts) never
-  opens the download, dismisses a version or loads another preset. Tab still reaches every key,
-  the notice's two first.
+  and not the notice going after a dismissal. Closing About and settings or a preset dialog with
+  the mouse (Close, Cancel, OK, or a click outside the card) leaves no key with the focus; closing
+  it from the keyboard (Escape, or Return on a key) gives the focus back to the gear key or the
+  preset display. So a later Return (go to start in many hosts) never opens the download,
+  dismisses a version, loads another preset or reopens a panel. Once a key has the focus, Tab
+  reaches every key, the notice's two first; with no key focused, Tab goes to the host.
+- A key or the preset display that has the focus from the keyboard (Tab, or a dialog closed
+  from the keyboard) shows a 1-unit ember ring just outside its outline, as Close does. A click
+  that gives a key the focus shows no ring.
 
 ### Update notice: for the store
 
@@ -153,7 +160,7 @@ it still reads as a gear at the compact view's 11-pixel icon size and at 75 % zo
   with the focus shows a 1-unit ember ring (Close and Deactivate round the key, the switch round
   its name and track). Close shows it as the panel opens, so a keyboard user sees where Return
   goes. After that only Tab moves the focus: a click on a key does not take it. With the focus
-  on the switch, Space or Return flips it.
+  on the switch, Space or Return flips it, once per press (holding the key flips it once).
 - The panel reads the switch from the user settings file as it opens, also in the first seconds
   after the window opened (before the first check), so it never shows a stale state.
 - Off means no request is sent at all, and the notice goes from every open LufsMaxx window in the

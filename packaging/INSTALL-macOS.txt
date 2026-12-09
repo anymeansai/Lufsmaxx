@@ -1,6 +1,6 @@
 LufsMaxx for macOS (VST3)
 
-Easiest: download LufsMaxx-<version>-macOS.pkg from the same Releases page and double-click it.
+Easiest: download LufsMaxx-<version>-macOS.pkg from anymeansaudio.com and double-click it.
 It is signed and notarised by Apple.
 
 Manual install:

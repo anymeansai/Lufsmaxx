@@ -6,7 +6,7 @@ Mastering limiter plug-in by AnyMeans Audio. VST3 for macOS (Apple Silicon and I
 
 ## Install
 
-Downloads are on the repository's **Releases** page, under **Assets**. Every successful build replaces the release for the current version.
+Downloads are on [anymeansaudio.com](https://anymeansaudio.com). Builds of this repository are also on its **Releases** page, under **Assets**: every successful build replaces the release for the current version.
 
 ### macOS: installer
 

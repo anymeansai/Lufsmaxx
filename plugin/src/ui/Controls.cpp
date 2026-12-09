@@ -465,8 +465,42 @@ void ParamSlider::paint (juce::Graphics& g)
 }
 
 //==============================================================================
+void FocusRingButton::showFocusRing()
+{
+    if (hasKeyboardFocus (false) && ! ringShown)
+    {
+        ringShown = true;
+        repaint();
+    }
+}
+
+void FocusRingButton::focusGained (FocusChangeType cause)
+{
+    // Only Tab (and Shift+Tab) shows it: a click on the key, or the editor giving the view key the
+    // focus after a view switch by mouse, does not.
+    ringShown = cause == focusChangedByTabKey;
+    juce::Button::focusGained (cause);   // repaints
+}
+
+void FocusRingButton::focusLost (FocusChangeType cause)
+{
+    ringShown = false;
+    juce::Button::focusLost (cause);   // repaints
+}
+
+void FocusRingButton::paintFocusRing (juce::Graphics& g, juce::Rectangle<float> shape, float radius) const
+{
+    if (! isFocusRingShown())
+        return;
+
+    // As FlatButton's: one unit wide, just outside the outline, in the switch's focus colour.
+    g.setColour (Style::accent);
+    g.drawRoundedRectangle (shape.expanded (0.5f), radius + 0.5f, 1.0f);
+}
+
+//==============================================================================
 KeyButton::KeyButton (const juce::String& name)
-    : juce::Button (name)
+    : FocusRingButton (name)
 {
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
 }
@@ -531,12 +565,15 @@ void ParamToggle::paintButton (juce::Graphics& g, bool isHighlighted, bool isDow
     if (kind == Kind::power)
     {
         ember::powerSwitch (g, area, state.on, state.hot);
+        paintFocusRing (g, area, area.getHeight() * 0.5f);
         return;
     }
 
     const auto bypass = kind == Kind::bypass;
     const auto height = area.getHeight();
-    ember::key (g, area, state, bypass ? height * 0.5f : juce::jmin (6.0f, height * 0.3f));
+    const auto radius = bypass ? height * 0.5f : juce::jmin (6.0f, height * 0.3f);
+    ember::key (g, area, state, radius);
+    paintFocusRing (g, area, radius);
 
     // The power symbol grows with the text; 11 units at the full view's 8.5. The lamp is 5 units
     // across in both views; in the compact view's narrower keys it sits 3.5 from the name, not 7.
@@ -573,6 +610,7 @@ void IconKey::paintButton (juce::Graphics& g, bool isHighlighted, bool isDown)
     const auto state = keyState (isHighlighted, isDown);
 
     ember::key (g, area, state);
+    paintFocusRing (g, area, 6.0f);
     g.setColour (inkColour (state).withMultipliedAlpha (isEnabled() ? 1.0f : 0.4f));
 
     // The icon follows the key (13 in a 24 key, 11 in a 20 key); the line weight does not: the
@@ -595,6 +633,7 @@ void TextKey::paintButton (juce::Graphics& g, bool isHighlighted, bool isDown)
     const auto state = keyState (isHighlighted, isDown);
 
     ember::key (g, area, state, juce::jmin (6.0f, area.getHeight() * 0.3f));
+    paintFocusRing (g, area, juce::jmin (6.0f, area.getHeight() * 0.3f));
 
     const auto caption = getButtonText().toUpperCase();
     const auto width = visibleWidth (font, caption);
@@ -617,6 +656,15 @@ FlatButton::FlatButton (const juce::String& buttonText, const juce::String& stat
     setTooltip (getDescription());
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
     setMouseClickGrabsKeyboardFocus (false);   // the focus ring is for keyboard use (Tab)
+}
+
+void FlatButton::clicked (const juce::ModifierKeys& modifiers)
+{
+    // A mouse click reaches here with the released button in `modifiers` (JUCE passes a mouse-up
+    // the buttons as they were); Return, Space and an accessibility press come through
+    // triggerClick(), with no mouse button down.
+    lastClickByMouse = modifiers.isAnyMouseButtonDown();
+    juce::Button::clicked (modifiers);
 }
 
 void FlatButton::paintButton (juce::Graphics& g, bool isHighlighted, bool isDown)
@@ -721,13 +769,39 @@ bool LabelledSwitch::keyPressed (const juce::KeyPress& key)
 {
     // Space flips a switch, as on a Mac checkbox: at once, as a click does. Return too, through
     // juce::Button (a moment later). With a modifier, Space is not the switch's.
-    if (isEnabled() && key.isKeyCode (juce::KeyPress::spaceKey) && ! key.getModifiers().isAnyModifierKeyDown())
+    const auto space = key.isKeyCode (juce::KeyPress::spaceKey) && ! key.getModifiers().isAnyModifierKeyDown();
+    const auto enter = key.isKeyCode (juce::KeyPress::returnKey);   // as juce::Button takes it
+
+    if (! isEnabled() || ! (space || enter))
+        return juce::Button::keyPressed (key);
+
+    // Once per press, as a Mac checkbox: JUCE passes a held key's repeats to keyPressed (on
+    // Linux and macOS alike), and each would flip the switch again and write the settings file.
+    if (heldKey == 0)
     {
-        internalClickCallback (key.getModifiers());
-        return true;
+        heldKey = key.getKeyCode();
+
+        if (space)
+            internalClickCallback (key.getModifiers());
+        else
+            triggerClick();
     }
 
-    return juce::Button::keyPressed (key);
+    return true;
+}
+
+bool LabelledSwitch::keyStateChanged (bool keyWentDown)
+{
+    if (heldKey != 0 && ! juce::KeyPress::isKeyCurrentlyDown (heldKey))
+        heldKey = 0;   // the key is up: the next press flips again
+
+    return juce::Button::keyStateChanged (keyWentDown);
+}
+
+void LabelledSwitch::focusLost (FocusChangeType cause)
+{
+    heldKey = 0;   // its key-up may go elsewhere
+    juce::Button::focusLost (cause);
 }
 
 void LabelledSwitch::paintButton (juce::Graphics& g, bool isHighlighted, bool /*isDown*/)
@@ -933,7 +1007,7 @@ void ActivityMeter::paint (juce::Graphics& g)
 
 //==============================================================================
 PresetDisplay::PresetDisplay (bool compactIn)
-    : juce::Button ("Preset"),
+    : FocusRingButton ("Preset"),
       compact (compactIn),
       categoryFont (ember::label (8.0f, Weight::semibold, 0.125f)),
       nameFont (ember::label (compactIn ? 10.0f : 12.0f, Weight::regular))
@@ -967,6 +1041,7 @@ void PresetDisplay::paintButton (juce::Graphics& g, bool isHighlighted, bool isD
     {
         // The compact header has no room for the category: name, modified mark, chevron.
         ember::lcd (g, area, 5.0f);
+        paintFocusRing (g, area, 5.0f);
 
         const auto centreY = area.getCentreY();
         const auto chevronArea = juce::Rectangle<float> (10.0f, 10.0f).withCentre ({ area.getRight() - 12.0f, centreY });
@@ -994,6 +1069,7 @@ void PresetDisplay::paintButton (juce::Graphics& g, bool isHighlighted, bool isD
     }
 
     ember::lcd (g, area);
+    paintFocusRing (g, area, 6.0f);
 
     const auto baseline = area.getCentreY() + 4.2f;
     const auto chevronArea = juce::Rectangle<float> (12.0f, 12.0f).withCentre ({ area.getRight() - 14.0f, area.getCentreY() });
