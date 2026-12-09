@@ -474,16 +474,33 @@ void FocusRingButton::showFocusRing()
     }
 }
 
+bool FocusRingButton::keyPressed (const juce::KeyPress& key)
+{
+    // A key that took the focus from a click shows no ring: the user cannot see that Return would
+    // press it, and in a host Return is go to start or play. Not consumed, the key goes on to the
+    // host (and Tab, which juce::Button never takes, still moves the focus on from here).
+    if (! ringShown)
+        return false;
+
+    return juce::Button::keyPressed (key);
+}
+
 void FocusRingButton::focusGained (FocusChangeType cause)
 {
     // Only Tab (and Shift+Tab) shows it: a click on the key, or the editor giving the view key the
-    // focus after a view switch by mouse, does not.
-    ringShown = cause == focusChangedByTabKey;
+    // focus after a view switch by mouse, does not. The window getting the focus back gives it
+    // back to the key that had it (focusChangedDirectly): the ring comes back if it showed then.
+    ringShown = cause == focusChangedByTabKey || (cause == focusChangedDirectly && ringAfterWindowFocus);
+    ringAfterWindowFocus = false;
     juce::Button::focusGained (cause);   // repaints
 }
 
 void FocusRingButton::focusLost (FocusChangeType cause)
 {
+    // Only the window losing the focus (ComponentPeer::handleFocusLoss) reports a mouse click with
+    // no component focused; a click on another key has already given that key the focus.
+    ringAfterWindowFocus = ringShown && cause == focusChangedByMouseClick
+                            && juce::Component::getCurrentlyFocusedComponent() == nullptr;
     ringShown = false;
     juce::Button::focusLost (cause);   // repaints
 }
@@ -825,7 +842,7 @@ void LabelledSwitch::paintButton (juce::Graphics& g, bool isHighlighted, bool /*
 
 //==============================================================================
 SoftKey::SoftKey (const juce::String& name, Mark m, float textSizeIn, bool showText)
-    : juce::Button (name), mark (m), textSize (textSizeIn), font (ember::label (textSizeIn, Weight::semibold, 0.14f))
+    : FocusRingButton (name), mark (m), textSize (textSizeIn), font (ember::label (textSizeIn, Weight::semibold, 0.14f))
 {
     setButtonText (showText ? name.toUpperCase() : juce::String());
     setTitle (name);
@@ -862,14 +879,18 @@ void SoftKey::paintButton (juce::Graphics& g, bool isHighlighted, bool isDown)
         ember::glowText (g, font, caption, x, capsBaseline (area, textSize), Align::left, colour, col::glow.withAlpha (0.55f), 4);
     else
         ember::text (g, font, caption, x, capsBaseline (area, textSize));
+
+    // Inside the outline (the key fills its bounds), one unit clear of it, so it never reads as
+    // the lit outline of a key that is on: centred 2.5 units in, concentric with the 4-unit corners.
+    paintFocusRing (g, area.reduced (3.0f), 1.0f);
 }
 
 //==============================================================================
-class ChoiceSelector::Segment final : public juce::Button
+class ChoiceSelector::Segment final : public FocusRingButton
 {
 public:
     Segment (ChoiceSelector& o, const juce::String& name, int i, float textSizeIn)
-        : juce::Button (name), owner (o), index (i), text (name.toUpperCase()), textSize (textSizeIn),
+        : FocusRingButton (name), owner (o), index (i), text (name.toUpperCase()), textSize (textSizeIn),
           font (ember::label (textSizeIn, Weight::semibold, 0.12f))
     {
         setTitle (name);
@@ -895,6 +916,10 @@ public:
 
         g.setColour (on ? col::lit : ((isHighlighted || isDown) ? col::ink : col::inkSoft));
         ember::text (g, font, text, area.getCentreX(), capsBaseline (area, textSize), Align::centre);
+
+        // On the segment's own edge (the well leaves 2 units round it), with its corners.
+        const auto radius = 5.0f * owner.cornerScale();
+        paintFocusRing (g, area.reduced (1.0f), juce::jmax (0.0f, radius - 1.0f));
     }
 
 private:

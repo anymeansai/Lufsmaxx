@@ -1438,6 +1438,20 @@ void testClickFocus()
                         && ! all.empty() && isNoticeKey (all.front()) && tab->getNextComponent (previous) != nullptr,
                     name + "Tab reaches the notice's keys (first) and the header's (" + juce::String ((int) all.size()) + " keys)");
 
+            // Then the header left to right: the preset display between "<" and ">", not after
+            // Bypass (the keys' shadow margins start above it, and JUCE sorts by top edge).
+            {
+                const juce::StringArray header { "Previous preset", "Preset", "Next preset", "Save preset", "Delta",
+                                                 compact ? "Full view" : "Compact view", "About", "Bypass" };
+                juce::StringArray walked;
+
+                for (auto* c : all)
+                    if (! isNoticeKey (c) && c->getWantsKeyboardFocus() && walked.size() < header.size())
+                        walked.add (c->getTitle().upToFirstOccurrenceOf (" and settings", false, false));
+
+                expect (walked == header, name + "Tab walks the header left to right (" + walked.joinIntoString (", ") + ")");
+            }
+
             // Before this fix a click on a part that takes no focus gave it to the first key in
             // focus order: the notice's (Return then opened the download or dismissed).
             expect (focusForClick (*content) == nullptr && focusForClick (editor) == nullptr, name + "a click on the background: no key");
@@ -1542,27 +1556,53 @@ void testPanelCloseFocus()
     }
 }
 
-/** Keys and the preset display show the focus ring only for a focus from the keyboard (Tab),
-    not for one a click gave. */
+/** Keys, the preset display, the soft keys and a selector's segments show the focus ring only for
+    a focus from the keyboard (Tab), not for one a click gave; and only then is Return theirs. */
 void testFocusRing()
 {
-    section ("focus ring: for Tab, not for a click");
+    section ("focus ring: for Tab, not for a click; Return only with the ring");
     ui::IconKey key (ember::Icon::save, "Save preset");
     ui::PresetDisplay display;
+    ui::SoftKey soft ("Auto Reset", ui::SoftKey::Mark::dot);
+    const juce::KeyPress enter (juce::KeyPress::returnKey);
 
-    for (auto* b : std::initializer_list<ui::FocusRingButton*> { &key, &display })
+    for (auto* b : std::initializer_list<ui::FocusRingButton*> { &key, &display, &soft })
     {
-        const juce::String name (b == &key ? "a key: " : "the preset display: ");
+        const juce::String name (b == &key ? "a key: " : b == &display ? "the preset display: " : "a soft key: ");
         b->focusGained (juce::Component::focusChangedByMouseClick);
         expect (! b->wasFocusedByKeyboard(), name + "a click gives no ring");
+        expect (! b->keyPressed (enter), name + "after a click, Return is not the key's (it goes to the host)");
         b->focusGained (juce::Component::focusChangedByTabKey);
         expect (b->wasFocusedByKeyboard(), name + "Tab gives the ring");
-        b->focusLost (juce::Component::focusChangedByMouseClick);
+        expect (b->keyPressed (enter), name + "with the ring, Return presses the key");
+        b->focusLost (juce::Component::focusChangedDirectly);
         expect (! b->wasFocusedByKeyboard(), name + "the ring goes with the focus");
+        expect (! b->keyPressed (enter), name + "without the focus, Return is not the key's");
         b->focusGained (juce::Component::focusChangedDirectly);
         expect (! b->wasFocusedByKeyboard(), name + "a direct grab (the view key after a switch by mouse) gives no ring");
         b->showFocusRing();
         expect (! b->wasFocusedByKeyboard(), name + "showFocusRing() without the focus shows nothing");
+        b->focusLost (juce::Component::focusChangedDirectly);
+
+        // The window loses the focus (ComponentPeer::handleFocusLoss: a "mouse click" loss with
+        // no component focused) and gets it back (a direct gain): the ring comes back if it showed.
+        b->focusGained (juce::Component::focusChangedByTabKey);
+        b->focusLost (juce::Component::focusChangedByMouseClick);
+        expect (! b->wasFocusedByKeyboard(), name + "the window loses the focus: the ring goes");
+        b->focusGained (juce::Component::focusChangedDirectly);
+        expect (b->wasFocusedByKeyboard() && b->keyPressed (enter), name + "the window gets it back: the ring and Return come back");
+        b->focusLost (juce::Component::focusChangedByMouseClick);
+        b->focusGained (juce::Component::focusChangedByMouseClick);
+        expect (! b->wasFocusedByKeyboard(), name + "back by a click on the key itself: no ring");
+        b->focusLost (juce::Component::focusChangedDirectly);
+        b->focusGained (juce::Component::focusChangedDirectly);
+        expect (! b->wasFocusedByKeyboard(), name + "a later direct grab: no ring");
+        b->focusLost (juce::Component::focusChangedDirectly);
+
+        b->focusGained (juce::Component::focusChangedByMouseClick);
+        b->focusLost (juce::Component::focusChangedByMouseClick);
+        b->focusGained (juce::Component::focusChangedDirectly);
+        expect (! b->wasFocusedByKeyboard(), name + "clicked, then the window away and back: still no ring");
         b->focusLost (juce::Component::focusChangedDirectly);
     }
 }

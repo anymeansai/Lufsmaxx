@@ -110,11 +110,16 @@ private:
 //==============================================================================
 /** A button that shows a keyboard focus ring (1 unit, Style::accent, as FlatButton's) only while
     it has the focus from the keyboard: Tab, or showFocusRing() after the editor hands the focus
-    back for a keyboard action. A mouse click that gives it the focus shows no ring. */
+    back for a keyboard action. A mouse click that gives it the focus shows no ring, and then
+    Return is not its own: it goes to the host (go to start, play), so a key the user clicked
+    earlier is never pressed again by a Return meant for the host. Tab still moves on from it. */
 class FocusRingButton : public juce::Button
 {
 public:
     explicit FocusRingButton (const juce::String& name) : juce::Button (name) {}
+
+    /** Return presses the key only while its ring shows (juce::Button's rule otherwise). */
+    bool keyPressed (const juce::KeyPress&) override;
 
     /** Shows the ring while this button keeps the focus (call after grabKeyboardFocus() for a
         keyboard action). Does nothing without the focus. */
@@ -137,6 +142,7 @@ protected:
 
 private:
     bool ringShown = false;
+    bool ringAfterWindowFocus = false;   // the window lost the focus while the ring showed: it comes back with it
 };
 
 //==============================================================================
@@ -321,8 +327,9 @@ private:
 
 //==============================================================================
 /** A flat key on a screen (Auto Reset, Reset, Peak Labels). Not attached to a parameter: set
-    onClick, and setClickingTogglesState() for the ones that stay lit. */
-class SoftKey final : public juce::Button
+    onClick, and setClickingTogglesState() for the ones that stay lit. Tab to it, and it shows the
+    focus ring just inside its outline (it has no margin for one outside). */
+class SoftKey final : public FocusRingButton
 {
 public:
     enum class Mark { none, dot, reset, expand };

@@ -175,6 +175,16 @@ struct LufsMaxxEditor::Content final : public juce::Component,
         // The update notice: shown by setUpdateNotice(). Added before the dialogs, which stay on top of it.
         addChildComponent (updateBar);
 
+        // Tab walks the header left to right: the notice's keys, "<", the preset display, ">" and
+        // on to Bypass. JUCE sorts by top edge first, and the keys' bounds (with their shadow
+        // margin) start above the preset display's, which would put it last. The rest of the
+        // editor follows, by position.
+        int focusOrder = 1;
+
+        for (auto* c : std::initializer_list<juce::Component*> {
+                 &updateBar, &previousKey, &presetDisplay, &nextKey, &saveKey, &delta, &viewKey, &aboutKey, &bypass })
+            c->setExplicitFocusOrder (focusOrder++);
+
         describe();
 
         // Header.
@@ -1228,6 +1238,10 @@ void LufsMaxxEditor::rebuild (View view, bool fromViewKey)
     if (content->screen != nullptr)
         peakLabels = content->screen->getPeakLabels();   // kept here while the compact view is shown
 
+    // A switch made from the keyboard (Return on the view key, its ring showing) keeps the ring
+    // on the new view key, so the next Return switches back; after a click it shows none.
+    const auto viewKeyRing = fromViewKey && content->viewKey.isFocusRingShown();
+
     removeChildComponent (content.get());
     retired.push_back (std::move (content));   // may be inside one of its callbacks: delete later
 
@@ -1251,7 +1265,12 @@ void LufsMaxxEditor::rebuild (View view, bool fromViewKey)
     // A rebuild for a host restore or an overlay never takes focus: that could pull the host's
     // keyboard focus into the plug-in window. An editor not on screen (a test) has no focus to give.
     if (fromViewKey && content->isShowing())
+    {
         content->viewKey.grabKeyboardFocus();
+
+        if (viewKeyRing)
+            content->viewKey.showFocusRing();
+    }
 }
 
 void LufsMaxxEditor::applyZoom (double zoom)

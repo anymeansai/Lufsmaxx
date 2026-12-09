@@ -115,8 +115,15 @@ body). All values are editor units.
   dismisses a version, loads another preset or reopens a panel. Once a key has the focus, Tab
   reaches every key, the notice's two first; with no key focused, Tab goes to the host.
 - A key or the preset display that has the focus from the keyboard (Tab, or a dialog closed
-  from the keyboard) shows a 1-unit ember ring just outside its outline, as Close does. A click
-  that gives a key the focus shows no ring.
+  from the keyboard) shows a 1-unit ember ring just outside its outline, as Close does. A soft
+  key on a screen (Auto Reset, Reset, Peak Labels) shows it one unit inside its outline, and a
+  selector's segment (Style, Shape) on its own edge. A click that gives a key the focus shows no
+  ring, and Return is then not the key's: it goes to the host, so a key clicked earlier is never
+  pressed again by a Return meant for the host. Tab moves on from it, with the ring. A key that
+  showed the ring when the window lost the focus shows it again when the window gets it back,
+  and after a view switch from the keyboard the new view key shows it.
+- Tab walks the header left to right: the notice's keys, "<", the preset display, ">", Save,
+  Delta, the view key, the gear and Bypass; then the rest of the editor, top to bottom.
 
 ### Update notice: for the store
 
