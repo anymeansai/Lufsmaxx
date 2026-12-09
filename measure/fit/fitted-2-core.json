@@ -1,0 +1,88 @@
+{
+ "_job": "fitted-2-core, round 3: core limiter refitted on the 9 core renders (base, char0, char2.5, char5, char7.5, char10, gain6, truepeak, tp_char10), full kit, unweighted RMS. Start: baked tuning + round3-release.json; its 5 fields are merged here (releaseSlowMinSec replaces this layer's old 0). Method: tolerance scan (-3 to -23 dB at every Character render, ~66 renders), then greedy coordinate searches over 23 parameters (~75 core evaluations).",
+ "_scores": {
+  "base": [
+   0.497,
+   0.441,
+   0.44
+  ],
+  "char0": [
+   0.652,
+   0.447,
+   0.446
+  ],
+  "char2.5": [
+   0.485,
+   0.484,
+   0.454
+  ],
+  "char5": [
+   0.542,
+   0.514,
+   0.493
+  ],
+  "char7.5": [
+   0.552,
+   0.52,
+   0.522
+  ],
+  "char10": [
+   0.893,
+   0.732,
+   0.596
+  ],
+  "gain6": [
+   0.963,
+   0.953,
+   0.957
+  ],
+  "truepeak": [
+   0.645,
+   0.447,
+   0.445
+  ],
+  "tp_char10": [
+   0.933,
+   0.836,
+   0.654
+  ],
+  "core (RMS)": [
+   0.708,
+   0.624,
+   0.578
+  ]
+ },
+ "_scores_note": "[round 2 baked, + round3-release (start), this layer] per render, harness score (= compare.py). 7 of 9 renders improve; base, truepeak flat; gain6 0.953 -> 0.957 (a chord_step settle reading, 55 ms against 10, unchanged).",
+ "_holdout": "Null -3.452 -> -3.449 dB (unchanged), 1 s median -2.192 -> -2.191 dB. Loudness -3.21 -> -3.18 LUFS (reference -2.97). True peak +3.55 -> +3.70 dBTP (reference +3.95).",
+ "_changes": "tolerance -5 - 1.4 c -> -4.95 - 1.325 c dB; slowPenalty 0.6 -> 0.45 dB/step; onsetBonus 12 -> 10.5 dB; floorTonalityExponent 1 -> 1.225; sustainLift 6 -> 7, curve 4 -> 3.25, rise 0.15 -> 0.212 s (fall 0.3 kept); releaseSlowMin 0.002 -> 0.00283 s, releaseSlowMax 0.1 -> 0.0816 s. Balanced cap unchanged, so the layer 7 Style rule still holds. Noise gain at Character 0/1/2.5 now -0.86/-0.86/-0.88 dB (reference -0.85; was -0.98); char10 noise settle_down 5 -> 0 ms (ref 0); char2.5 chord settle_up 35 -> 15 ms and char7.5 settle_down 5 -> 10 ms (both now equal the reference).",
+ "_fragile": "char10/tp_char10 gain from a quantised noise_step settle_down reading (5 -> 0 ms). It holds for a Character-10 tolerance of about -18.3 to -18.1 dB; the intercept -4.95 is the middle of that window (-5.05 and -4.8 flip it back: char10 0.72-0.73, core 0.594-0.609). Flat: catchLimiter.holdSec 0.5-1 ms, releaseSlowSec 0.05-0.2 s, repairOvershoot 0.75-1 (left as baked). Worse in every direction: activity rise/fall, releaseFastMax, Balanced cap 0.02 per unit, onsetSec, floorSmoothSec.",
+ "_character_readings": "Reference at Character 0/1/2.5/5/7.5/10. noise_step gain -0.85/-0.85/-0.85/-1.38/-3.48/-4.89 dB (flat, then steep). chord_step gain -5.70/-5.93/-6.36/-6.73/-6.93/-7.01 dB, settle_down 0/0/0/10/10/20 ms, distortion -17.7/-18.9/-21.3/-23.6/-25.2/-25.9 dB (saturating). 0.1 dB recovery: 20 ms burst 6.4/8.0/8.8/9.1/12.6/14.7 ms, 100 ms burst 1/1/1/1/8.0/17.9, 400 ms burst 1/1/1/6.5/10.4/20.1, after the dense train 10.7/11.7/12.6/13.5/15.5/19.4 ms (bed -0.14/-0.14/-0.25/-1.44/-3.14/-4.08 dB). Mix loudness -0.51/-0.58/-0.83/-1.21/-1.42/-1.55 LU, crest 6.26/6.32/6.60/6.92/7.10/7.22 dB (saturating). steps_1k THD -121/-121/-126/-133/-137/-138 dB (inaudible throughout).",
+ "_character_law": "Best tolerance per render (scan): -5 to -6.4, -6.4, -10, -12, -16, -18 dB at Character 0/1/2.5/5/7.5/10: a straight line (-5.9 - 1.27 c, residuals <= 1 dB). That line is set by noise_step, which follows a line well (ideal >= -8 for c <= 2.5, -11.5, -16, -18). The other readings want something else at the same Character: mix loudness/crest want about -12.5/-18/-22.5 dB at 2.5/5/7.5 and are 0.2-0.3 LU too quiet at Character 0-1 even at the fastest tolerance; the dense-train release wants about -21 dB already at Character 0; chord gain and distortion at Character >= 2.5 are out of reach of any tolerance (-23 dB still gives -6.36 dB at Character 5, reference -6.73); burst recovery and the whole char10 render do not move with the tolerance (the sustain lift, cap and release ranges set them). So one straight tolerance line follows the noise (convex in c) but cannot also follow the tonal and mixed material (concave in c).",
+ "_proposal": "Smallest engine change (not made): give tonal material its own tolerance with the tonality t the selector already computes for the tonal floor (kit: pink noise 0.08, mix 0.76, chord/tones/1 kHz bursts 1). tolerance = toleranceDbAtZero + toleranceDbPerUnit c + t (tonalToleranceDbAtZero + tonalToleranceDbPerUnit c). Two tunables, default 0 = today's law bit for bit. The chord would still need more than that (sustain lift or cap at mid Character).",
+ "_gain6": "Gain only moves the threshold, in the reference as in LufsMaxx (a pre-multiply): measured at +6 dB, gain6's steps_1k threshold is 0.10 dB as in base, ramp_100 top gain -11.61 against -5.61 dB, and the below-threshold segments null (score 0). gain6 (0.957) differs only where the deeper limiting behaves differently: xover_mid/low probes (1.88/1.22), chord_step settle 50/55 ms against 15/10, mix crest 4.93 against 6.07 dB.",
+ "_round2_note": "indexFloor 1 with holdMinSec 0.26 ms (12 samples at 48k): candidate 1 is the fastest one that is ripple-free on a 1 kHz sine; below 1 the selector blends in candidate 0 (pure clipping) and steady-tone THD jumps from -140 to about -13 dB. releaseSlowMinSec 0 makes the slow release linear in k.",
+ "_round2_tonal_floor": "floorTonalityMix 1: the floor is indexFloor x tonality, so noise (t ~ 0) gets no floor and steady tones (t = 1) keep floor 1 (steps_1k THD -141 dB at Character 1/5/10, reference -138). floorHighHz 16 kHz: with 8 kHz the 12 kHz isp_fs4 tone has no energy in the band, reads as noise (t -> 0), and tone_5k_hot right after it starts clipped (THD -35 dB, score 3.0). Mix 0.85-0.925, exponent 0.67-1.5, flatness limits and smoothing are flat within 0.005.",
+ "multiband.family.activity.fallSec": 0.3,
+ "multiband.family.activity.riseSec": 0.004,
+ "multiband.family.holdMaxSec": 0.00659489,
+ "multiband.family.holdMinSec": 0.00026,
+ "multiband.family.releaseFastMaxSec": 0.0005960464477539062,
+ "multiband.family.releaseSlowMaxSec": 0.0816,
+ "multiband.family.releaseSlowMinSec": 0.00283,
+ "multiband.psycho.onsetBonusDb": 10.5,
+ "multiband.psycho.onsetSec": 0.1,
+ "multiband.selector.capBase.1": 0.45,
+ "multiband.selector.capPerCharacter.1": 0.02,
+ "multiband.selector.capSlope": 0.3,
+ "multiband.selector.floorHighHz": 16000.0,
+ "multiband.selector.floorTonalityExponent": 1.225,
+ "multiband.selector.floorTonalityMix": 1.0,
+ "multiband.selector.indexFloor": 1.0,
+ "multiband.selector.slowPenaltyDbPerStep": 0.45,
+ "multiband.selector.sustainFallSec": 0.3,
+ "multiband.selector.sustainLift": 7.0,
+ "multiband.selector.sustainLiftCurve": 3.25,
+ "multiband.selector.sustainRiseSec": 0.212,
+ "multiband.selector.toleranceDbAtZero": -4.95,
+ "multiband.selector.toleranceDbPerUnit": -1.325
+}

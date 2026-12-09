@@ -1,0 +1,150 @@
+{
+  "dc": {
+    "timeConstantSec": 0.2
+  },
+  "lift": {
+    "fullBelowDb": -20,
+    "noneAboveDb": -1,
+    "curve": 1,
+    "lookaheadSec": 0.005,
+    "attackSec": 0.002,
+    "releaseFastSec": 0.05,
+    "releaseSlowSec": 0.25,
+    "sustainSec": 0.15,
+    "gainSmoothSec": 0.03,
+    "switchFadeSec": 0.02,
+    "quickShare": 0,
+    "releaseQuickSec": 0.02,
+    "cutShare": 0,
+    "cutRangeDb": 6,
+    "cutEase": 0,
+    "cutEaseSec": 0.03
+  },
+  "softClip": {
+    "drive": [1.25, 1.5, 2],
+    "kneeStart": [0.75, 0.5, 0],
+    "kneePoly": [1, -0.25, 0, 0, 0, 0, 0, 0, 0, 0],
+    "halfbandTaps1": 63,
+    "halfbandTaps2": 23,
+    "halfbandAttenDb": 80,
+    "switchFadeSec": 0.02,
+    "paramSmoothSec": 0.01
+  },
+  "multiband": {
+    "crossover": {
+      "freqHz": [120, 1000, 6000],
+      "widthOct": 1.5,
+      "taps48k": 1023,
+      "kaiserBeta": 8,
+      "partition48k": 256
+    },
+    "family": {
+      "count": 8,
+      "holdMinSec": 0.00003,
+      "holdMaxSec": 0.004,
+      "releaseFastMinSec": 0,
+      "releaseFastMaxSec": 0.01,
+      "releaseSlowMinSec": 0.02,
+      "releaseSlowMaxSec": 0.12,
+      "activity": {
+        "riseSec": 0.04,
+        "fallSec": 0.08,
+        "floorDb": 0
+      }
+    },
+    "selector": {
+      "frameSec": 0.04,
+      "toleranceDbAtZero": 6,
+      "toleranceDbPerUnit": -2,
+      "slowPenaltyDbPerStep": 0.6,
+      "indexFloor": 0,
+      "capBase": [1, 0.6, 0.35, 0.15],
+      "capPerCharacter": [0, 0.04, 0.04, 0.02],
+      "capSlope": 0.5,
+      "decimateBandHz": 20000,
+      "decimateAttenuationDb": 60,
+      "floorTonalityMix": 0,
+      "floorLowHz": 100,
+      "floorHighHz": 8000,
+      "floorNoiseFlatnessDb": -3,
+      "floorToneFlatnessDb": -30,
+      "floorSmoothSec": 0.1,
+      "floorTonalityExponent": 1,
+      "sustainLift": 0,
+      "sustainLiftCurve": 1,
+      "sustainRiseSec": 0.1,
+      "sustainFallSec": 0.5
+    },
+    "psycho": {
+      "fullScaleDbSpl": 92,
+      "bandsPerBark": 4,
+      "lowestHz": 20,
+      "highestHz": 20000,
+      "forwardMaskMinSec": 0.008,
+      "forwardMask100HzSec": 0.03,
+      "maskOffsetMinDb": 3,
+      "maskOffsetPerBarkDb": 0.25,
+      "tonalityDb": 0,
+      "noiseBonusDb": 0,
+      "onsetBonusDb": 0,
+      "onsetSec": 0.05,
+      "tonalityWidthBark": 1,
+      "tonalityNoiseFlatnessDb": -3,
+      "tonalityToneFlatnessDb": -30,
+      "tonalitySmoothSec": 0.05,
+      "onsetThresholdDb": 6,
+      "onsetAverageSec": 0.1
+    },
+    "allocator": {
+      "weight": [1, 1, 1, 1]
+    },
+    "link": {
+      "fastAttackSec": 0.001,
+      "fastReleaseSec": 0.05,
+      "slowSec": 0.15,
+      "ratioLo": 1.8,
+      "ratioHi": 3.5
+    },
+    "punch": {
+      "maxBoostDb": 6,
+      "fastSec": 0.001,
+      "slowSec": 0.05,
+      "holdSec": 0.015,
+      "lookaheadSec": 0.002,
+      "sensitivityDb": 3,
+      "rangeDb": 9,
+      "gateStartDb": -6,
+      "gateRangeDb": 6,
+      "driveMaxDb": 0,
+      "driveHoldSec": 0.001,
+      "driveRiseSec": 0.003,
+      "driveReleaseSec": 0.012,
+      "driveLookaheadSec": 0.01
+    },
+    "truePeak": {
+      "oversample": 8,
+      "tapsPerPhase": 64,
+      "kaiserBeta": 8
+    },
+    "selectorLinkBelow": 0.005,
+    "repairOvershoot": 1
+  },
+  "catchLimiter": {
+    "holdSec": 0.001,
+    "releaseFastSec": 0,
+    "releaseSlowSec": 0.1,
+    "activity": {
+      "riseSec": 0.04,
+      "fallSec": 0.08,
+      "floorDb": 0
+    },
+    "truePeakMarginDb": 0.05,
+    "truePeak": {
+      "oversample": 8,
+      "tapsPerPhase": 64,
+      "kaiserBeta": 8
+    }
+  },
+  "bypassFadeSec": 0.01,
+  "gainSmoothSec": 0.02
+}

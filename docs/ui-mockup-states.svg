@@ -1,0 +1,209 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="900" height="470" viewBox="0 0 900 470">
+<defs>
+<filter id="blur0_6" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="0.6"/></filter>
+<filter id="blur1" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1"/></filter>
+<filter id="blur1_5" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.5"/></filter>
+<filter id="blur2" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2"/></filter>
+<filter id="blur3" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3"/></filter>
+<filter id="blur4" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="4"/></filter>
+<filter id="blur6" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter>
+<filter id="blur8" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="8"/></filter>
+<filter id="blur10" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="10"/></filter>
+<filter id="grain" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" seed="7" result="n"/><feColorMatrix type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.9 -0.35"/></filter>
+<linearGradient id="chassis" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#141a18"/><stop offset="1" stop-color="#0b0f0e"/></linearGradient>
+<linearGradient id="plate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1f2725"/><stop offset="1" stop-color="#181f1d"/></linearGradient>
+<linearGradient id="plateEdge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.16"/><stop offset="0.12" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="1" stop-color="#000000" stop-opacity="0.45"/></linearGradient>
+<linearGradient id="well" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#060908"/><stop offset="1" stop-color="#090d0c"/></linearGradient>
+<linearGradient id="key" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#303b38"/><stop offset="1" stop-color="#232b29"/></linearGradient>
+<linearGradient id="keyOn" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a4844"/><stop offset="1" stop-color="#2a3431"/></linearGradient>
+<linearGradient id="keyEdge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.03"/><stop offset="1" stop-color="#000000" stop-opacity="0.5"/></linearGradient>
+<linearGradient id="skirt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a4542"/><stop offset="1" stop-color="#161c1a"/></linearGradient>
+<radialGradient id="cap" cx="0.36" cy="0.30" r="0.85"><stop offset="0" stop-color="#46524e"/><stop offset="0.55" stop-color="#2d3734"/><stop offset="1" stop-color="#1b2220"/></radialGradient>
+<linearGradient id="capRim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.30"/><stop offset="0.45" stop-color="#ffffff" stop-opacity="0.02"/><stop offset="1" stop-color="#000000" stop-opacity="0.55"/></linearGradient>
+<linearGradient id="lip" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000000" stop-opacity="0.0"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/></linearGradient>
+<linearGradient id="glass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.035"/><stop offset="0.35" stop-color="#ffffff" stop-opacity="0.0"/></linearGradient>
+<clipPath id="clip1"><rect x="16.00" y="32.00" width="284.00" height="236.00" rx="10" ry="10" /></clipPath>
+<clipPath id="clip2"><rect x="33.00" y="84.00" width="66.00" height="100.00" rx="5" ry="5" /></clipPath>
+<clipPath id="clip3"><rect x="16.00" y="300.00" width="284.00" height="154.00" rx="10" ry="10" /></clipPath>
+<clipPath id="clip4"><circle cx="60" cy="360" r="28.0"/></clipPath>
+<clipPath id="clip5"><rect x="33.00" y="396.00" width="54.00" height="17.00" rx="3.5" ry="3.5" /></clipPath>
+<clipPath id="clip6"><rect x="346.00" y="32.00" width="208.00" height="28.00" rx="6" ry="6" /></clipPath>
+<clipPath id="clip7"><rect x="608.00" y="42.00" width="268.00" height="280.00" rx="12" ry="12" /></clipPath>
+<clipPath id="clip8"><rect x="624.00" y="160.00" width="236.00" height="32.00" rx="6" ry="6" /></clipPath>
+<linearGradient id="prim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6be3c0"/><stop offset="1" stop-color="#4fd8b1"/></linearGradient>
+<clipPath id="clip9"><rect x="600.00" y="366.00" width="284.00" height="88.00" rx="10" ry="10" /></clipPath>
+</defs>
+<rect width="900" height="470" fill="url(#chassis)"/>
+<rect width="900" height="470" fill="#fff" opacity="0.035" filter="url(#grain)"/>
+<text x="16.00" y="22.00" font-family="Space Grotesk Medium" font-size="8" fill="#5d6b66" text-anchor="start" letter-spacing="1.44" opacity="1.0" >A  TOOLTIP ON ONE OPTION</text>
+<rect x="16.00" y="37.00" width="284.00" height="236.00" rx="10" ry="10" fill="#000" opacity="0.55" filter="url(#blur6)"/>
+<rect x="16.00" y="33.50" width="284.00" height="236.00" rx="10" ry="10" fill="#000" opacity="0.6" filter="url(#blur1_5)"/>
+<rect x="16.00" y="32.00" width="284.00" height="236.00" rx="10" ry="10" fill="url(#plate)"/>
+<g clip-path="url(#clip1)" opacity="0.05"><rect x="16.00" y="32.00" width="284.00" height="236.00" rx="0" ry="0" filter="url(#grain)" fill="#fff"/></g>
+<rect x="16.50" y="32.50" width="283.00" height="235.00" rx="9.5" ry="9.5" fill="none" stroke="url(#plateEdge)" stroke-width="1"/>
+<text x="30.00" y="54.00" font-family="Space Grotesk Medium" font-size="9.5" fill="#edf2ef" text-anchor="start" letter-spacing="1.33" opacity="1.0" >LIMITER</text>
+<text x="66.00" y="76.00" font-family="Space Grotesk Medium" font-size="8.5" fill="#93a29c" text-anchor="middle" letter-spacing="1.19" opacity="1.0" >STYLE</text>
+<rect x="32.00" y="83.00" width="68.00" height="102.00" rx="6" ry="6" fill="none" stroke="url(#lip)" stroke-width="1"/>
+<rect x="33.00" y="84.00" width="66.00" height="100.00" rx="5" ry="5" fill="url(#well)"/>
+<g clip-path="url(#clip2)"><rect x="29.00" y="81.80" width="74.00" height="108.00" rx="9" ry="9" fill="none" stroke="#000" stroke-width="4.8" opacity="0.85" filter="url(#blur2)"/></g>
+<text x="69.00" y="100.88" font-family="Space Grotesk Medium" font-size="8" fill="#93a29c" text-anchor="middle" letter-spacing="0.64" opacity="1.0" >OPEN</text>
+<rect x="35.50" y="111.50" width="61.00" height="23.00" rx="3" ry="3" fill="#000" opacity="0.6" filter="url(#blur1)"/>
+<rect x="35.50" y="110.50" width="61.00" height="23.00" rx="3" ry="3" fill="url(#keyOn)"/>
+<rect x="36.00" y="111.00" width="60.00" height="22.00" rx="2.5" ry="2.5" fill="none" stroke="url(#keyEdge)" stroke-width="1"/>
+<rect x="39.00" y="118.50" width="2.00" height="7.00" rx="1" ry="1" fill="#4fd8b1"/>
+<text x="69.00" y="124.88" font-family="Space Grotesk Medium" font-size="8" fill="#edf2ef" text-anchor="middle" letter-spacing="0.64" opacity="1.0" >BALANCED</text>
+<text x="69.00" y="148.88" font-family="Space Grotesk Medium" font-size="8" fill="#93a29c" text-anchor="middle" letter-spacing="0.64" opacity="1.0" >TIGHT</text>
+<text x="69.00" y="172.88" font-family="Space Grotesk Medium" font-size="8" fill="#93a29c" text-anchor="middle" letter-spacing="0.64" opacity="1.0" >HARD</text>
+<rect x="36.00" y="134.00" width="60.00" height="24.00" rx="3" ry="3" fill="#ffffff" opacity="0.05"/>
+<path d="M74,140 L74,154 L77.6,150.6 L80.4,156.4 L82.6,155.4 L79.8,149.8 L84.4,149.8 Z" fill="#000" opacity="0.5" filter="url(#blur1)" transform="translate(1,1.5)"/>
+<path d="M74,140 L74,154 L77.6,150.6 L80.4,156.4 L82.6,155.4 L79.8,149.8 L84.4,149.8 Z" fill="#fff" stroke="#111" stroke-width="1" stroke-linejoin="round"/>
+<rect x="112.00" y="98.00" width="178.00" height="106.50" rx="7" ry="7" fill="#000" opacity="0.55" filter="url(#blur6)"/>
+<rect x="112.00" y="92.00" width="178.00" height="106.50" rx="7" ry="7" fill="#26302d" stroke="#3d4a46" stroke-width="1"/>
+<text x="124.00" y="112.00" font-family="Space Grotesk Semi Bold" font-size="11.5" fill="#edf2ef" text-anchor="start" opacity="1.0" >Style: Tight</text>
+<text x="124.00" y="130.00" font-family="Space Grotesk Regular" font-size="10.5" fill="#b3c2bc" text-anchor="start" opacity="1.0" >Keeps recovery fairly quick,</text>
+<text x="124.00" y="144.50" font-family="Space Grotesk Regular" font-size="10.5" fill="#b3c2bc" text-anchor="start" opacity="1.0" >so the level stays dense and</text>
+<text x="124.00" y="159.00" font-family="Space Grotesk Regular" font-size="10.5" fill="#b3c2bc" text-anchor="start" opacity="1.0" >controlled. For pop, rock and</text>
+<text x="124.00" y="173.50" font-family="Space Grotesk Regular" font-size="10.5" fill="#b3c2bc" text-anchor="start" opacity="1.0" >electronic music that should</text>
+<text x="124.00" y="188.00" font-family="Space Grotesk Regular" font-size="10.5" fill="#b3c2bc" text-anchor="start" opacity="1.0" >sound forward.</text>
+<path d="M111.5,132 L106,138 L111.5,144" fill="#26302d" stroke="#3d4a46" stroke-width="1"/>
+<line x1="112.4" y1="133" x2="112.4" y2="143" stroke="#26302d" stroke-width="1.6"/>
+<text x="16.00" y="290.00" font-family="Space Grotesk Medium" font-size="8" fill="#5d6b66" text-anchor="start" letter-spacing="1.44" opacity="1.0" >TOOLTIP ON A KNOB, WITH THE GESTURE LINE</text>
+<rect x="16.00" y="305.00" width="284.00" height="154.00" rx="10" ry="10" fill="#000" opacity="0.55" filter="url(#blur6)"/>
+<rect x="16.00" y="301.50" width="284.00" height="154.00" rx="10" ry="10" fill="#000" opacity="0.6" filter="url(#blur1_5)"/>
+<rect x="16.00" y="300.00" width="284.00" height="154.00" rx="10" ry="10" fill="url(#plate)"/>
+<g clip-path="url(#clip3)" opacity="0.05"><rect x="16.00" y="300.00" width="284.00" height="154.00" rx="0" ry="0" filter="url(#grain)" fill="#fff"/></g>
+<rect x="16.50" y="300.50" width="283.00" height="153.00" rx="9.5" ry="9.5" fill="none" stroke="url(#plateEdge)" stroke-width="1"/>
+<circle cx="60" cy="360" r="29.0" fill="none" stroke="url(#lip)" stroke-width="1"/>
+<circle cx="60" cy="360" r="28.0" fill="url(#well)"/>
+<g clip-path="url(#clip4)"><circle cx="60" cy="362" r="30.0" fill="none" stroke="#000" stroke-width="5" opacity="0.9" filter="url(#blur2)"/></g>
+<path d="M42.18,377.82 A25.20,25.20 0 1 1 77.82,377.82" fill="none" stroke="#1c2623" stroke-width="2.2" stroke-linecap="round"/>
+<path d="M42.18,377.82 A25.20,25.20 0 0 1 34.88,361.98" fill="none" stroke="#4fd8b1" stroke-width="5.2" stroke-linecap="round" opacity="0.45" filter="url(#blur2)"/>
+<path d="M42.18,377.82 A25.20,25.20 0 0 1 34.88,361.98" fill="none" stroke="#4fd8b1" stroke-width="2.2" stroke-linecap="round"/>
+<circle cx="60" cy="364.58" r="22.0" fill="#000" opacity="0.7" filter="url(#blur2)"/>
+<circle cx="60" cy="360" r="22.0" fill="url(#skirt)"/>
+<path d="M60.00,341.08L60.00,338.33M63.29,341.37L63.76,338.66M66.47,342.22L67.41,339.64M69.46,343.61L70.83,341.23M72.16,345.51L73.93,343.40M74.49,347.84L76.60,346.07M76.39,350.54L78.77,349.17M77.78,353.53L80.36,352.59M78.63,356.71L81.34,356.24M78.92,360.00L81.67,360.00M78.63,363.29L81.34,363.76M77.78,366.47L80.36,367.41M76.39,369.46L78.77,370.83M74.49,372.16L76.60,373.93M72.16,374.49L73.93,376.60M69.46,376.39L70.83,378.77M66.47,377.78L67.41,380.36M63.29,378.63L63.76,381.34M60.00,378.92L60.00,381.67M56.71,378.63L56.24,381.34M53.53,377.78L52.59,380.36M50.54,376.39L49.16,378.77M47.84,374.49L46.07,376.60M45.51,372.16L43.40,373.93M43.61,369.46L41.23,370.84M42.22,366.47L39.64,367.41M41.37,363.29L38.66,363.76M41.08,360.00L38.33,360.00M41.37,356.71L38.66,356.24M42.22,353.53L39.64,352.59M43.61,350.54L41.23,349.17M45.51,347.84L43.40,346.07M47.84,345.51L46.07,343.40M50.54,343.61L49.16,341.23M53.53,342.22L52.59,339.64M56.71,341.37L56.24,338.66" stroke="#000" stroke-opacity="0.38" stroke-width="0.9"/>
+<circle cx="60" cy="360" r="21.5" fill="none" stroke="url(#capRim)" stroke-width="1"/>
+<circle cx="60" cy="360.8" r="17.6" fill="#000" opacity="0.45" filter="url(#blur1)"/>
+<circle cx="60" cy="360" r="17.6" fill="url(#cap)"/>
+<circle cx="60" cy="360" r="17.1" fill="none" stroke="url(#capRim)" stroke-width="1"/>
+<line x1="54.74" y1="360.41" x2="44.91" y2="361.19" stroke="#edf2ef" stroke-width="2.0" stroke-linecap="round"/>
+<rect x="32.00" y="395.00" width="56.00" height="19.00" rx="4.5" ry="4.5" fill="none" stroke="url(#lip)" stroke-width="1"/>
+<rect x="33.00" y="396.00" width="54.00" height="17.00" rx="3.5" ry="3.5" fill="url(#well)"/>
+<g clip-path="url(#clip5)"><rect x="29.00" y="393.65" width="62.00" height="25.00" rx="7.5" ry="7.5" fill="none" stroke="#000" stroke-width="4.4" opacity="0.85" filter="url(#blur2)"/></g>
+<text x="60.00" y="408.28" font-family="DM Mono Regular" font-size="10.5" fill="#edf2ef" text-anchor="middle" opacity="1.0" >1.5 dB</text>
+<path d="M64,362 L64,376 L67.6,372.6 L70.4,378.4 L72.6,377.4 L69.8,371.8 L74.4,371.8 Z" fill="#000" opacity="0.5" filter="url(#blur1)" transform="translate(1,1.5)"/>
+<path d="M64,362 L64,376 L67.6,372.6 L70.4,378.4 L72.6,377.4 L69.8,371.8 L74.4,371.8 Z" fill="#fff" stroke="#111" stroke-width="1" stroke-linejoin="round"/>
+<rect x="102.00" y="324.00" width="188.00" height="108.00" rx="7" ry="7" fill="#000" opacity="0.55" filter="url(#blur6)"/>
+<rect x="102.00" y="318.00" width="188.00" height="108.00" rx="7" ry="7" fill="#26302d" stroke="#3d4a46" stroke-width="1"/>
+<text x="114.00" y="338.00" font-family="Space Grotesk Semi Bold" font-size="11.5" fill="#edf2ef" text-anchor="start" opacity="1.0" >Lift Amount</text>
+<text x="114.00" y="356.00" font-family="Space Grotesk Regular" font-size="10.5" fill="#b3c2bc" text-anchor="start" opacity="1.0" >How far quiet passages are</text>
+<text x="114.00" y="370.50" font-family="Space Grotesk Regular" font-size="10.5" fill="#b3c2bc" text-anchor="start" opacity="1.0" >raised, up to 10 dB; loud</text>
+<text x="114.00" y="385.00" font-family="Space Grotesk Regular" font-size="10.5" fill="#b3c2bc" text-anchor="start" opacity="1.0" >moments dip slightly. 1-3 dB</text>
+<text x="114.00" y="399.50" font-family="Space Grotesk Regular" font-size="10.5" fill="#b3c2bc" text-anchor="start" opacity="1.0" >evens out verses and choruses.</text>
+<line x1="114" y1="409.0" x2="278" y2="409.0" stroke="#000" stroke-opacity="0.55" stroke-width="1"/>
+<line x1="114" y1="410.0" x2="278" y2="410.0" stroke="#fff" stroke-opacity="0.06" stroke-width="1"/>
+<text x="114.00" y="421.00" font-family="Space Grotesk Regular" font-size="9" fill="#93a29c" text-anchor="start" opacity="1.0" >Drag · Shift: fine · Double-click: reset</text>
+<text x="316.00" y="22.00" font-family="Space Grotesk Medium" font-size="8" fill="#5d6b66" text-anchor="start" letter-spacing="1.44" opacity="1.0" >B  PRESET MENU</text>
+<rect x="316.00" y="32.00" width="268.00" height="44.00" rx="0" ry="0" fill="none"/>
+<rect x="316.00" y="34.50" width="26.00" height="28.00" rx="5" ry="5" fill="#000" opacity="0.6" filter="url(#blur2)"/>
+<rect x="316.00" y="32.00" width="26.00" height="28.00" rx="5" ry="5" fill="url(#key)"/>
+<rect x="316.50" y="32.50" width="25.00" height="27.00" rx="4.5" ry="4.5" fill="none" stroke="url(#keyEdge)" stroke-width="1"/>
+<path d="M331.0,41.8 L327.0,46.0 L331.0,50.2" fill="none" stroke="#b3c2bc" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="345.00" y="31.00" width="210.00" height="30.00" rx="7" ry="7" fill="none" stroke="url(#lip)" stroke-width="1"/>
+<rect x="346.00" y="32.00" width="208.00" height="28.00" rx="6" ry="6" fill="url(#well)"/>
+<g clip-path="url(#clip6)"><rect x="342.00" y="30.40" width="216.00" height="36.00" rx="10" ry="10" fill="none" stroke="#000" stroke-width="6.4" opacity="0.85" filter="url(#blur2)"/></g>
+<rect x="346.00" y="32.00" width="208.00" height="28.00" rx="6" ry="6" fill="url(#glass)"/>
+<text x="358.00" y="50.00" font-family="Space Grotesk Medium" font-size="8.5" fill="#93a29c" text-anchor="start" letter-spacing="1.19" opacity="1.0" >CHARACTER</text>
+<text x="422.00" y="50.50" font-family="Space Grotesk Regular" font-size="12.5" fill="#edf2ef" text-anchor="start" opacity="1.0" >Dense Glue</text>
+<circle cx="495" cy="46" r="3" fill="#4fd8b1"/>
+<line x1="526" y1="38" x2="526" y2="54" stroke="#000" stroke-opacity="0.55" stroke-width="1"/>
+<line x1="527" y1="38" x2="527" y2="54" stroke="#fff" stroke-opacity="0.06" stroke-width="1"/>
+<path d="M535,48 L539.5,43.5 L544,48" fill="none" stroke="#4fd8b1" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="558.00" y="34.50" width="26.00" height="28.00" rx="5" ry="5" fill="#000" opacity="0.6" filter="url(#blur2)"/>
+<rect x="558.00" y="32.00" width="26.00" height="28.00" rx="5" ry="5" fill="url(#key)"/>
+<rect x="558.50" y="32.50" width="25.00" height="27.00" rx="4.5" ry="4.5" fill="none" stroke="url(#keyEdge)" stroke-width="1"/>
+<path d="M569.4,41.8 L573.6,46.0 L569.4,50.2" fill="none" stroke="#b3c2bc" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/>
+<rect x="330.00" y="74.00" width="240.00" height="357.80" rx="8" ry="8" fill="#000" opacity="0.6" filter="url(#blur8)"/>
+<rect x="330.00" y="68.00" width="240.00" height="357.80" rx="8" ry="8" fill="#26302d" stroke="#3d4a46" stroke-width="1"/>
+<text x="342.00" y="84.00" font-family="Space Grotesk Medium" font-size="7.5" fill="#93a29c" text-anchor="start" letter-spacing="1.35" opacity="1.0" >START</text>
+<text x="358.00" y="99.40" font-family="Space Grotesk Regular" font-size="11" fill="#b3c2bc" text-anchor="start" opacity="1.0" >Init</text>
+<text x="342.00" y="114.80" font-family="Space Grotesk Medium" font-size="7.5" fill="#93a29c" text-anchor="start" letter-spacing="1.35" opacity="1.0" >TRANSPARENT</text>
+<text x="358.00" y="130.20" font-family="Space Grotesk Regular" font-size="11" fill="#b3c2bc" text-anchor="start" opacity="1.0" >Transparent Ceiling</text>
+<text x="358.00" y="145.60" font-family="Space Grotesk Regular" font-size="11" fill="#b3c2bc" text-anchor="start" opacity="1.0" >Lift Quiet Parts</text>
+<text x="342.00" y="161.00" font-family="Space Grotesk Medium" font-size="7.5" fill="#93a29c" text-anchor="start" letter-spacing="1.35" opacity="1.0" >LOUD</text>
+<text x="358.00" y="176.40" font-family="Space Grotesk Regular" font-size="11" fill="#b3c2bc" text-anchor="start" opacity="1.0" >Loud and Clean</text>
+<text x="358.00" y="191.80" font-family="Space Grotesk Regular" font-size="11" fill="#b3c2bc" text-anchor="start" opacity="1.0" >Clip Then Limit</text>
+<rect x="334.00" y="196.20" width="232.00" height="15.40" rx="4" ry="4" fill="#ffffff" opacity="0.06"/>
+<text x="358.00" y="207.20" font-family="Space Grotesk Regular" font-size="11" fill="#edf2ef" text-anchor="start" opacity="1.0" >Hard Hitting</text>
+<text x="342.00" y="222.60" font-family="Space Grotesk Medium" font-size="7.5" fill="#93a29c" text-anchor="start" letter-spacing="1.35" opacity="1.0" >CHARACTER</text>
+<text x="358.00" y="238.00" font-family="Space Grotesk Regular" font-size="11" fill="#b3c2bc" text-anchor="start" opacity="1.0" >Punchy Drums</text>
+<rect x="334.00" y="242.40" width="232.00" height="15.40" rx="4" ry="4" fill="#4fd8b1" opacity="0.14"/>
+<path d="M343,250.00000000000006 L346,253.00000000000006 L351,247.20000000000007" fill="none" stroke="#4fd8b1" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="358.00" y="253.40" font-family="Space Grotesk Regular" font-size="11" fill="#edf2ef" text-anchor="start" opacity="1.0" >Dense Glue</text>
+<text x="558.00" y="253.40" font-family="Space Grotesk Regular" font-size="9" fill="#4fd8b1" text-anchor="end" opacity="1.0" >modified</text>
+<text x="358.00" y="268.80" font-family="Space Grotesk Regular" font-size="11" fill="#b3c2bc" text-anchor="start" opacity="1.0" >Wide Mix</text>
+<text x="342.00" y="284.20" font-family="Space Grotesk Medium" font-size="7.5" fill="#93a29c" text-anchor="start" letter-spacing="1.35" opacity="1.0" >DELIVERY</text>
+<text x="358.00" y="299.60" font-family="Space Grotesk Regular" font-size="11" fill="#b3c2bc" text-anchor="start" opacity="1.0" >Streaming Safe</text>
+<text x="342.00" y="315.00" font-family="Space Grotesk Medium" font-size="7.5" fill="#93a29c" text-anchor="start" letter-spacing="1.35" opacity="1.0" >USER</text>
+<text x="358.00" y="330.40" font-family="Space Grotesk Regular" font-size="11" fill="#b3c2bc" text-anchor="start" opacity="1.0" >Album Master v3</text>
+<text x="358.00" y="345.80" font-family="Space Grotesk Regular" font-size="11" fill="#b3c2bc" text-anchor="start" opacity="1.0" >Podcast Voice</text>
+<line x1="340" y1="354.19999999999993" x2="560" y2="354.19999999999993" stroke="#000" stroke-opacity="0.55" stroke-width="1"/>
+<line x1="340" y1="355.19999999999993" x2="560" y2="355.19999999999993" stroke="#fff" stroke-opacity="0.06" stroke-width="1"/>
+<text x="358.00" y="370.20" font-family="Space Grotesk Regular" font-size="11" fill="#b3c2bc" text-anchor="start" opacity="1.0" >Save As…</text>
+<text x="358.00" y="385.60" font-family="Space Grotesk Regular" font-size="11" fill="#b3c2bc" text-anchor="start" opacity="1.0" >Rename…</text>
+<text x="358.00" y="401.00" font-family="Space Grotesk Regular" font-size="11" fill="#b3c2bc" text-anchor="start" opacity="1.0" >Delete</text>
+<text x="358.00" y="416.40" font-family="Space Grotesk Regular" font-size="11" fill="#b3c2bc" text-anchor="start" opacity="1.0" >Show Preset Folder</text>
+<text x="600.00" y="22.00" font-family="Space Grotesk Medium" font-size="8" fill="#5d6b66" text-anchor="start" letter-spacing="1.44" opacity="1.0" >C  LICENCE SCREEN (OVER THE DIMMED EDITOR)</text>
+<rect x="600.00" y="32.00" width="284.00" height="300.00" rx="10" ry="10" fill="#000" opacity="0.35"/>
+<rect x="608.00" y="47.00" width="268.00" height="280.00" rx="12" ry="12" fill="#000" opacity="0.55" filter="url(#blur6)"/>
+<rect x="608.00" y="43.50" width="268.00" height="280.00" rx="12" ry="12" fill="#000" opacity="0.6" filter="url(#blur1_5)"/>
+<rect x="608.00" y="42.00" width="268.00" height="280.00" rx="12" ry="12" fill="url(#plate)"/>
+<g clip-path="url(#clip7)" opacity="0.05"><rect x="608.00" y="42.00" width="268.00" height="280.00" rx="0" ry="0" filter="url(#grain)" fill="#fff"/></g>
+<rect x="608.50" y="42.50" width="267.00" height="279.00" rx="11.5" ry="11.5" fill="none" stroke="url(#plateEdge)" stroke-width="1"/>
+<rect x="624.00" y="62.00" width="26.00" height="26.00" rx="6.24" ry="6.24" fill="#000" opacity="0.6" filter="url(#blur1_5)"/>
+<rect x="624.00" y="60.00" width="26.00" height="26.00" rx="6.24" ry="6.24" fill="url(#key)"/>
+<rect x="624.50" y="60.50" width="25.00" height="25.00" rx="5.74" ry="5.74" fill="none" stroke="url(#keyEdge)" stroke-width="1"/>
+<rect x="628.75" y="71.44" width="2.86" height="8.84" rx="0.858" ry="0.858" fill="#c9dbd4"/>
+<rect x="633.29" y="68.84" width="2.86" height="11.44" rx="0.858" ry="0.858" fill="#c9dbd4"/>
+<rect x="637.85" y="69.88" width="2.86" height="10.40" rx="0.858" ry="0.858" fill="#c9dbd4"/>
+<rect x="642.39" y="68.84" width="2.86" height="11.44" rx="0.858" ry="0.858" fill="#c9dbd4"/>
+<line x1="628.245" y1="66.76" x2="645.755" y2="66.76" stroke="#ffb23f" stroke-width="1.95" stroke-linecap="round"/>
+<text x="660.00" y="79.00" font-family="Space Grotesk Semi Bold" font-size="18" fill="#edf2ef" text-anchor="start" opacity="1.0" >LufsMaxx</text>
+<text x="624.00" y="112.00" font-family="Space Grotesk Regular" font-size="10.5" fill="#b3c2bc" text-anchor="start" opacity="1.0" >Enter your licence key to activate</text>
+<text x="624.00" y="126.00" font-family="Space Grotesk Regular" font-size="10.5" fill="#b3c2bc" text-anchor="start" opacity="1.0" >LufsMaxx on this computer.</text>
+<text x="624.00" y="152.00" font-family="Space Grotesk Medium" font-size="8.5" fill="#93a29c" text-anchor="start" letter-spacing="1.19" opacity="1.0" >LICENCE KEY</text>
+<rect x="623.00" y="159.00" width="238.00" height="34.00" rx="7" ry="7" fill="none" stroke="url(#lip)" stroke-width="1"/>
+<rect x="624.00" y="160.00" width="236.00" height="32.00" rx="6" ry="6" fill="url(#well)"/>
+<g clip-path="url(#clip8)"><rect x="620.00" y="159.00" width="244.00" height="40.00" rx="10" ry="10" fill="none" stroke="#000" stroke-width="8.0" opacity="0.85" filter="url(#blur3)"/></g>
+<rect x="624.00" y="160.00" width="236.00" height="32.00" rx="6" ry="6" fill="url(#glass)"/>
+<text x="742.00" y="181.00" font-family="DM Mono Regular" font-size="12" fill="#5d6b66" text-anchor="middle" opacity="1.0" >XXXXX-XXXXX-XXXXX-XXXXX</text>
+<text x="624.00" y="210.00" font-family="Space Grotesk Regular" font-size="9.5" fill="#93a29c" text-anchor="start" opacity="1.0" >Paste or type the key from your purchase.</text>
+<rect x="624.00" y="234.50" width="108.00" height="28.00" rx="5" ry="5" fill="#000" opacity="0.6" filter="url(#blur2)"/>
+<rect x="624.00" y="232.00" width="108.00" height="28.00" rx="5" ry="5" fill="url(#key)"/>
+<rect x="624.50" y="232.50" width="107.00" height="27.00" rx="4.5" ry="4.5" fill="none" stroke="url(#keyEdge)" stroke-width="1"/>
+<text x="678.00" y="249.24" font-family="Space Grotesk Medium" font-size="9" fill="#b3c2bc" text-anchor="middle" letter-spacing="0.90" opacity="1.0" >BUY A LICENCE</text>
+<rect x="752.00" y="235.00" width="108.00" height="28.00" rx="5" ry="5" fill="#000" opacity="0.6" filter="url(#blur2)"/>
+<rect x="752.00" y="232.00" width="108.00" height="28.00" rx="5" ry="5" fill="url(#prim)"/>
+<rect x="752.50" y="232.50" width="107.00" height="27.00" rx="4.5" ry="4.5" fill="none" stroke="url(#keyEdge)" stroke-width="1"/>
+<text x="806.00" y="249.50" font-family="Space Grotesk Semi Bold" font-size="9" fill="#07140f" text-anchor="middle" letter-spacing="1.08" opacity="1.0" >ACTIVATE</text>
+<line x1="624" y1="276" x2="860" y2="276" stroke="#000" stroke-opacity="0.55" stroke-width="1"/>
+<line x1="624" y1="277" x2="860" y2="277" stroke="#fff" stroke-opacity="0.06" stroke-width="1"/>
+<text x="624.00" y="296.00" font-family="Space Grotesk Regular" font-size="9" fill="#93a29c" text-anchor="start" opacity="1.0" >One key activates one computer.</text>
+<text x="624.00" y="309.00" font-family="Space Grotesk Regular" font-size="9" fill="#93a29c" text-anchor="start" opacity="1.0" >Help: support@anymeansaudio.com</text>
+<text x="600.00" y="356.00" font-family="Space Grotesk Medium" font-size="8" fill="#5d6b66" text-anchor="start" letter-spacing="1.44" opacity="1.0" >STATUS LINE IN THE CARD (ERROR, MATTER-OF-FACT)</text>
+<rect x="600.00" y="371.00" width="284.00" height="88.00" rx="10" ry="10" fill="#000" opacity="0.55" filter="url(#blur6)"/>
+<rect x="600.00" y="367.50" width="284.00" height="88.00" rx="10" ry="10" fill="#000" opacity="0.6" filter="url(#blur1_5)"/>
+<rect x="600.00" y="366.00" width="284.00" height="88.00" rx="10" ry="10" fill="url(#plate)"/>
+<g clip-path="url(#clip9)" opacity="0.05"><rect x="600.00" y="366.00" width="284.00" height="88.00" rx="0" ry="0" filter="url(#grain)" fill="#fff"/></g>
+<rect x="600.50" y="366.50" width="283.00" height="87.00" rx="9.5" ry="9.5" fill="none" stroke="url(#plateEdge)" stroke-width="1"/>
+<circle cx="618" cy="392" r="7.199999999999999" fill="#ff6b5e" opacity="0.35" filter="url(#blur2)"/>
+<circle cx="618" cy="392" r="3" fill="#ff6b5e"/>
+<circle cx="617.1" cy="390.95" r="1.2000000000000002" fill="#fff" opacity="0.6"/>
+<text x="628.00" y="396.00" font-family="Space Grotesk Medium" font-size="10.5" fill="#edf2ef" text-anchor="start" opacity="1.0" >Couldn't reach the server.</text>
+<text x="628.00" y="411.00" font-family="Space Grotesk Regular" font-size="10" fill="#b3c2bc" text-anchor="start" opacity="1.0" >Check your connection and</text>
+<text x="628.00" y="425.00" font-family="Space Grotesk Regular" font-size="10" fill="#b3c2bc" text-anchor="start" opacity="1.0" >try again.</text>
+<rect x="784.00" y="424.50" width="84.00" height="22.00" rx="5" ry="5" fill="#000" opacity="0.6" filter="url(#blur2)"/>
+<rect x="784.00" y="422.00" width="84.00" height="22.00" rx="5" ry="5" fill="url(#key)"/>
+<rect x="784.50" y="422.50" width="83.00" height="21.00" rx="4.5" ry="4.5" fill="none" stroke="url(#keyEdge)" stroke-width="1"/>
+<text x="826.00" y="436.06" font-family="Space Grotesk Medium" font-size="8.5" fill="#b3c2bc" text-anchor="middle" letter-spacing="0.85" opacity="1.0" >TRY AGAIN</text>
+</svg>

@@ -1,0 +1,21 @@
+{
+ "_job": "fitted-4-lift (round 3): lift refit on the lift group (upward3, upward6, upward = liftDb 3 / 6 / 10), full kit, on top of fitted-1-crossover and fitted-2-core (round 3 core refit). Starts from round3-lift-cut.json; holds the round 2 lift fields, the round3-lift-cut fields and the new values.",
+ "_note": "Nelder-Mead, 220 evals, over lift.fullBelowDb, noneAboveDb, curve, attackSec, releaseFastSec, releaseSlowSec, sustainSec, quickShare, releaseQuickSec, cutShare, cutRangeDb, cutEase, cutEaseSec. lookaheadSec kept at 10.9 ms (it sets the latency, so base stays bit for bit). Lift group 0.943 -> 0.834: upward3 0.866 -> 0.773, upward6 0.948 -> 0.687, upward 1.009 -> 1.009. base 0.43975 -> 0.43975 (lift off is a pure delay).",
+ "_finding": "The reference lift is one amount-independent share s(t) scaled in LINEAR gain, not in dB: gain = 1 + (10^(liftDb/20) - 1) x s(t). s computed this way agrees between 3, 6 and 10 dB to 0.003 on every static step (e.g. -6 dB: 0.277 / 0.277 / 0.277; -10 dB: 0.628 / 0.627 / 0.627) and to <= 0.005 dB RMS on the bursts_1k, bursts_80, dense_bursts, lowburst_highbed, stereo_link (3 kHz) and lowlevel_bursts gain traces; the cut is part of the same s (bursts_1k onset s = -0.151 at all three amounts = -0.56 / -1.41 / -3.43 dB). The engine scales the share in dB (boost = liftDb x share), so its cut grows 1 : 2 : 3.3 with the amount where the reference's grows 1 : 2.5 : 6.1, and its static share at -6 dB would have to be 0.314 / 0.352 / 0.407. The best single dB-share trace still leaves 0.13-0.38 dB RMS per amount on those traces. This fit is the dB compromise: lowburst_highbed cut -0.61 / -1.10 / -1.81 dB against -0.53 / -1.33 / -3.19; -6 dB step 1.20 / 2.40 / 4.00 against 0.94 / 2.11 / 4.07.",
+ "_proposal": "Engine change (not made): tunable lift.linearShare (0..1, default 0 = today). At 1, Lift::process uses gain = 1 + (dbToLin(amount) - 1) x fade x applied instead of dbToLin(amount x fade x applied), and staticGainDb the same. The gain stays > 0 while cutShare x (10^(10/20) - 1) < 1, i.e. cutShare < 0.46. Then refit the lift fields once on all three amounts.",
+ "_other": "Not amount-related, left as is: the steady cut under a loud tone depends on its frequency (s = -0.10 at 60 Hz, +0.02 at 400 Hz, 0.00 at 2 kHz, about -0.12 on loud noise), which a peak-held cut cannot follow; after a 1 ms burst the reference's boost is back to s = 0.32 at 50 ms, ours to about 0.",
+ "lift.attackSec": 0.00175,
+ "lift.curve": 0.861,
+ "lift.cutEase": 0.671,
+ "lift.cutEaseSec": 0.0224,
+ "lift.cutRangeDb": 2.68,
+ "lift.cutShare": 0.477,
+ "lift.fullBelowDb": -15.12,
+ "lift.lookaheadSec": 0.0109,
+ "lift.noneAboveDb": 2.61,
+ "lift.quickShare": 0.446,
+ "lift.releaseFastSec": 0.26,
+ "lift.releaseQuickSec": 0.065,
+ "lift.releaseSlowSec": 0.739,
+ "lift.sustainSec": 0.0952
+}

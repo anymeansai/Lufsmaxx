@@ -1,0 +1,13 @@
+{
+ "_note": "Band split fitted to the base render (xover_low/mid/high, lowburst_highbed, mix, sweep_low; probe segments weighted 2). Coordinate search then Nelder-Mead. taps48k stays 1023 (2047 tested, no gain). allocator.weight.0 = 1 (scale), weight.3 = 1 (insensitive).",
+ "_base_score_before": 0.8776,
+ "_base_score_after": 0.7683,
+ "_share_rms_before": 0.193,
+ "_share_rms_after": 0.036,
+ "multiband.allocator.weight.1": 2.458,
+ "multiband.allocator.weight.2": 3.511,
+ "multiband.crossover.freqHz.0": 121.4,
+ "multiband.crossover.freqHz.1": 1374.8,
+ "multiband.crossover.freqHz.2": 6813.9,
+ "multiband.crossover.widthOct": 4.791
+}

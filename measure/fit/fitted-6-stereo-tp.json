@@ -1,0 +1,48 @@
+{
+ "_job": "fitted-6-stereo-tp (round 3): stereo linking refitted on the stereo group (stereo 100/100, stereoT100 100/0, stereoS100 0/100, stereo50 50/50 transient/sustain independence), full kit, layers fitted-1..5 + round3-punch underneath. Parameters: multiband.link.* and multiband.selectorLinkBelow; catchLimiter.truePeakMarginDb kept (0.055). Earlier notes kept below as _round1_*.",
+ "_round1_job": "fitted-6-stereo-tp: stereo linking and true-peak margin, fitted on stereo and truepeak renders (layers 1, 2 underneath)",
+ "_round1_note": "Only catchLimiter.truePeakMarginDb is set. multiband.link.* cannot be identified: every render has stereoIndTransient == stereoIndSustain, so the transient weight drops out of the linker (verified: stereo and base renders bit-identical for any link.* values); left at defaults. selectorLinkBelow: only <=1 vs >1 matters for the stereo render; 1.5 (selector linked at 100 % independence) scores worse (stereo 0.830 -> 0.882), so the default 0.005 stays. Margin: the reference lands each frequency at a different true peak (1 kHz -0.017, 5 kHz -0.181, 12 kHz -0.055 dB re ceiling; mix +0.216 dBTP), one margin cannot match all; full-kit truepeak score is flat (0.582-0.584) for 0..0.065, 0.055 matches isp_fs4 exactly. Margin >= ~0.068 flips noise_step settle_down_ms 0 -> 5 ms (truepeak 0.583 -> 0.711).",
+ "_round1_truepeak_full_kit_before": 0.5828,
+ "_round1_truepeak_full_kit_after": 0.583,
+ "_round2_check": "Re-checked on the round 2 core. truepeak, full kit, by margin: 0 0.6465, 0.02 0.6451, 0.04 0.6449, 0.055 0.6453, 0.065 0.6464, 0.08 0.6472, 0.1 0.7646 (noise_step settle flips, now above 0.08 instead of 0.068). Flat within 0.002 from 0.02 to 0.08; 0.055 still matches isp_fs4 best (0.059). The render is worse than in round 1 (0.581 -> 0.645) only through chord_step (1.01 -> 2.05), a settle-time flip from the core layer that no margin moves (2.052 at every value). stereo render: selectorLinkBelow 0.005 0.585, 1.5 0.602. Both kept.",
+ "_what_moves": "Only stereo_link and mix differ between the stereo renders (reference and LufsMaxx). link.* acts only where transient and sustain independence differ (stereoT100, stereoS100, hold-out): link = sustainLink + w (transientLink - sustainLink) is constant for stereo, stereo50 and every other kit render, so base and the core/feature renders are unchanged bit for bit.",
+ "_method": "Crop (stereo_link, mix; checked equal to the full kit) and Nelder-Mead from several starts (~700 evaluations), then 1-D robustness scans; the value set is the middle of the flat region (slowSec good 0.13-0.15 s, worse from 0.155; ratioLo 2.42-2.65; ratioHi 3.42-3.65; attack 1-2 ms; release 30-100 ms). Objective: stereoT100 (stereo_link + mix) + stereoS100 mix. stereoS100 stereo_link was left out: its left channel is clipped in the reference and smooth here (see _left_60hz), and fitting it only pushed w down to make the right channel copy a smaller left demand (group 0.530 but the wrong detector). Check that the chosen detector is right: with the left forced to match (selector at candidate 0, no floor), stereoS100 stereo_link scores 0.127 with these values and 0.444 with the old ones.",
+ "_detector": "Time constants stay near the old ones (1.2 ms / 50 ms / 140 ms); the weight ramp moves from ratio 1.8-3.5 to 2.5-3.55. Simulated weight w: 60 Hz bursts (100 ms on, 200 ms off) inside 1.00/0.88/0.86/0.86 over the four bursts (old 1.00/0.94/0.92/0.92), matching what the reference's stereoT100 (link 1-w) and stereoS100 (link w) right-channel dips imply (about 0.98/0.85/0.80/0.80 and 0.9-0.95); mix mean w 0.142 -> 0.05: the reference treats the mix as sustain (its stereoT100 mix nulls -40 dB against base, stereoS100 only -27 dB).",
+ "_selectorLinkBelow": "Kept at 0.005. The reference analyses linked whenever SUSTAIN independence is 0: its stereoT100 left channel equals base bit for bit, while stereoS100, stereo50 and stereo share one left channel. LufsMaxx links only when both independences are below the value, so stereoT100 is analysed unlinked. A value > 1 (always linked) fixes stereoT100 (stereo_link 1.21 -> 0.55) but costs stereo, stereoS100 and stereo50 more (group 0.532 -> 0.557 with these link values). No value gives the sustain-only rule (engine change 1 in _proposal).",
+ "_left_60hz": "Why no tunable moved the left 60 Hz burst gain at independence (reference -8.07 dB, LufsMaxx -9.62): at sustain independence > 0 the reference HARD-CLIPS the lone left burst: gain = min(1, 1/|x|) per sample, the same in every cycle from the first (0.00/-1.71/-4.93/-7.01/-8.41/-9.32/-9.84/-10.00 dB at 11..90 deg); a clipped +10 dB sine has a fundamental of -8.05 dB. That is LufsMaxx's candidate 0: selector at the fastest candidate with no floor gives stereo_link 0.013 (null -51.7 dB) on stereo and 0.026 on stereo50. link.* cannot reach it: the linker only raises the quieter channel toward the louder one, and the left IS the louder one, so its demand never changes; only the selector index shapes it. Two things hold LufsMaxx's index up: the tonal floor (tonality from both channels' power in 100 Hz-16 kHz, here the right's -30 dB 3 kHz tone, t ~ 1, floor 1: fastest candidate with the floor -> -8.83 dB) and the audibility score (floor 0 alone: -9.62 dB, unchanged; +20 dB tolerance: -8.66 dB). It is not the reference accepting a clipped low tone: on mono 80 Hz bursts (bursts_80, base) it limits smoothly (-3.7..-6.0 dB within each cycle), and mono 60 Hz (xover_low, lowburst_highbed) is identical in all four stereo renders and base. It only happens when one channel limits and the other does not, in unlinked analysis.",
+ "_proposal": "Smallest engine change (not made), two parts. (1) MultibandStage::applyControls: linked = indSustain < selectorLinkBelow (drop the transient condition). (2) SpeedSelector, unlinked analysis: when a channel has no demand in the frame (it is not being limited), the decision is the fastest candidate with no floor and no sustain lift, i.e. the channel that needs nothing sets the speed; with both channels limited keep today's rule (the kit cannot tell min from mean there: the mix is the only such stereo material). Estimated with these link values (stereoT100 rendered linked, the other three's stereo_link at candidate 0): stereo 0.528 -> 0.436, stereoT100 0.458 -> 0.451, stereoS100 0.567 -> 0.438, stereo50 0.568 -> 0.437, group 0.532 -> 0.441. Then refit link.* once on the group with nothing held out.",
+ "_scores": {
+  "stereo": [
+   0.5281,
+   0.5281
+  ],
+  "stereoT100": [
+   0.5106,
+   0.4584
+  ],
+  "stereoS100": [
+   0.6214,
+   0.5672
+  ],
+  "stereo50": [
+   0.5675,
+   0.5675
+  ],
+  "stereo group (RMS)": [
+   0.5585,
+   0.5322
+  ],
+  "base": [
+   0.4398,
+   0.4398
+  ]
+ },
+ "catchLimiter.truePeakMarginDb": 0.055,
+ "multiband.link.fastAttackSec": 0.0012,
+ "multiband.link.fastReleaseSec": 0.05,
+ "multiband.link.slowSec": 0.14,
+ "multiband.link.ratioLo": 2.5,
+ "multiband.link.ratioHi": 3.55,
+ "multiband.selectorLinkBelow": 0.005,
+ "_scores_note": "[start (this file's old values on fitted-1..5 + round3-punch), this layer], full kit. stereo_link: stereoT100 1.207 -> 0.655, stereoS100 1.967 -> 1.616; mix: stereoT100 0.466 -> 0.484, stereoS100 0.561 -> 0.531. stereo, stereo50, base and every other render are bit for bit unchanged (their link does not depend on w). Same numbers without round3-punch. Hold-out: null -3.392 -> -3.393 dB, 1 s median -2.125 -> -2.126 dB, -3.04 -> -3.05 LUFS (reference -2.97), true peak +3.81 dBTP both (reference +3.95)."
+}

@@ -1,0 +1,13 @@
+build/
+build-*/
+cmake-build-*/
+.DS_Store
+*.user
+.vscode/
+.idea/
+__pycache__/
+*.pyc
+/reference/
+/renders/
+measurement-kit/*.wav
+measurement-kit/*.json

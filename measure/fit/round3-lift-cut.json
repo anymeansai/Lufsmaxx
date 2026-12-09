@@ -1,0 +1,12 @@
+{
+ "_job": "round3-lift-cut: lift that also cuts around loud material (new lift.cut* fields) plus the two-stage release re-checked, upward render, full kit, on top of the baked tuning (round 2). Overrides only; not merged into fitted-tuning.json.",
+ "_note": "Nelder-Mead, 130 evals, over lift.cutShare, cutRangeDb, cutEase, cutEaseSec, quickShare, releaseQuickSec. Upward 1.454 -> 1.007 (base 0.497 unchanged: Lift off is a pure delay, bit for bit). The 4 cut fields alone (quickShare 0): 1.172. Same values with cutEase 0: 1.308; with quickShare 0: 1.249.",
+ "_better": "xover_low 1.35 -> 0.19, chord_step 3.19 -> 0.89, lowburst_highbed 2.92 -> 1.35, stereo_link 2.18 -> 1.20, mix 1.39 -> 0.56, dense_bursts 1.93 -> 1.39, lowlevel_bursts 1.69 -> 1.37, bursts_1k 1.87 -> 1.67.",
+ "_worse": "xover_mid 0.20 -> 1.19 and xover_high 0.15 -> 1.06 (the reference keeps no cut on a sustained +10 dB 400 Hz / 2 kHz tone, but -2.1 dB on 60 Hz); noise_step 1.53 -> 1.85 (release after the loud noise 217 ms against 102 ms; settle_up 5 ms against 0); bursts_80 1.07 -> 1.20; sync_end 0.25 -> 0.51.",
+ "lift.cutShare": 0.55137,
+ "lift.cutRangeDb": 3.02586,
+ "lift.cutEase": 0.57736,
+ "lift.cutEaseSec": 0.02431,
+ "lift.quickShare": 0.44618,
+ "lift.releaseQuickSec": 0.06015
+}

@@ -1,0 +1,9 @@
+{
+ "_job": "fitted-7-styles: Style caps for Open, Tight and Hard. No reference render uses them (all 8 renders and the hold-out are Balanced), so nothing here is measured.",
+ "_rule": "The core fit moved Balanced from capBase 0.6 / capPerCharacter 0.04 to 0.45 / 0.02 (x0.75 and x0.5). Tight and Hard get the same two factors: Tight 0.35 -> 0.2625 and 0.04 -> 0.02, Hard 0.15 -> 0.1125 and 0.02 -> 0.01. Open stays uncapped (1, 0). Left at the old defaults, Tight (0.35 + 0.04 c) would allow slower smoothing than the fitted Balanced (0.45 + 0.02 c) above Character 5, which inverts the Style order. With the rule the order Open > Balanced > Tight > Hard holds at every Character. capSlope (0.3) is shared by all styles.",
+ "_round2_check": "Round 2 left the Balanced cap (0.45 + 0.02 c, capSlope 0.3) unchanged, so this rule and its values still hold. Kept.",
+ "multiband.selector.capBase.2": 0.2625,
+ "multiband.selector.capBase.3": 0.1125,
+ "multiband.selector.capPerCharacter.2": 0.02,
+ "multiband.selector.capPerCharacter.3": 0.01
+}

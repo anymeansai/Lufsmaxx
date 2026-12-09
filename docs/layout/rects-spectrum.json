@@ -1,0 +1,285 @@
+{
+ "meta": {
+  "view": "full view, MULTIBAND expanded (display panel only)",
+  "size": [
+   1120,
+   720
+  ],
+  "units": "window coordinates, rect = (x, y, w, h)"
+ },
+ "panels": {
+  "display": {
+   "rect": [
+    16,
+    56,
+    528,
+    472
+   ]
+  }
+ },
+ "items": {
+  "panel.display": {
+   "rect": [
+    16,
+    56,
+    528,
+    472
+   ],
+   "kind": "panel"
+  },
+  "loud.integrated": {
+   "rect": [
+    32,
+    73,
+    132.1,
+    43
+   ],
+   "kind": "readout",
+   "caption_baseline": 80,
+   "value_baseline": 116,
+   "value_size": 34,
+   "value_right": 127.1,
+   "unit_x": 133.1,
+   "widest": "\u221200.0",
+   "note": "value light, tabular, right-aligned in a slot as wide as the widest value (from x 30); unit LUFS (11 high) 6 after the slot; '--' before anything is measured"
+  },
+  "loud.short_term": {
+   "rect": [
+    184,
+    73,
+    70.1,
+    43
+   ],
+   "kind": "readout",
+   "caption_baseline": 80,
+   "value_baseline": 116,
+   "value_size": 16,
+   "value_right": 229.8,
+   "unit_x": 233.8,
+   "widest": "\u221200.0"
+  },
+  "loud.momentary": {
+   "rect": [
+    272,
+    73,
+    70.1,
+    43
+   ],
+   "kind": "readout",
+   "caption_baseline": 80,
+   "value_baseline": 116,
+   "value_size": 16,
+   "value_right": 317.8,
+   "unit_x": 321.8,
+   "widest": "\u221200.0"
+  },
+  "loud.true_peak_max": {
+   "rect": [
+    360,
+    73,
+    77.7,
+    43
+   ],
+   "kind": "readout",
+   "caption_baseline": 80,
+   "value_baseline": 116,
+   "value_size": 16,
+   "value_right": 405.8,
+   "unit_x": 409.8,
+   "widest": "\u221200.0"
+  },
+  "loud.auto_reset": {
+   "rect": [
+    448,
+    72,
+    80,
+    20
+   ],
+   "kind": "key",
+   "lamp": true,
+   "state": "on",
+   "label_size": 8,
+   "label_baseline": 84.9
+  },
+  "loud.reset": {
+   "rect": [
+    448,
+    96,
+    80,
+    20
+   ],
+   "kind": "key",
+   "lamp": false,
+   "state": "off",
+   "label_size": 8,
+   "label_baseline": 108.9
+  },
+  "hist.recovery": {
+   "rect": [
+    367.7,
+    135,
+    159.7,
+    9
+   ],
+   "kind": "indicator (read-only)",
+   "track": [
+    448,
+    135,
+    56,
+    6
+   ],
+   "segments": "5 x 10 wide, 1.5 apart",
+   "caption_x": 367.7,
+   "fast_x": 427.8,
+   "slow_x": 510,
+   "hover_area": "this rect (tooltip only)",
+   "note": "read-only: segments light from the fast end up to MeterFrame::speed (0 fast .. 1 slow); not draggable; hover area = this rect (tooltip only); drawn disabled while MULTIBAND is expanded"
+  },
+  "hist.peak_labels": {
+   "rect": [
+    128,
+    128,
+    88,
+    20
+   ],
+   "kind": "key",
+   "lamp": true,
+   "state": "on",
+   "label_size": 8,
+   "label_baseline": 140.9,
+   "drawn": "disabled",
+   "note": "History option, on by default; while MULTIBAND is expanded it keeps its state and is drawn disabled"
+  },
+  "mb.restore": {
+   "rect": [
+    508,
+    156,
+    20,
+    20
+   ],
+   "kind": "icon key",
+   "icon": "restore",
+   "note": "back to History + Multiband"
+  },
+  "mb.well": {
+   "rect": [
+    32,
+    180,
+    496,
+    332
+   ],
+   "kind": "well"
+  },
+  "mb.cell.low": {
+   "rect": [
+    65.0,
+    184,
+    116.8,
+    36
+   ],
+   "kind": "band cell",
+   "centre_x": 123.4,
+   "name_baseline": 196,
+   "value_baseline": 214,
+   "shows": "band name (8, bold, centred) over live reduction dB (centred, widest '\u221200.0')"
+  },
+  "mb.cell.low_mid": {
+   "rect": [
+    183.8,
+    184,
+    158.4,
+    36
+   ],
+   "kind": "band cell",
+   "centre_x": 263.0,
+   "name_baseline": 196,
+   "value_baseline": 214,
+   "shows": "band name (8, bold, centred) over live reduction dB (centred, widest '\u221200.0')"
+  },
+  "mb.cell.high_mid": {
+   "rect": [
+    344.3,
+    184,
+    103.7,
+    36
+   ],
+   "kind": "band cell",
+   "centre_x": 396.1,
+   "name_baseline": 196,
+   "value_baseline": 214,
+   "shows": "band name (8, bold, centred) over live reduction dB (centred, widest '\u221200.0')"
+  },
+  "mb.cell.high": {
+   "rect": [
+    449.9,
+    184,
+    69.1,
+    36
+   ],
+   "kind": "band cell",
+   "centre_x": 484.5,
+   "name_baseline": 196,
+   "value_baseline": 214,
+   "shows": "band name (8, bold, centred) over live reduction dB (centred, widest '\u221200.0')"
+  },
+  "mb.unit": {
+   "rect": [
+    47.2,
+    208,
+    10.8,
+    6
+   ],
+   "kind": "caption",
+   "baseline": 214,
+   "right": 58,
+   "note": "unit of the cell values"
+  },
+  "mb.cells": {
+   "rect": [
+    64,
+    184,
+    456,
+    36
+   ],
+   "kind": "band cell row",
+   "value_size": 16,
+   "name_baseline": 196,
+   "value_baseline": 214,
+   "note": "cells follow the log frequency axis: edges at 20 Hz, 121 Hz, 1.4 kHz, 6.8 kHz, 20 kHz"
+  },
+  "mb.lids": {
+   "rect": [
+    64,
+    222,
+    456,
+    68.0
+   ],
+   "kind": "reduction lids",
+   "scale": "on the plot's dB scale (5.67 per dB): a lid hangs from 0 dB (y 222) by the band's reduction; 12 dB reaches the -12 line (y 290.0)",
+   "layer": "translucent overlay drawn above the spectrum traces, edge line solid"
+  },
+  "mb.plot": {
+   "rect": [
+    64,
+    222,
+    456,
+    272
+   ],
+   "kind": "spectrum plot",
+   "axis": "log 20 Hz..20 kHz",
+   "crossovers_hz": [
+    121,
+    1375,
+    6814
+   ],
+   "axis_label_baseline": 506,
+   "level": "0..-48 dB, 5.67 per dB; dotted lines at -12/-24/-36, labels right-aligned at x 58 (left gutter, as History)",
+   "db_lines": {
+    "-12": 290.0,
+    "-24": 358.0,
+    "-36": 426.0
+   },
+   "note": "input dashed, output line over a filled area, the gap between them in one 'taken away' fill, all on the same dB scale; grid drawn above the fills"
+  }
+ }
+}

@@ -1,0 +1,12 @@
+{
+ "_layer": "round 3, Punch on dense material and per band (FIT-REPORT round 2, item 3). Overrides only, on top of the baked tuning; not merged into fitted-*.json.",
+ "_mechanism": "PunchDrive inside MultibandStage: one linked boost per sample, amount x min(driveMaxDb, |h - m|) with h = band-sum overshoot (dB) held driveHoldSec and m its memory (up driveRiseSec, down driveReleaseSec), Hann-smoothed over +-driveLookaheadSec; applied to all bands before the allocator, so limited bands take it back and the others keep it. Plus the existing post-stage Punch maxBoostDb and holdSec.",
+ "_fit": "harness coordinate search, transient render, full kit: 0.990 -> 0.720 (all 8 renders 0.806 -> 0.769, the other 7 unchanged); hold-out null -3.45 -> -3.40 dB, loudness gap 0.24 -> 0.11 LU. driveLookaheadSec was held at 8 ms or more: shorter look-aheads score 0.678 but pulse within each cycle of a loud low tone (xover_low null -32.9 -> -20.0 dB, ramp_100 -40.6 -> -32.0 dB), which the reference does not do.",
+ "multiband.punch.driveMaxDb": 8.3,
+ "multiband.punch.driveHoldSec": 0.00038,
+ "multiband.punch.driveRiseSec": 0.0015,
+ "multiband.punch.driveReleaseSec": 0.017,
+ "multiband.punch.driveLookaheadSec": 0.0143,
+ "multiband.punch.maxBoostDb": 2.5,
+ "multiband.punch.holdSec": 0.027
+}

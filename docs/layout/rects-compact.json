@@ -1,0 +1,1128 @@
+{
+ "meta": {
+  "view": "compact",
+  "size": [
+   780,
+   256
+  ],
+  "units": "base units, rect = (x, y, w, h)",
+  "example": "Gain +6.40 dB, Output -0.10 dB (default), GR 3.4 dB, Punch off"
+ },
+ "panels": {
+  "header": {
+   "rect": [
+    0,
+    0,
+    780,
+    32
+   ]
+  },
+  "gain": {
+   "rect": [
+    8,
+    40,
+    128,
+    108
+   ]
+  },
+  "loudness": {
+   "rect": [
+    144,
+    40,
+    128,
+    108
+   ]
+  },
+  "limiter": {
+   "rect": [
+    280,
+    40,
+    184,
+    208
+   ]
+  },
+  "bands": {
+   "rect": [
+    472,
+    40,
+    128,
+    108
+   ]
+  },
+  "lift": {
+   "rect": [
+    8,
+    156,
+    128,
+    92
+   ]
+  },
+  "clip": {
+   "rect": [
+    144,
+    156,
+    128,
+    92
+   ]
+  },
+  "punch": {
+   "rect": [
+    472,
+    156,
+    128,
+    92
+   ]
+  },
+  "meters": {
+   "rect": [
+    608,
+    40,
+    164,
+    208
+   ]
+  }
+ },
+ "items": {
+  "panel.header": {
+   "rect": [
+    0,
+    0,
+    780,
+    32
+   ],
+   "kind": "panel"
+  },
+  "wordmark": {
+   "rect": [
+    8,
+    11,
+    88,
+    10
+   ],
+   "kind": "text",
+   "baseline": 21,
+   "size": 13
+  },
+  "brand": {
+   "rect": [
+    112,
+    16,
+    52,
+    5
+   ],
+   "kind": "text",
+   "baseline": 21,
+   "size": 7
+  },
+  "preset.prev": {
+   "rect": [
+    282,
+    6,
+    20,
+    20
+   ],
+   "kind": "icon key",
+   "icon": "prev"
+  },
+  "preset.window": {
+   "rect": [
+    306,
+    6,
+    168,
+    20
+   ],
+   "kind": "preset window",
+   "note": "no category caption in the compact view (it is in the window's tooltip); click opens the menu"
+  },
+  "preset.name": {
+   "rect": [
+    314,
+    12.5,
+    123.6,
+    10
+   ],
+   "kind": "text",
+   "baseline": 19.5,
+   "size": 9.5,
+   "max_width": 123.6,
+   "note": "truncates with an ellipsis at 124 wide, so the modified dot (6 after the name) keeps 6 before the divider; drawn: 'Transparent Ceiling', the widest factory name"
+  },
+  "preset.modified_dot": {
+   "rect": [
+    405.1,
+    13.6,
+    4.8,
+    4.8
+   ],
+   "kind": "lamp",
+   "centre": [
+    407.5,
+    16
+   ],
+   "note": "radius 2.4, 6 after the name end; shown while modified"
+  },
+  "preset.divider": {
+   "rect": [
+    452,
+    10,
+    0,
+    12
+   ],
+   "kind": "divider"
+  },
+  "preset.menu_chevron": {
+   "rect": [
+    459,
+    14,
+    8,
+    4
+   ],
+   "kind": "icon",
+   "centre_x": 463
+  },
+  "preset.next": {
+   "rect": [
+    478,
+    6,
+    20,
+    20
+   ],
+   "kind": "icon key",
+   "icon": "next"
+  },
+  "preset.save": {
+   "rect": [
+    502,
+    6,
+    20,
+    20
+   ],
+   "kind": "icon key",
+   "icon": "save"
+  },
+  "delta": {
+   "rect": [
+    580,
+    6,
+    56,
+    20
+   ],
+   "kind": "key",
+   "lamp": false,
+   "state": "off",
+   "label_size": 7.5,
+   "label_baseline": 18.7
+  },
+  "view.full": {
+   "rect": [
+    644,
+    6,
+    20,
+    20
+   ],
+   "kind": "icon key",
+   "icon": "full",
+   "note": "switches to the full view"
+  },
+  "about": {
+   "rect": [
+    668,
+    6,
+    20,
+    20
+   ],
+   "kind": "icon key",
+   "icon": "about"
+  },
+  "bypass": {
+   "rect": [
+    700,
+    6,
+    72,
+    20
+   ],
+   "kind": "key",
+   "label_size": 7.5,
+   "note": "power icon + word; while on, the rest of the UI dims"
+  },
+  "panel.gain": {
+   "rect": [
+    8,
+    40,
+    128,
+    108
+   ],
+   "kind": "panel"
+  },
+  "gain.value": {
+   "rect": [
+    59.3,
+    109.5,
+    49.5,
+    12
+   ],
+   "kind": "value",
+   "baseline": 118.5,
+   "size": 9,
+   "anchor": "start",
+   "widest": "+20.00 dB",
+   "note": "double-click to type a value; tabular figures"
+  },
+  "gain": {
+   "rect": [
+    46.0,
+    54,
+    52,
+    52
+   ],
+   "kind": "knob",
+   "centre": [
+    72.0,
+    80
+   ],
+   "body_d": 38,
+   "ring_r": 26,
+   "ring_w": 3,
+   "label_value_baseline": 118.5,
+   "label_x": 37.2,
+   "value_x": 61.3
+  },
+  "dc_filter": {
+   "rect": [
+    16,
+    124,
+    48,
+    16
+   ],
+   "kind": "key",
+   "lamp": false,
+   "state": "off",
+   "label_size": 7,
+   "label_baseline": 134.5
+  },
+  "gain_match": {
+   "rect": [
+    68,
+    124,
+    60,
+    16
+   ],
+   "kind": "key",
+   "lamp": false,
+   "state": "off",
+   "label_size": 7,
+   "label_baseline": 134.5
+  },
+  "panel.loudness": {
+   "rect": [
+    144,
+    40,
+    128,
+    108
+   ],
+   "kind": "panel"
+  },
+  "loud.integrated": {
+   "rect": [
+    152,
+    50,
+    102.0,
+    40
+   ],
+   "kind": "readout",
+   "caption_baseline": 56,
+   "value_baseline": 90,
+   "value_size": 28,
+   "value_right": 231.0,
+   "unit_x": 235.0,
+   "widest": "\u221200.0"
+  },
+  "loud.short_term": {
+   "rect": [
+    152,
+    99,
+    30.5,
+    8
+   ],
+   "kind": "readout",
+   "baseline": 106,
+   "value_x": 159.6,
+   "widest": "\u221200.0"
+  },
+  "loud.momentary": {
+   "rect": [
+    190,
+    99,
+    32.4,
+    8
+   ],
+   "kind": "readout",
+   "baseline": 106,
+   "value_x": 199.5,
+   "widest": "\u221200.0"
+  },
+  "loud.true_peak_max": {
+   "rect": [
+    228,
+    99,
+    35.1,
+    8
+   ],
+   "kind": "readout",
+   "baseline": 106,
+   "value_x": 240.2,
+   "widest": "\u221200.0"
+  },
+  "loud.auto_reset": {
+   "rect": [
+    152,
+    124,
+    60,
+    16
+   ],
+   "kind": "key",
+   "lamp": false,
+   "state": "on",
+   "label_size": 7,
+   "label_baseline": 134.5
+  },
+  "loud.reset": {
+   "rect": [
+    216,
+    124,
+    48,
+    16
+   ],
+   "kind": "key",
+   "lamp": false,
+   "state": "off",
+   "label_size": 7,
+   "label_baseline": 134.5
+  },
+  "panel.limiter": {
+   "rect": [
+    280,
+    40,
+    184,
+    208
+   ],
+   "kind": "panel"
+  },
+  "character.value": {
+   "rect": [
+    383.6,
+    110.5,
+    28.3,
+    11
+   ],
+   "kind": "value",
+   "baseline": 118.5,
+   "size": 8.5,
+   "anchor": "start",
+   "widest": "10.00",
+   "note": "double-click to type a value; tabular figures"
+  },
+  "character": {
+   "rect": [
+    354.0,
+    62,
+    36,
+    36
+   ],
+   "kind": "knob",
+   "centre": [
+    372.0,
+    80
+   ],
+   "body_d": 26,
+   "ring_r": 18,
+   "ring_w": 2.5,
+   "label_value_baseline": 118.5,
+   "label_x": 334.1,
+   "value_x": 385.6
+  },
+  "style.open": {
+   "rect": [
+    292,
+    124,
+    34,
+    16
+   ],
+   "kind": "selector button",
+   "state": "normal",
+   "label_size": 7,
+   "label_baseline": 134.5
+  },
+  "style.balanced": {
+   "rect": [
+    328,
+    124,
+    52,
+    16
+   ],
+   "kind": "selector button",
+   "state": "selected",
+   "label_size": 7,
+   "label_baseline": 134.5
+  },
+  "style.tight": {
+   "rect": [
+    382,
+    124,
+    34,
+    16
+   ],
+   "kind": "selector button",
+   "state": "normal",
+   "label_size": 7,
+   "label_baseline": 134.5
+  },
+  "style.hard": {
+   "rect": [
+    418,
+    124,
+    34,
+    16
+   ],
+   "kind": "selector button",
+   "state": "normal",
+   "label_size": 7,
+   "label_baseline": 134.5
+  },
+  "style": {
+   "rect": [
+    292,
+    124,
+    160,
+    16
+   ],
+   "kind": "selector row",
+   "buttons": 4,
+   "button_w": [
+    34,
+    52,
+    34,
+    34
+   ],
+   "gap": 2,
+   "centred_on": 372.0,
+   "note": "no caption in the compact view (each button keeps its tooltip); centred on the Character axis"
+  },
+  "stereo.transient.value": {
+   "rect": [
+    337.3,
+    210,
+    29.6,
+    11
+   ],
+   "kind": "value",
+   "baseline": 218,
+   "size": 8,
+   "anchor": "start",
+   "widest": "100 %",
+   "note": "double-click to type a value; tabular figures"
+  },
+  "stereo.transient": {
+   "rect": [
+    314.0,
+    181,
+    28,
+    28
+   ],
+   "kind": "knob",
+   "centre": [
+    328.0,
+    195
+   ],
+   "body_d": 20,
+   "ring_r": 14,
+   "ring_w": 2.5,
+   "label_value_baseline": 218,
+   "label_x": 291.0,
+   "value_x": 339.3
+  },
+  "stereo.sustain.value": {
+   "rect": [
+    420.0,
+    210,
+    29.6,
+    11
+   ],
+   "kind": "value",
+   "baseline": 218,
+   "size": 8,
+   "anchor": "start",
+   "widest": "100 %",
+   "note": "double-click to type a value; tabular figures"
+  },
+  "stereo.sustain": {
+   "rect": [
+    402.0,
+    181,
+    28,
+    28
+   ],
+   "kind": "knob",
+   "centre": [
+    416.0,
+    195
+   ],
+   "body_d": 20,
+   "ring_r": 14,
+   "ring_w": 2.5,
+   "label_value_baseline": 218,
+   "label_x": 384.4,
+   "value_x": 422.0
+  },
+  "stereo.link": {
+   "rect": [
+    352.0,
+    224,
+    40,
+    16
+   ],
+   "kind": "key",
+   "lamp": false,
+   "state": "on",
+   "label_size": 7,
+   "label_baseline": 234.5
+  },
+  "panel.bands": {
+   "rect": [
+    472,
+    40,
+    128,
+    108
+   ],
+   "kind": "panel"
+  },
+  "bands.header": {
+   "rect": [
+    480,
+    65.5,
+    112,
+    5
+   ],
+   "kind": "scale captions",
+   "baseline": 70.5,
+   "note": "'0' left-aligned on the bar start, '\u221212' right-aligned on the bar end, 'dB' right-aligned over the values; 7 high, regular (dB semibold)"
+  },
+  "bands.low": {
+   "rect": [
+    480,
+    78.5,
+    112,
+    10
+   ],
+   "kind": "band row",
+   "bar": [
+    520,
+    80,
+    40,
+    7
+   ],
+   "baseline": 86.5,
+   "note": "name (7, bold), 0..12 dB bar filling from the left, value right-aligned (8.5, widest '\u221200.0')"
+  },
+  "bands.low_mid": {
+   "rect": [
+    480,
+    94.5,
+    112,
+    10
+   ],
+   "kind": "band row",
+   "bar": [
+    520,
+    96,
+    40,
+    7
+   ],
+   "baseline": 102.5,
+   "note": "name (7, bold), 0..12 dB bar filling from the left, value right-aligned (8.5, widest '\u221200.0')"
+  },
+  "bands.high_mid": {
+   "rect": [
+    480,
+    110.5,
+    112,
+    10
+   ],
+   "kind": "band row",
+   "bar": [
+    520,
+    112,
+    40,
+    7
+   ],
+   "baseline": 118.5,
+   "note": "name (7, bold), 0..12 dB bar filling from the left, value right-aligned (8.5, widest '\u221200.0')"
+  },
+  "bands.high": {
+   "rect": [
+    480,
+    126.5,
+    112,
+    10
+   ],
+   "kind": "band row",
+   "bar": [
+    520,
+    128,
+    40,
+    7
+   ],
+   "baseline": 134.5,
+   "note": "name (7, bold), 0..12 dB bar filling from the left, value right-aligned (8.5, widest '\u221200.0')"
+  },
+  "panel.lift": {
+   "rect": [
+    8,
+    156,
+    128,
+    92
+   ],
+   "kind": "panel"
+  },
+  "lift.on": {
+   "rect": [
+    16,
+    164,
+    22,
+    12
+   ],
+   "kind": "power switch",
+   "state": "on"
+  },
+  "lift.amount.value": {
+   "rect": [
+    71.6,
+    210,
+    39.2,
+    11
+   ],
+   "kind": "value",
+   "baseline": 218,
+   "size": 8,
+   "anchor": "start",
+   "widest": "+10.0 dB",
+   "note": "double-click to type a value; tabular figures"
+  },
+  "lift.amount": {
+   "rect": [
+    58.0,
+    181,
+    28,
+    28
+   ],
+   "kind": "knob",
+   "centre": [
+    72.0,
+    195
+   ],
+   "body_d": 20,
+   "ring_r": 14,
+   "ring_w": 2.5,
+   "label_value_baseline": 218,
+   "label_x": 35.1,
+   "value_x": 73.6
+  },
+  "lift.meter": {
+   "rect": [
+    66,
+    230,
+    26,
+    5
+   ],
+   "kind": "activity meter",
+   "caption_right": 58,
+   "value_x": 100,
+   "baseline": 234.5,
+   "scale": "0..10 dB, fills left to right",
+   "widest_value": "+10.0"
+  },
+  "panel.clip": {
+   "rect": [
+    144,
+    156,
+    128,
+    92
+   ],
+   "kind": "panel"
+  },
+  "clip.on": {
+   "rect": [
+    152,
+    164,
+    22,
+    12
+   ],
+   "kind": "power switch",
+   "state": "on"
+  },
+  "clip.mix.value": {
+   "rect": [
+    202.4,
+    210,
+    29.6,
+    11
+   ],
+   "kind": "value",
+   "baseline": 218,
+   "size": 8,
+   "anchor": "start",
+   "widest": "100 %",
+   "note": "double-click to type a value; tabular figures"
+  },
+  "clip.mix": {
+   "rect": [
+    194.0,
+    181,
+    28,
+    28
+   ],
+   "kind": "knob",
+   "centre": [
+    208.0,
+    195
+   ],
+   "body_d": 20,
+   "ring_r": 14,
+   "ring_w": 2.5,
+   "label_value_baseline": 218,
+   "label_x": 186.0,
+   "value_x": 204.4
+  },
+  "clip.shape.low": {
+   "rect": [
+    155,
+    224,
+    34,
+    16
+   ],
+   "kind": "selector button",
+   "state": "normal",
+   "label_size": 7,
+   "label_baseline": 234.5
+  },
+  "clip.shape.mid": {
+   "rect": [
+    191,
+    224,
+    34,
+    16
+   ],
+   "kind": "selector button",
+   "state": "selected",
+   "label_size": 7,
+   "label_baseline": 234.5
+  },
+  "clip.shape.high": {
+   "rect": [
+    227,
+    224,
+    34,
+    16
+   ],
+   "kind": "selector button",
+   "state": "normal",
+   "label_size": 7,
+   "label_baseline": 234.5
+  },
+  "clip.shape": {
+   "rect": [
+    155,
+    224,
+    106,
+    16
+   ],
+   "kind": "selector row",
+   "buttons": 3,
+   "button_w": [
+    34,
+    34,
+    34
+   ],
+   "gap": 2,
+   "centred_on": 208.0,
+   "note": "no caption in the compact view (each button keeps its tooltip); centred on the Mix axis"
+  },
+  "panel.punch": {
+   "rect": [
+    472,
+    156,
+    128,
+    92
+   ],
+   "kind": "panel"
+  },
+  "punch.on": {
+   "rect": [
+    480,
+    164,
+    22,
+    12
+   ],
+   "kind": "power switch",
+   "state": "off"
+  },
+  "punch.amount.value": {
+   "rect": [
+    540.4,
+    210,
+    29.6,
+    11
+   ],
+   "kind": "value",
+   "baseline": 218,
+   "size": 8,
+   "anchor": "start",
+   "widest": "200 %",
+   "note": "double-click to type a value; tabular figures"
+  },
+  "punch.amount": {
+   "rect": [
+    522.0,
+    181,
+    28,
+    28
+   ],
+   "kind": "knob",
+   "centre": [
+    536.0,
+    195
+   ],
+   "body_d": 20,
+   "ring_r": 14,
+   "ring_w": 2.5,
+   "label_value_baseline": 218,
+   "label_x": 503.9,
+   "value_x": 542.4
+  },
+  "punch.catch": {
+   "rect": [
+    526,
+    230,
+    28,
+    5
+   ],
+   "kind": "activity meter",
+   "caption_right": 518,
+   "value_x": 562,
+   "baseline": 234.5,
+   "scale": "0..6 dB (the bar stops at 6; the number does not), fills left to right",
+   "widest_value": "\u221200.0"
+  },
+  "panel.meters": {
+   "rect": [
+    608,
+    40,
+    164,
+    208
+   ],
+   "kind": "panel"
+  },
+  "meter.gr": {
+   "rect": [
+    640,
+    56,
+    14,
+    128
+   ],
+   "kind": "meter",
+   "segments": 12,
+   "segment": "8.50 high, 2 apart, 2 in from each side",
+   "fills": "from the top",
+   "scale": "0..-12 dB (its own scale), labels 0/\u22126/\u221212 right-aligned at x 636",
+   "value": "total reduction (MeterFrame::totalReductionDb)",
+   "note": "click clears it"
+  },
+  "meter.io_ruler": {
+   "rect": [
+    689.2,
+    50,
+    13.6,
+    137
+   ],
+   "kind": "ruler",
+   "centre_x": 696,
+   "labels": [
+    "0",
+    "-10",
+    "-20"
+   ],
+   "label_size": 7,
+   "note": "one dBFS ruler for IN, OUT and the Output fader: labels centred on x 696, baseline = row y + 2.5"
+  },
+  "meter.in.over": {
+   "rect": [
+    667.0,
+    45,
+    24.0,
+    10
+   ],
+   "kind": "value",
+   "baseline": 52,
+   "size": 7,
+   "anchor": "middle",
+   "widest": "+00.0",
+   "note": "readout, not typeable: the highest post-Gain peak above 0 dBFS, held until IN is clicked; reads 0.0 while nothing went over"
+  },
+  "meter.in": {
+   "rect": [
+    674,
+    56,
+    10,
+    128
+   ],
+   "kind": "meter",
+   "bars": "two 4-wide bars, 2 apart",
+   "peak_hold": true,
+   "scale": "0 dBFS at y 56 .. -20 at y 184, on the ruler it shares with OUT and the fader",
+   "source": "MeterFrame::inputPeak: after Gain, so it often reaches 0 dBFS; the over readout above it says by how much",
+   "note": "click clears the peak hold and the over readout"
+  },
+  "meter.out": {
+   "rect": [
+    708,
+    56,
+    10,
+    128
+   ],
+   "kind": "meter",
+   "bars": "two 4-wide bars, 2 apart",
+   "over_lamp": [
+    708,
+    49,
+    10,
+    4
+   ],
+   "peak_hold": true,
+   "scale": "0 dBFS at y 56 .. -20 at y 184, on the ruler it shares with IN and the fader",
+   "note": "over lamp lights above 0 dBFS and holds until clicked; click clears lamp and holds"
+  },
+  "output.fader": {
+   "rect": [
+    731.0,
+    51,
+    22,
+    138
+   ],
+   "kind": "vertical fader",
+   "track": [
+    740.5,
+    51,
+    3,
+    138
+   ],
+   "track_centre_x": 742,
+   "cap": [
+    22,
+    10
+   ],
+   "travel": "cap centre y 56 (0 dB) .. y 184 (-20 dB), 128 units, 6.4 per dB, on the shared IN/OUT ruler",
+   "ceiling_line": "dashed, from x 707 (2 before the OUT bars) to the cap's left edge, at the cap centre y",
+   "note": "drag; Shift = fine (0.01 dB); double-click cap = default; following Gain while Gain Match is on",
+   "drawn": "at the default -0.10 dB: the worst case for the ceiling line"
+  },
+  "meters.label.gr": {
+   "rect": [
+    642.1,
+    201,
+    9.8,
+    5
+   ],
+   "kind": "caption",
+   "centre_x": 647.0,
+   "baseline": 206,
+   "size": 7
+  },
+  "meters.label.in": {
+   "rect": [
+    675.3,
+    201,
+    7.3,
+    5
+   ],
+   "kind": "caption",
+   "centre_x": 679.0,
+   "baseline": 206,
+   "size": 7
+  },
+  "meters.label.out": {
+   "rect": [
+    705.4,
+    201,
+    15.2,
+    5
+   ],
+   "kind": "caption",
+   "centre_x": 713.0,
+   "baseline": 206,
+   "size": 7
+  },
+  "meters.label.output": {
+   "rect": [
+    727.2,
+    201,
+    29.5,
+    5
+   ],
+   "kind": "caption",
+   "centre_x": 742,
+   "baseline": 206,
+   "size": 7
+  },
+  "meter.gr.value": {
+   "rect": [
+    632.9,
+    210,
+    28.3,
+    11
+   ],
+   "kind": "value",
+   "baseline": 218,
+   "size": 8.5,
+   "anchor": "middle",
+   "widest": "\u221200.0",
+   "note": "readout, not typeable"
+  },
+  "output.value": {
+   "rect": [
+    725.1,
+    210,
+    33.8,
+    11
+   ],
+   "kind": "value",
+   "baseline": 218,
+   "size": 8.5,
+   "anchor": "middle",
+   "widest": "\u221220.00",
+   "note": "double-click to type a value; tabular figures"
+  },
+  "truepeak": {
+   "rect": [
+    662,
+    224,
+    68,
+    16
+   ],
+   "kind": "key",
+   "lamp": false,
+   "state": "on",
+   "label_size": 7,
+   "label_baseline": 234.5
+  },
+  "resize_grip": {
+   "rect": [
+    772,
+    248,
+    8,
+    8
+   ],
+   "kind": "corner resizer",
+   "note": "hit area = this rect; drag resizes at the fixed aspect ratio; sits in the window margin"
+  }
+ }
+}
