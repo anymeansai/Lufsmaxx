@@ -29,29 +29,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Every store call goes to https://store.anymeansaudio.com. The old store address must not
-      # come back anywhere in the repository (the pattern below does not match itself).
-      - name: Check store address
-        run: |
-          rc=0
-          git grep -n -I -i -E 'workers[.]dev' || rc=$?
-          if [ "$rc" -eq 0 ]; then echo "::error::The old store address is still in the repository"; exit 1; fi
-          if [ "$rc" -ne 1 ]; then echo "::error::git grep failed (exit $rc)"; exit 1; fi
-
-      # The business name is AnyMeans Audio. The old company name may appear only in the two
-      # certificate names in the macOS job (APP_IDENTITY, INSTALLER_IDENTITY): they must match
-      # the certificates exactly.
-      - name: Check business name
-        run: |
-          rc=0
-          hits=$(git grep -n -I -i -E 'self[i]at') || rc=$?
-          if [ "$rc" -gt 1 ]; then echo "::error::git grep failed (exit $rc)"; exit 1; fi
-          bad=$(printf '%s\n' "$hits" | grep -v -E '^\.github/workflows/build\.yml:[0-9]+: +(APP|INSTALLER)_IDENTITY: "Developer ID (Application|Installer): [^"]+ \(2UX2878V62\)"$' | grep -v '^$' || true)
-          if [ -n "$bad" ]; then
-            printf '%s\n' "$bad"
-            echo "::error::The old company name is in the lines above; the business name is AnyMeans Audio"
-            exit 1
-          fi
+      # Every store call goes to https://store.anymeansaudio.com, and the business name is
+      # AnyMeans Audio: neither old name may come back anywhere in the repository. The old company
+      # name may appear only in the two certificate names in the macOS job (APP_IDENTITY,
+      # INSTALLER_IDENTITY). One script for both jobs (see the comments in it).
+      - name: Check store address and business name
+        run: bash tools/check_repo_names.sh
 
       # legal/EULA.md and legal/PRIVACY.md must be the owner's exact words, and the installer
       # pages made from them must say exactly the same (see docs/INSTALLERS.md).
@@ -98,7 +81,7 @@ jobs:
       # Certificate names: they must match the certificates exactly, so they keep the old company
       # name, and macOS shows it in the signed installer and plug-in. Only new Developer ID
       # certificates issued to AnyMeans Audio remove it; then change both lines together (and
-      # the team ID in the "Check business name" steps if it changes).
+      # TEAM_ID in tools/check_repo_names.sh if the team ID changes).
       APP_IDENTITY: "Developer ID Application: SELFIAT LLC (2UX2878V62)"
       INSTALLER_IDENTITY: "Developer ID Installer: SELFIAT LLC (2UX2878V62)"
     outputs:
@@ -106,25 +89,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The same two guards as in the Linux job.
-      - name: Check store address
-        run: |
-          rc=0
-          git grep -n -I -i -E 'workers[.]dev' || rc=$?
-          if [ "$rc" -eq 0 ]; then echo "::error::The old store address is still in the repository"; exit 1; fi
-          if [ "$rc" -ne 1 ]; then echo "::error::git grep failed (exit $rc)"; exit 1; fi
-
-      - name: Check business name
-        run: |
-          rc=0
-          hits=$(git grep -n -I -i -E 'self[i]at') || rc=$?
-          if [ "$rc" -gt 1 ]; then echo "::error::git grep failed (exit $rc)"; exit 1; fi
-          bad=$(printf '%s\n' "$hits" | grep -v -E '^\.github/workflows/build\.yml:[0-9]+: +(APP|INSTALLER)_IDENTITY: "Developer ID (Application|Installer): [^"]+ \(2UX2878V62\)"$' | grep -v '^$' || true)
-          if [ -n "$bad" ]; then
-            printf '%s\n' "$bad"
-            echo "::error::The old company name is in the lines above; the business name is AnyMeans Audio"
-            exit 1
-          fi
+      # The same guard as in the Linux job (one script for both).
+      - name: Check store address and business name
+        run: bash tools/check_repo_names.sh
 
       # The licence agreement and the privacy policy as HTML pages, for the plug-in bundle, the
       # zip and the installer. The script stops if the markdown is not the owner's exact text,
@@ -329,16 +296,16 @@ jobs:
             --identifier com.anymeans.lufsmaxx.pkg --version "$version" --install-location / "$component"
 
           # The installer shows the EULA as its licence page and the privacy policy as its Read Me page.
-          dist="$RUNNER_TEMP/Distribution.xml"
-          productbuild --synthesize --package "$component" "$dist"
-          python3 -I tools/legal_texts.py distribution "$dist"
-          cat "$dist"
+          distribution_xml="$RUNNER_TEMP/Distribution.xml"
+          productbuild --synthesize --package "$component" "$distribution_xml"
+          python3 -I tools/legal_texts.py distribution "$distribution_xml"
+          cat "$distribution_xml"
           if [ "$SIGNING" = developer-id ]; then
-            productbuild --distribution "$dist" --resources "$RUNNER_TEMP/legal" --package-path "$RUNNER_TEMP" \
+            productbuild --distribution "$distribution_xml" --resources "$RUNNER_TEMP/legal" --package-path "$RUNNER_TEMP" \
               --sign "$INSTALLER_IDENTITY" --keychain "$KEYCHAIN" "$pkg"
             pkgutil --check-signature "$pkg"
           else
-            productbuild --distribution "$dist" --resources "$RUNNER_TEMP/legal" --package-path "$RUNNER_TEMP" "$pkg"
+            productbuild --distribution "$distribution_xml" --resources "$RUNNER_TEMP/legal" --package-path "$RUNNER_TEMP" "$pkg"
           fi
 
           # Prove it: the finished installer holds both pages and the one component.

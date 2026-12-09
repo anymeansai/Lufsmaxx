@@ -268,6 +268,15 @@ bool isDismissed (const juce::String& version, const juce::StringArray& dismisse
     return false;
 }
 
+bool isHiddenByDismissal (const juce::String& version, const juce::StringArray& dismissed)
+{
+    for (const auto& d : dismissed)
+        if (compareVersions (version, d).value_or (1) <= 0)
+            return true;
+
+    return false;
+}
+
 std::optional<Notice> noticeFor (const Reply& reply, const juce::String& currentVersion,
                                  const juce::StringArray& dismissedVersions, Platform platform,
                                  const juce::String& productName)
@@ -277,7 +286,7 @@ std::optional<Notice> noticeFor (const Reply& reply, const juce::String& current
     if (latest.isEmpty() || compareVersions (latest, currentVersion).value_or (0) <= 0)
         return std::nullopt;
 
-    if (isDismissed (latest, dismissedVersions))
+    if (isHiddenByDismissal (latest, dismissedVersions))
         return std::nullopt;
 
     Notice notice;

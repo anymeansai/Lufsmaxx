@@ -31,19 +31,22 @@ void drawLogoMark (juce::Graphics& g, juce::Rectangle<float> area)
 //==============================================================================
 namespace
 {
-    // The About card, in units. The product details (logo and name, two lines, the company) take
-    // detailsHeight from the top of the card's inner area.
-    constexpr int cardPadding = 24;
+    // The About card, in units. The inner area is 24 in from the card's sides and bottom, and
+    // 32 from its top: the top margin holds the heading. The product details (logo and name, two
+    // lines, the company) take detailsHeight from the top of the inner area.
+    constexpr int cardPadding = 24, headingSpace = 8;   // the top margin: cardPadding + headingSpace
     constexpr float detailsHeight = 40.0f + 12.0f + 18.0f + 18.0f + 8.0f + 20.0f;
 
-    // The tall card: 336 high, 356 with the settings row (inner y 144, 26 high, then 14 to the
-    // extra area). The extra area starts at inner y 164, or 184 under the row.
-    constexpr int tallHeight = 336, tallHeightWithSettings = 356;
+    // The tall card: 344 high, 364 with the settings row (inner y 144, 26 high, then 14 to the
+    // extra area). The extra area starts at inner y 164, or 184 under the row. The wide card: 232.
+    constexpr int tallHeight = 344, tallHeightWithSettings = 364, wideHeight = 232;
     constexpr int settingsRowY = 144, settingsRowHeight = 26;
     constexpr int switchX = 72;   // in the row, after the "SETTINGS" caption
 
-    // The heading "ABOUT AND SETTINGS", in the card's top margin (24), above the logo row.
-    constexpr int headingY = 5, headingHeight = 14;
+    // The heading "ABOUT AND SETTINGS", in the card's top margin (32), above the logo row: 10 pt
+    // caption (as SETTINGS and LICENCE), its capitals about as far from the card's top edge as
+    // from the logo's top.
+    constexpr int headingY = 10, headingHeight = 14;
 }
 
 //==============================================================================
@@ -53,7 +56,7 @@ AboutPanel::AboutPanel()
       companyFont (Style::semibold (13.0f)),
       smallFont (Style::regular (10.5f)),
       captionFont (Style::caption (10.0f)),
-      headingFont (Style::caption (9.0f))
+      headingFont (Style::caption (10.0f))
 {
     setTitle ("About and settings");
     setWantsKeyboardFocus (true);
@@ -67,8 +70,10 @@ AboutPanel::AboutPanel()
     closeButton.setExplicitFocusOrder (1);
     updateSwitch.setExplicitFocusOrder (2);
 
+    // The same words as the README's privacy section: the request carries the product ID (in the
+    // URL) and the name LufsMaxx (User-Agent), nothing else of the user's.
     const juce::String switchHelp ("Once a day, asks the AnyMeans Audio store whether a newer LufsMaxx is out. "
-                                   "Only the product ID is sent.");
+                                   "Only the product ID and the name LufsMaxx are sent.");
     updateSwitch.setTooltip ("Check for updates\n" + switchHelp);
     updateSwitch.setDescription (switchHelp);
     updateSwitch.onClick = [this]
@@ -118,12 +123,17 @@ void AboutPanel::setUpdateSwitch (std::optional<bool> on)
 juce::Rectangle<int> AboutPanel::cardArea() const
 {
     return getLocalBounds().withSizeKeepingCentre (isWide() ? 616 : 440,
-                                                   isWide() ? 224 : (hasSettings() ? tallHeightWithSettings : tallHeight));
+                                                   isWide() ? wideHeight : (hasSettings() ? tallHeightWithSettings : tallHeight));
+}
+
+juce::Rectangle<int> AboutPanel::innerArea() const
+{
+    return cardArea().reduced (cardPadding).withTrimmedTop (headingSpace);
 }
 
 juce::Rectangle<int> AboutPanel::settingsRow() const
 {
-    const auto card = cardArea().reduced (cardPadding);
+    const auto card = innerArea();
 
     // Wide: right of the 168-unit details column, left of Close (16 apart). Tall: between the
     // details' groove and the extra area.
@@ -139,7 +149,7 @@ juce::Rectangle<int> AboutPanel::getHeadingArea() const
 
 juce::Rectangle<int> AboutPanel::getExtraArea() const
 {
-    const auto card = cardArea().reduced (cardPadding);
+    const auto card = innerArea();
 
     // Tall: under the details (and the settings row). Wide: right of the 168-unit details
     // column, under the Close key.
@@ -149,7 +159,7 @@ juce::Rectangle<int> AboutPanel::getExtraArea() const
 
 void AboutPanel::resized()
 {
-    auto card = cardArea().reduced (cardPadding);
+    const auto card = innerArea();
     closeButton.setBounds (card.getRight() - 64, card.getY(), 64, 26);
 
     const auto row = settingsRow();
@@ -187,14 +197,14 @@ void AboutPanel::paint (juce::Graphics& g)
     g.fillAll (juce::Colours::black.withAlpha (0.62f));
     Style::drawCard (g, cardArea().toFloat());
 
-    // The panel's name, small and dim, in the card's top margin above the logo: the header key
-    // is a gear, and these words say where the settings are (the privacy policy sends users to
-    // "the plug-in's Settings").
+    // The panel's name, in the section captions' size and tone, in the card's top margin above
+    // the logo: the header key is a gear, and these words say where the settings are (the privacy
+    // policy sends users to "the plug-in's Settings").
     g.setFont (headingFont);
     g.setColour (Style::textDim);
     g.drawText (hasSettings() ? "ABOUT AND SETTINGS" : "ABOUT", getHeadingArea(), juce::Justification::centredLeft, false);
 
-    auto area = cardArea().reduced (cardPadding).toFloat();
+    auto area = innerArea().toFloat();
 
     if (isWide())
     {

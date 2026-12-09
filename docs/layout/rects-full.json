@@ -230,7 +230,8 @@
     24
    ],
    "kind": "icon key",
-   "icon": "about"
+   "icon": "gear",
+   "note": "About and settings"
   },
   "bypass": {
    "rect": [

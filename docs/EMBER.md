@@ -96,10 +96,20 @@ body). All values are editor units.
   is too wide, it is squeezed sideways, to no less than 0.85 of its width (the height stays). A
   version of 10 characters or fewer always fits so. A longer one (no real LufsMaxx version is)
   still gives a notice: the line drops "LufsMaxx" ("10.10.10.10 is available"), and a version too
-  long even for that is clipped at the text box.
+  long even for that is cut at its end, never after a dot, with "…" ("999999999.99… is
+  available").
 - All notice text is 8 pt or more. The hover help holds the whole text: the built sentence, or
   the store's message up to 300 characters (a longer one is cut there, with "…"). × hides the
-  notice for that version only.
+  notice for that version and for any older one, so a store that rolls back to an older version
+  never brings the notice back. A newer version shows a new notice.
+- Download is printed in the lamp's light (lit), not in the grey of the header's keys, so in the
+  compact view its arrow is never taken for the Save preset key's arrow into a tray. It turns
+  white-hot under the mouse.
+- A click never moves the keyboard focus to a key the user did not click: not a click on the
+  background, a knob or the notice's text, not a click on Download or × (neither takes the focus),
+  and not the notice going after a dismissal. So a later Return (go to start in many hosts) never
+  opens the download, dismisses a version or loads another preset. Tab still reaches every key,
+  the notice's two first.
 
 ### Update notice: for the store
 
@@ -113,16 +123,23 @@ body). All values are editor units.
 ## About and settings
 
 The gear key in the header (named and hover help "About and settings") opens **About and
-settings**. The card's top margin holds its name, **ABOUT AND SETTINGS**, small and dim above the
-logo, so users who look for Settings find it. When the plug-in has the update check, the panel has
+settings**. The card's top margin holds its name, **ABOUT AND SETTINGS**, in the size and tone
+of the SETTINGS and LICENCE captions, above the logo, so users who look for Settings find it. When the plug-in has the update check, the panel has
 a one-line **SETTINGS** row with the switch **Check for updates** (on by default). Without the
-update check the row is not there and the heading reads **ABOUT**.
+update check (development builds only) the row is not there, the heading reads **ABOUT**, and the
+gear key is named "About" (hover help "Product, version and licence.").
+
+The gear is the one filled icon (the others are strokes): six broad teeth round a large hole, so
+it still reads as a gear at the compact view's 11-pixel icon size and at 75 % zoom. On the
+24-unit icon grid: outer radius 10.5 (teeth 4.8 wide at the tip), body radius 7.6, hole radius
+4.2.
 
 | | Full view (tall card) | Compact view (wide card) |
 | --- | --- | --- |
-| Card | 440 × 356 with the row (336 without), centred | 616 × 224, centred |
-| Heading "ABOUT AND SETTINGS" | card x 24, y 5, 14 high, 9 pt caption, dim | same |
-| SETTINGS row (inside the 24 padding) | 0, 144, 392 × 26 | 176, 0, 312 × 26, left of Close |
+| Card | 440 × 364 with the row (344 without), centred | 616 × 232, centred |
+| Margins (the inner area) | top 32 (it holds the heading), sides and bottom 24 | same |
+| Heading "ABOUT AND SETTINGS" | card x 24, y 10, 14 high, 10 pt caption (as SETTINGS and LICENCE), dim | same |
+| SETTINGS row (in the inner area) | 0, 144, 392 × 26 | 176, 0, 312 × 26, left of Close |
 | Caption | "SETTINGS" at the row's left, 10 pt, dim (as "LICENCE") | same |
 | Switch component | row x 72, 158 × 26 | same |
 | Licence section | inner 0, 184, 392 × 96 (164 without the row) | inner 176, 34, 392 × 96 |
@@ -135,7 +152,8 @@ update check the row is not there and the heading reads **ABOUT**.
   keys (Close, the switch, Deactivate): never to the header behind the dimmed editor. The key
   with the focus shows a 1-unit ember ring (Close and Deactivate round the key, the switch round
   its name and track). Close shows it as the panel opens, so a keyboard user sees where Return
-  goes. After that only Tab moves it: a click on a key does not take the focus.
+  goes. After that only Tab moves the focus: a click on a key does not take it. With the focus
+  on the switch, Space or Return flips it.
 - The panel reads the switch from the user settings file as it opens, also in the first seconds
   after the window opened (before the first check), so it never shows a stale state.
 - Off means no request is sent at all, and the notice goes from every open LufsMaxx window in the

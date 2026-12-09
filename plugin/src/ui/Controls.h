@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -119,9 +121,19 @@ public:
 
     bool hitTest (int x, int y) override;
 
+    /** Prints an IconKey's icon or a TextKey's name in `colour` instead of the key text tone,
+        and in ember::col::hot under the mouse (the update notice's Download, in the lamp's
+        light, so it never reads as one of the preset keys beside it). */
+    void setInkColour (juce::Colour colour);
+    std::optional<juce::Colour> getInkColour() const noexcept   { return ink; }
+
 protected:
     juce::Rectangle<float> keyArea() const noexcept;
     ember::KeyState keyState (bool isHighlighted, bool isDown) const noexcept;
+    juce::Colour inkColour (ember::KeyState) const noexcept;   // the set ink colour, or the key text tone
+
+private:
+    std::optional<juce::Colour> ink;
 };
 
 /** An on/off switch for a bool parameter. */
@@ -206,7 +218,7 @@ private:
 
 /** A flat icon with no key body (the update notice's dismiss x): ink in the captions' tone,
     brighter on hover, lit while pressed. Placed with plain setBounds(); its whole box takes the
-    click. Not a toggle: set onClick. */
+    click. Not a toggle: set onClick. A click does not take the keyboard focus (Tab does). */
 class GlyphButton final : public juce::Button
 {
 public:
@@ -244,6 +256,9 @@ public:
     const juce::Font& getLabelFont() const noexcept        { return font; }
 
     void paintButton (juce::Graphics&, bool isHighlighted, bool isDown) override;
+
+    /** Space flips the switch, as Return does. */
+    bool keyPressed (const juce::KeyPress&) override;
 
     /** A toggle button for screen readers, checked while on (juce::Button reports a plain button). */
     std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;

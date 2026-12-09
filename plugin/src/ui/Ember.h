@@ -218,7 +218,9 @@ float pixelScale (juce::Graphics&) noexcept;
 void lcd (juce::Graphics&, juce::Rectangle<float> bounds, float radius = 6.0f);
 
 //==============================================================================
-// Icons, stroked in the current colour on a 24-unit grid scaled to `area`.
+// Icons, stroked in the current colour on a 24-unit grid scaled to `area`. The gear (settings) is
+// filled instead, with a round hole, so it still reads as a gear at 8 to 11 pixels; it ignores
+// `strokeWidth`.
 
 enum class Icon { previous, next, down, save, settings, power, reset, expand, collapse, close, download };
 

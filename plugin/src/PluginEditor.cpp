@@ -146,6 +146,7 @@ struct LufsMaxxEditor::Content final : public juce::Component,
     {
         setTitle ("LufsMaxx");
         setFocusContainerType (FocusContainerType::focusContainer);
+        setMouseClickGrabsKeyboardFocus (false);   // a click on the background moves no focus (the editor's comment)
         setOpaque (true);
 
         // The screens only one view has.
@@ -239,7 +240,6 @@ struct LufsMaxxEditor::Content final : public juce::Component,
         saveKey.setTooltip (tooltip (key::presetSave));
         presetDisplay.setTooltip (tooltip (key::presetMenu));
         viewKey.setTooltip (tooltip (isCompact ? key::viewExpand : key::viewCompact));
-        aboutKey.setTooltip ("About and settings\nProduct, version, licence and the update check.");
 
         const std::pair<juce::SettableTooltipClient*, const char*> controls[] = {
             { &gain, params::id::gain }, { &output, params::id::output }, { &link, params::id::link },
@@ -847,6 +847,21 @@ struct LufsMaxxEditor::Content final : public juce::Component,
         showNoticeOrCompany();
     }
 
+    /** The "Check for updates" switch in the panel (nothing: no update check to switch). The
+        gear key is named for what the panel holds: "About and settings" with the switch, "About"
+        without it (development builds only: a shipped build always has the update check). */
+    void setUpdateSwitch (std::optional<bool> on)
+    {
+        about.setUpdateSwitch (on);
+
+        const juce::String keyName (on.has_value() ? "About and settings" : "About");
+        aboutKey.setName (keyName);
+        aboutKey.setButtonText (keyName);
+        aboutKey.setTitle (keyName);
+        aboutKey.setTooltip (on.has_value() ? "About and settings\nProduct, version, licence and the update check."
+                                            : "About\nProduct, version and licence.");
+    }
+
     // The notice, if any, in ANYMEANS's place; under an overlay, ANYMEANS as without a notice.
     void showNoticeOrCompany()
     {
@@ -882,7 +897,7 @@ struct LufsMaxxEditor::Content final : public juce::Component,
     ui::IconKey saveKey { ember::Icon::save, "Save preset" };
     ui::ParamToggle delta { state, params::id::delta, lampKey, {}, keyText, keyTracking };
     ui::IconKey viewKey { isCompact ? ember::Icon::expand : ember::Icon::collapse, isCompact ? "Full view" : "Compact view" };
-    ui::IconKey aboutKey { ember::Icon::settings, "About and settings" };   // a gear: where users look for settings
+    ui::IconKey aboutKey { ember::Icon::settings, "About" };   // a gear: users look there for settings
     ui::ParamToggle bypass { state, params::id::bypass, ToggleKind::bypass, {}, keyText, keyTracking };
     update::NoticeBar updateBar { isCompact };         // in ANYMEANS's place while a newer version is out
     std::optional<update::Notice> notice;
@@ -948,6 +963,11 @@ LufsMaxxEditor::LufsMaxxEditor (LufsMaxxProcessor& p)
 {
     setLookAndFeel (&lookAndFeel);
     setOpaque (true);
+
+    // The keyboard focus goes only where the user clicks a key or Tabs to one (see
+    // createKeyboardFocusTraverser()). Tab still wraps round the editor's keys.
+    setFocusContainerType (FocusContainerType::keyboardFocusContainer);
+    setMouseClickGrabsKeyboardFocus (false);
 
     // First, so that "--demo-view" can choose the view the editor opens in.
     demo = ui::DemoFeeder::createIfRequested (owner);
@@ -1123,7 +1143,7 @@ std::unique_ptr<LufsMaxxEditor::Content> LufsMaxxEditor::makeContent (View view)
             onAboutOpened();
     };
 
-    c->about.setUpdateSwitch (updateSwitch);
+    c->setUpdateSwitch (updateSwitch);
     return c;
 }
 
@@ -1289,12 +1309,25 @@ void LufsMaxxEditor::setUpdateNotice (std::optional<update::Notice> notice)
 void LufsMaxxEditor::setUpdateSwitch (std::optional<bool> on)
 {
     updateSwitch = on;
-    content->about.setUpdateSwitch (updateSwitch);
+    content->setUpdateSwitch (updateSwitch);
 }
 
 void LufsMaxxEditor::paint (juce::Graphics& g)
 {
     g.fillAll (Style::background);
+}
+
+std::unique_ptr<juce::ComponentTraverser> LufsMaxxEditor::createKeyboardFocusTraverser()
+{
+    // JUCE asks getDefaultComponent() for a key to focus when a component that takes no focus is
+    // clicked, or a focused one is hidden. Its answer is the first key in focus order, sorted top
+    // to bottom: the update notice's (y 0), else "<". Here there is none; Tab works as before.
+    struct NoDefaultKey final : juce::KeyboardFocusTraverser
+    {
+        juce::Component* getDefaultComponent (juce::Component*) override   { return nullptr; }
+    };
+
+    return std::make_unique<NoDefaultKey>();
 }
 
 void LufsMaxxEditor::resized()

@@ -46,7 +46,7 @@ xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/LufsMaxx.vst3
 | DC Filter | Removes DC offset. |
 | Delta | Plays only what the processing removes. |
 | Bypass | Latency-compensated bypass. |
-| View | The key beside the **i** key (About and settings) switches between the full window and the compact one. Every control is in both. |
+| View | The key beside the gear key (About and settings) switches between the full window and the compact one. Every control is in both. |
 
 The meters show input and output peaks, per-band reduction, a scrolling history, and
 BS.1770 loudness (integrated, short-term, momentary) with maximum true peak.
@@ -58,8 +58,9 @@ When a newer version is out, a small notice in the header offers **Download**; *
 At most once a day, a few seconds after you open its window, LufsMaxx asks the AnyMeans Audio
 store whether a newer version is out. The request sends only LufsMaxx's product ID and the name
 LufsMaxx: no licence key and no computer ID. Like any web request, it also shows the store your
-IP address. To turn it off, click the **i** key in the header (**About and settings**) and
-switch off **Check for updates** under **Settings**. The user settings file
+IP address and the standard headers your system adds (such as your language setting). To turn
+it off, click the gear key in the header (**About and settings**, left of **Bypass**) and switch
+off **Check for updates** under **Settings**. The user settings file
 (`~/Library/Application Support/Anymeans/LufsMaxx/Settings.xml` on macOS) keeps that choice, the
 time of the last check, the store's last reply and the versions you dismissed. Activation sends
 your licence key and a computer ID. Full policy: [legal/PRIVACY.md](legal/PRIVACY.md).
@@ -96,7 +97,7 @@ is **Check for updates** in **About and settings**).
 | `plugin/` | JUCE plug-in: parameters, state, editor, licence activation. |
 | `licence/` | Licence parsing and Ed25519 verification (AnyMeans Audio store). |
 | `tests/` | Engine, module and licence tests. |
-| `tools/` | `lufsmaxx-render`: offline renderer for any settings and tuning. `legal_texts.py`: renders and checks the licence texts for the installer. |
+| `tools/` | `lufsmaxx-render`: offline renderer for any settings and tuning. `legal_texts.py`: renders and checks the licence texts for the installer (tests in `legal_texts_test.py`). `check_repo_names.sh`: CI check that the old store address and company name stay out. |
 | `measure/` | Test signal, measurement tools and the tuning fit (`measure/fit/FIT-REPORT.md`). |
 | `third_party/` | Monocypher (Ed25519). |
 | `legal/` | EULA, privacy policy, third-party notices. |

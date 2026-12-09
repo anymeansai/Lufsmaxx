@@ -491,6 +491,20 @@ ember::KeyState KeyButton::keyState (bool isHighlighted, bool isDown) const noex
     return { getToggleState(), (isHighlighted || isDown) && isEnabled(), isDown };
 }
 
+void KeyButton::setInkColour (juce::Colour colour)
+{
+    ink = colour;
+    repaint();
+}
+
+juce::Colour KeyButton::inkColour (ember::KeyState state) const noexcept
+{
+    if (! ink.has_value())
+        return ember::keyTextColour (state);
+
+    return state.hot ? col::hot : *ink;
+}
+
 //==============================================================================
 ParamToggle::ParamToggle (juce::AudioProcessorValueTreeState& state, const char* parameterId, Kind k,
                           const juce::String& caption, float textSizeIn, float tracking)
@@ -559,7 +573,7 @@ void IconKey::paintButton (juce::Graphics& g, bool isHighlighted, bool isDown)
     const auto state = keyState (isHighlighted, isDown);
 
     ember::key (g, area, state);
-    g.setColour (ember::keyTextColour (state).withMultipliedAlpha (isEnabled() ? 1.0f : 0.4f));
+    g.setColour (inkColour (state).withMultipliedAlpha (isEnabled() ? 1.0f : 0.4f));
 
     // The icon follows the key (13 in a 24 key, 11 in a 20 key); the line weight does not: the
     // same as the full view's 13-unit icons (ember::icon scales its stroke with the size).
@@ -590,7 +604,7 @@ void TextKey::paintButton (juce::Graphics& g, bool isHighlighted, bool isDown)
     if (width > available && width > 0.0f)
         fittedFont.setHorizontalScale (juce::jmax (0.8f, available / width));
 
-    g.setColour (ember::keyTextColour (state).withMultipliedAlpha (isEnabled() ? 1.0f : 0.4f));
+    g.setColour (inkColour (state).withMultipliedAlpha (isEnabled() ? 1.0f : 0.4f));
     ember::text (g, fittedFont, caption, area.getCentreX(), capsBaseline (area, textSize), Align::centre);
 }
 
@@ -637,6 +651,7 @@ GlyphButton::GlyphButton (ember::Icon i, const juce::String& name)
 {
     setTitle (name);
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    setMouseClickGrabsKeyboardFocus (false);   // the focus ring is for keyboard use (Tab)
 }
 
 void GlyphButton::setGlyphSize (float size)
@@ -700,6 +715,19 @@ std::unique_ptr<juce::AccessibilityHandler> LabelledSwitch::createAccessibilityH
     };
 
     return std::make_unique<Handler> (*this);
+}
+
+bool LabelledSwitch::keyPressed (const juce::KeyPress& key)
+{
+    // Space flips a switch, as on a Mac checkbox: at once, as a click does. Return too, through
+    // juce::Button (a moment later). With a modifier, Space is not the switch's.
+    if (isEnabled() && key.isKeyCode (juce::KeyPress::spaceKey) && ! key.getModifiers().isAnyModifierKeyDown())
+    {
+        internalClickCallback (key.getModifiers());
+        return true;
+    }
+
+    return juce::Button::keyPressed (key);
 }
 
 void LabelledSwitch::paintButton (juce::Graphics& g, bool isHighlighted, bool /*isDown*/)

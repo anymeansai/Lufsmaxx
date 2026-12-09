@@ -145,6 +145,15 @@ NoticeBar::NoticeBar (bool compactIn)
 
     closeKey.setGlyphSize (layout.glyphSize);
 
+    // Download in the lamp's light: the compact view's arrow stands in the header row with the
+    // Save preset key's (an arrow into a tray), and must never be taken for it.
+    downloadKey->setInkColour (col::lit);
+
+    // A click on the bar or its keys never takes the keyboard focus, so a later Return cannot
+    // open the download or dismiss the version (Tab still reaches both keys).
+    setMouseClickGrabsKeyboardFocus (false);
+    downloadKey->setMouseClickGrabsKeyboardFocus (false);
+
     downloadKey->onClick = [this] { if (onDownload != nullptr) onDownload(); };
     closeKey.onClick = [this] { if (onDismiss != nullptr) onDismiss(); };   // may hide this bar: nothing runs after it
 
@@ -208,12 +217,12 @@ void NoticeBar::setNotice (const Notice& n)
     repaint();
 }
 
-void NoticeBar::use (const juce::String& line)
+void NoticeBar::use (const juce::String& line, const juce::String& numberRun)
 {
     // Up to three runs: the version in DM Mono wherever it stands whole, the words round it in
     // Space Grotesk. Measured with the fonts as they are printed (squeezed or not).
-    const auto at = findVersion (line, notice.version);
-    const auto length = notice.version.length();
+    const auto at = findVersion (line, numberRun);
+    const auto length = numberRun.length();
 
     shownFont = font.withHorizontalScale (squeeze);
     shownNumberFont = numberFont.withHorizontalScale (squeeze);
@@ -256,26 +265,38 @@ void NoticeBar::chooseText()
     // No message, or not even its first word fits: the built sentence, never cut, squeezed
     // sideways (down to 0.85) if it must be. A version of 10 characters or fewer always fits so.
     // A longer one (never a real LufsMaxx version) drops the product name: "<version> is
-    // available"; one longer still is clipped at the text box. The hover help holds it all.
-    if (! useSqueezed (builtText (JucePlugin_Name, notice.version), available))
-        useSqueezed (notice.version + " is available", available);
+    // available"; one longer still is cut at its end, never after a dot, with an ellipsis:
+    // "999999999.99… is available". The hover help holds it all.
+    const auto& version = notice.version;
+
+    if (useSqueezed (builtText (JucePlugin_Name, version), available, version)
+        || useSqueezed (version + " is available", available, version))
+        return;
+
+    for (auto n = version.length() - 1; n > 0; --n)
+    {
+        const auto start = version.substring (0, n);
+
+        if (! start.endsWithChar ('.') && useSqueezed (start + ellipsis + " is available", available, start))
+            return;
+    }
 }
 
-bool NoticeBar::useSqueezed (const juce::String& line, float available)
+bool NoticeBar::useSqueezed (const juce::String& line, float available, const juce::String& numberRun)
 {
     squeeze = 1.0f;
-    use (line);
+    use (line, numberRun);
 
     if (shownWidth > available && shownWidth > 0.0f)
     {
         squeeze = juce::jlimit (0.85f, 1.0f, available / shownWidth);
-        use (shown);
+        use (shown, numberRun);
 
         // Rounding in the shaper: never let the squeezed line overrun by a fraction.
         for (auto i = 0; i < 4 && shownWidth > available && squeeze > 0.85f; ++i)
         {
             squeeze = juce::jmax (0.85f, squeeze - 0.002f);
-            use (shown);
+            use (shown, numberRun);
         }
     }
 
@@ -361,8 +382,8 @@ EditorHook::~EditorHook()
 }
 
 // An editor counts as open for the checker only while no overlay covers it. The licence key
-// screen is an overlay: it hides the notice and the "i" key, so the switch cannot be reached,
-// and no request may go out before the user can turn it off.
+// screen is an overlay: it hides the notice and the gear key (About and settings), so the switch
+// cannot be reached, and no request may go out before the user can turn it off.
 void EditorHook::setCounted (bool c)
 {
     if (c == counted)

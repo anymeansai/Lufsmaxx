@@ -873,11 +873,16 @@ void icon (juce::Graphics& g, Icon which, juce::Rectangle<float> area, float str
         case Icon::next:     data = "M9.5 5.5 L16 12 L9.5 18.5"; break;
         case Icon::down:     data = "M6 9.5 L12 15.5 L18 9.5"; break;
         case Icon::save:     data = "M12 4 L12 14 M7.5 10 L12 14.5 L16.5 10 M5 17.5 L5 20 L19 20 L19 17.5"; break;
-        case Icon::settings: data = "M9.74 6.12 L10.07 3.62 L13.93 3.62 L14.26 6.12 A6.3 6.3 0 0 1 15.96 7.10 L18.29 6.13 L20.22 9.49 "
-                                    "L18.22 11.01 A6.3 6.3 0 0 1 18.22 12.99 L20.22 14.51 L18.29 17.87 L15.96 16.90 A6.3 6.3 0 0 1 14.26 17.88 "
-                                    "L13.93 20.38 L10.07 20.38 L9.74 17.88 A6.3 6.3 0 0 1 8.04 16.90 L5.71 17.87 L3.78 14.51 L5.78 12.99 "
-                                    "A6.3 6.3 0 0 1 5.78 11.01 L3.78 9.49 L5.71 6.13 L8.04 7.10 A6.3 6.3 0 0 1 9.74 6.12 Z "
-                                    "M14.5 12 A2.5 2.5 0 1 0 9.5 12 A2.5 2.5 0 1 0 14.5 12"; break;   // a gear: six teeth round a hole
+        // A gear, filled: six broad teeth (outer radius 10.5, 4.8 wide at the tip) on a body of
+        // radius 7.6, round a hole of radius 4.2. Stroked thin teeth blurred into a blob at the
+        // compact view's 11 pixels.
+        case Icon::settings: data = "M9.08 4.98 L9.62 1.77 A10.5 10.5 0 0 1 14.38 1.77 L14.92 4.98 A7.6 7.6 0 0 1 16.61 5.96 "
+                                    "L19.67 4.83 A10.5 10.5 0 0 1 22.05 8.95 L19.54 11.02 A7.6 7.6 0 0 1 19.54 12.98 "
+                                    "L22.05 15.05 A10.5 10.5 0 0 1 19.67 19.17 L16.61 18.04 A7.6 7.6 0 0 1 14.92 19.02 "
+                                    "L14.38 22.23 A10.5 10.5 0 0 1 9.62 22.23 L9.08 19.02 A7.6 7.6 0 0 1 7.39 18.04 "
+                                    "L4.33 19.17 A10.5 10.5 0 0 1 1.95 15.05 L4.46 12.98 A7.6 7.6 0 0 1 4.46 11.02 "
+                                    "L1.95 8.95 A10.5 10.5 0 0 1 4.33 4.83 L7.39 5.96 A7.6 7.6 0 0 1 9.08 4.98 Z "
+                                    "M16.2 12 A4.2 4.2 0 1 0 7.8 12 A4.2 4.2 0 1 0 16.2 12 Z"; break;
         case Icon::power:    data = "M12 3.5 L12 11.5 M6.6 7 A7.6 7.6 0 1 0 17.4 7"; break;
         case Icon::reset:    data = "M5.5 12 A6.5 6.5 0 1 0 7.5 7.3 M5 4.5 L5 8.3 L8.8 8.3"; break;
         case Icon::expand:   data = "M13.5 5 L19 5 L19 10.5 M19 5 L13 11 M10.5 19 L5 19 L5 13.5 M5 19 L11 13"; break;
@@ -889,6 +894,14 @@ void icon (juce::Graphics& g, Icon which, juce::Rectangle<float> area, float str
     const auto scale = area.getWidth() / 24.0f;
     auto path = juce::Drawable::parseSVGPath (data);
     path.applyTransform (juce::AffineTransform::scale (scale).translated (area.getX(), area.getY()));
+
+    if (which == Icon::settings)
+    {
+        path.setUsingNonZeroWinding (false);   // the hole stays open
+        g.fillPath (path);
+        return;
+    }
+
     g.strokePath (path, juce::PathStrokeType (strokeWidth * scale, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 

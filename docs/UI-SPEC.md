@@ -297,7 +297,7 @@ is normal).
 | Save | 602, 10, 28, 28 | key, tray-and-arrow icon |
 | Delta | 660, 10, 62, 28 | key, triangle icon + "DELTA"; lit (`keyOn`, jade icon) while on |
 | Compact view | 730, 10, 28, 28 | key, inward-arrows icon |
-| About | 764, 10, 28, 28 | key, "i" icon |
+| About and settings | 764, 10, 28, 28 | key, gear icon (an "i" in the first draft) |
 | Bypass | 800, 10, 84, 28 | key, power icon + "BYPASS"; while bypassed the icon and an LED-style underline turn `amber`, and the deck dims to 60 % so it is obvious nothing is processed |
 
 The v1 hint line ("Drag to adjust...") goes away: the gesture line lives in the knob tooltips.
@@ -561,7 +561,7 @@ Same materials as the editor, so activation looks like part of the product.
   the product, text `#07140f` SG SemiBold 9 caps); engraved rule; help line "One key activates one
   computer. Help: support@anymeansaudio.com". Status/error lines (from `LicenceManager`, verbatim)
   sit above the keys with an `alert` LED for errors, a `jade` LED for success; the keys stay.
-- **About and settings** (the "i" key in the header): the same card: wordmark, "Mastering
+- **About and settings** (the gear key in the header): the same card: wordmark, "Mastering
   limiter", version, "AnyMeans Audio"; engraved rule; SETTINGS caption with the **Check for
   updates** switch (default on; kept in the user settings file; the row is left out when the
   build has no update check or `LUFSMAXX_NO_UPDATE_CHECK=1` is set); LICENCE caption with LED +

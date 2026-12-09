@@ -1239,13 +1239,18 @@ void testUpdateNotice()
 
         if (auto* b = showNotice (ver39))
         {
-            // Too long for any line: the version-first line, squeezed to 0.85 and clipped at the
-            // widest text box; the keys follow that box, and the hover help has it all.
+            // Too long for any line: the version-first line with the version cut at its end (never
+            // after a dot) and an ellipsis, so it fits the widest text box; the version's start is
+            // still in DM Mono, and the hover help has it all.
             const auto box = b->getTextArea();
+            const auto text = b->getShownText();
+            const auto start = b->getShownVersion();
             auto* x = findIn<ui::GlyphButton> (*b, "Dismiss");
-            expect (b->getShownText() == ver39.version + " is available" && juce::exactlyEqual (b->getSqueeze(), 0.85f)
-                        && box.getWidth() == b->maxTextWidth (true),
-                    name + "a 39-character version: \"" + b->getShownText() + "\", clipped at " + juce::String (box.getWidth()));
+            expect (start.length() >= 8 && ver39.version.startsWith (start) && ! start.endsWithChar ('.')
+                        && text == start + update::ellipsis + " is available" && b->getSqueeze() >= 0.85f
+                        && b->getShownWidth() <= (float) b->maxTextWidth (true) && box.getWidth() <= b->maxTextWidth (true),
+                    name + "a 39-character version: \"" + text + "\" (" + juce::String (b->getShownWidth(), 1) + " wide, box "
+                        + juce::String (box.getWidth()) + ")");
             expect (x != nullptr && x->getRight() <= b->getWidth() && b->getTooltip().contains (ver39.text),
                     name + "a 39-character version: the x inside the bar, the whole sentence in the hover help");
         }
@@ -1334,6 +1339,143 @@ void testNoticeHit()
             expect (! bar->hitTest (x->getRight() + 4, box.getCentreY()), name + "right of the x lets clicks through");
             expect (x->getMouseCursor() == juce::MouseCursor::PointingHandCursor, name + "the x has the pointing hand");
             editor.onUpdateDismiss = nullptr;
+        }
+    }
+}
+
+//==============================================================================
+/** The key JUCE gives the keyboard focus to when the mouse clicks `clicked`, or nullptr (the
+    focus stays where it was): the steps of Component::grabKeyboardFocusInternal in JUCE 9 for a
+    click (focusChangedByMouseClick), with nothing focused before. The tests run with no display,
+    where nothing is on screen and JUCE moves no focus at all, so the walk is done here. */
+juce::Component* focusForClick (juce::Component& clicked)
+{
+    for (auto* c = &clicked; c != nullptr; c = c->getParentComponent())
+    {
+        if (! c->getMouseClickGrabsKeyboardFocus())
+            return nullptr;   // the walk stops here
+
+        if (c->getWantsKeyboardFocus() && c->isEnabled())
+            return c;
+
+        if (auto traverser = c->createKeyboardFocusTraverser())
+            if (auto* key = traverser->getDefaultComponent (c))
+                return key->getMouseClickGrabsKeyboardFocus() ? key : nullptr;
+    }
+
+    return nullptr;
+}
+
+/** The same walk for a focus change that is not a click: `from->grabKeyboardFocus()`. JUCE does
+    that for the parent of a focused component that is hidden (the notice after a dismissal), and
+    for a window's top component when the window gets the focus. */
+juce::Component* focusForGrab (juce::Component& from)
+{
+    for (auto* c = &from; c != nullptr; c = c->getParentComponent())
+    {
+        if (c->getWantsKeyboardFocus() && (c->isEnabled() || c->getParentComponent() == nullptr))
+            return c;
+
+        if (auto traverser = c->createKeyboardFocusTraverser())
+            if (auto* key = traverser->getDefaultComponent (c))
+                return key;
+    }
+
+    return nullptr;
+}
+
+/** A click never gives the keyboard focus to a key the user did not click: not to the update
+    notice's Download or x (the first keys in focus order, at y 0), not to "<". So a later Return
+    never opens the download, dismisses the version, or loads another preset. */
+void testClickFocus()
+{
+    section ("keyboard focus: a click gives it to no key the user did not click");
+    using View = LufsMaxxProcessor::EditorView;
+    using Editor = LufsMaxxEditor;
+
+    LufsMaxxProcessor p;
+    p.licence.reset();
+
+    for (const auto view : { View::full, View::compact })
+    {
+        for (const auto withDownload : { true, false })
+        {
+            const auto compact = view == View::compact;
+            const juce::String name = juce::String (compact ? "compact" : "full") + (withDownload ? ", with Download: " : ", no Download: ");
+            p.setEditorLayout ({ view, Editor::sizeFor (view, 1.0) });
+            Editor editor (p);
+            juce::Component host;   // stands in for a host's window, which takes no focus itself
+            host.addAndMakeVisible (editor);
+            editor.setUpdateNotice (update::Notice { "0.10.2", "LufsMaxx 0.10.2 is available", withDownload ? plainNotice.url : juce::String(), false });
+
+            const auto shown = visibleNotices (editor);
+            auto* bar = shown.size() == 1 ? shown.front() : nullptr;
+            auto* x = bar != nullptr ? findIn<ui::GlyphButton> (*bar, "Dismiss") : nullptr;
+            auto* download = bar != nullptr ? findIn<ui::KeyButton> (*bar, "Download") : nullptr;
+            auto* content = bar != nullptr ? bar->getParentComponent() : nullptr;
+            auto* previous = findIn<ui::IconKey> (editor, "Previous preset");
+            auto* gain = findIn<ui::ParamSlider> (editor, "Gain");
+            expect (x != nullptr && download != nullptr && content != nullptr && previous != nullptr && gain != nullptr,
+                    name + "the notice, its keys, \"<\" and the Gain knob");
+
+            if (x == nullptr || download == nullptr || content == nullptr || previous == nullptr || gain == nullptr)
+                continue;
+
+            const auto isNoticeKey = [&] (juce::Component* c) { return c == x || c == download; };
+
+            // Download in the lamp's light; the header's keys (Save preset's arrow into a tray
+            // among them) keep the grey key text.
+            auto* save = findIn<ui::IconKey> (editor, "Save preset");
+            expect (download->getInkColour() == std::optional<juce::Colour> (ember::col::lit)
+                        && save != nullptr && ! save->getInkColour().has_value() && ! previous->getInkColour().has_value(),
+                    name + "Download is lit; Save preset and \"<\" are not");
+
+            // Tab still reaches every key, the notice's first (they sit at y 0).
+            auto tab = editor.createKeyboardFocusTraverser();
+            const auto all = tab->getAllComponents (&editor);
+            const auto has = [&all] (juce::Component* c) { return std::find (all.begin(), all.end(), c) != all.end(); };
+            expect (editor.isKeyboardFocusContainer() && has (x) && has (previous) && has (download) == withDownload
+                        && ! all.empty() && isNoticeKey (all.front()) && tab->getNextComponent (previous) != nullptr,
+                    name + "Tab reaches the notice's keys (first) and the header's (" + juce::String ((int) all.size()) + " keys)");
+
+            // Before this fix a click on a part that takes no focus gave it to the first key in
+            // focus order: the notice's (Return then opened the download or dismissed).
+            expect (focusForClick (*content) == nullptr && focusForClick (editor) == nullptr, name + "a click on the background: no key");
+            expect (focusForClick (*bar) == nullptr, name + "a click on the notice's text: no key");
+            const auto* afterKnob = focusForClick (*gain);
+            expect (afterKnob == nullptr || afterKnob == gain, name + "a click on the Gain knob: no key");
+            expect (focusForClick (*x) == nullptr && focusForClick (*download) == nullptr,
+                    name + "a click on Download or the x takes no focus (it would show a ring, and Return would press it)");
+            const auto* afterPrevious = focusForClick (*previous);
+            expect (afterPrevious == nullptr || afterPrevious == previous, name + "a click on \"<\": at most \"<\" itself");
+
+            // No component of the editor names a default key, so no notice key is ever the
+            // default focus target, from anywhere.
+            auto defaults = 0;
+
+            for (auto* c : findAll<juce::Component> (editor))
+                if (auto traverser = c->createKeyboardFocusTraverser())
+                    if (isNoticeKey (traverser->getDefaultComponent (c)))
+                        ++defaults;
+
+            expect (defaults == 0 && ! isNoticeKey (tab->getDefaultComponent (&editor)), name + "the notice's keys are never the default focus target");
+
+            // The window gets the focus: the host window's traverser does not look inside the editor.
+            expect (focusForGrab (host) == nullptr, name + "the window gets the focus: no key in the editor takes it");
+
+            // A dismissal hides the bar. JUCE then asks the bar's parent for a key to focus: none,
+            // so no header key ("<") has the focus and Return goes to the host.
+            editor.onUpdateDismiss = [&editor] (const update::Notice&) { editor.setUpdateNotice (std::nullopt); };
+
+            if (x->onClick != nullptr)
+                x->onClick();
+
+            expect (! bar->isVisible() && ! editor.getUpdateNotice().has_value(), name + "the x dismisses: the notice goes");
+            expect (focusForGrab (*content) == nullptr, name + "after the dismissal no header key gets the focus");
+            expect (! previous->hasKeyboardFocus (false), name + "\"<\" does not have it");
+
+            editor.onUpdateDismiss = nullptr;
+            host.removeChildComponent (&editor);
         }
     }
 }
@@ -1911,7 +2053,7 @@ void testUpdateSwitch()
         const auto extra = panel->getExtraArea();
         const auto switchBox = sw->getBounds();
         auto* close = findIn<ui::FlatButton> (*panel, "Close");
-        expect (card.getHeight() == (compact ? 224 : 356) && card.getWidth() == (compact ? 616 : 440), name + "the card with the row: " + card.toString());
+        expect (card.getHeight() == (compact ? 232 : 364) && card.getWidth() == (compact ? 616 : 440), name + "the card with the row: " + card.toString());
         expect (card.contains (switchBox), name + "the switch " + switchBox.toString() + " lies inside the card");
         expect (extra.getWidth() == 392 && extra.getHeight() == 96 && ! extra.intersects (switchBox),
                 name + "the switch clear of the licence area " + extra.toString());
@@ -1920,7 +2062,7 @@ void testUpdateSwitch()
         expect ((float) sw->getIdealWidth() >= sw->getTrack().getRight() + 6.0f, name + "room right of the track for the ON glow");
         expect ((float) sw->getLabelBox().getWidth() >= ember::textWidth (sw->getLabelFont(), "Check for updates") + 0.5f,
                 name + "the label box holds the label");
-        expect (sw->getTooltip().startsWith ("Check for updates\n") && sw->getTooltip().contains ("Only the product ID is sent"),
+        expect (sw->getTooltip().startsWith ("Check for updates\n") && sw->getTooltip().contains ("Only the product ID and the name LufsMaxx are sent."),
                 name + "the switch's hover help");
 
         const auto handler = static_cast<juce::Component&> (*sw).createAccessibilityHandler();
@@ -1953,7 +2095,7 @@ void testUpdateSwitch()
         // Without a hook the row is hidden and the tall card is as before.
         c.reset();
         a->setUpdateSwitch (std::nullopt);
-        expect (! sw->isVisible() && panel->getCardArea().getHeight() == (compact ? 224 : 336), name + "no hook: no row, the card as before");
+        expect (! sw->isVisible() && panel->getCardArea().getHeight() == (compact ? 232 : 344), name + "no hook: no row, the card as before");
         a->setUpdateSwitch (checker.isCheckOn());
         expect (sw->isVisible() && ! sw->getToggleState(), name + "shown again, off");
     }
@@ -2015,6 +2157,22 @@ void testAboutFocus()
         const juce::String name (view == View::compact ? "compact: " : "full: ");
         p.setEditorLayout ({ view, Editor::sizeFor (view, 1.0) });
         Editor editor (p);
+
+        // No update check to switch (a development build): the gear key is just "About"; with
+        // the switch it is "About and settings", and back again when the switch goes.
+        const auto keyNamed = [&editor] (const juce::String& title, const juce::String& tooltip)
+        {
+            auto* key = findIn<ui::IconKey> (editor, title);
+            return key != nullptr && key->getName() == title && key->getTooltip() == tooltip;
+        };
+        const juce::String aboutHelp ("About\nProduct, version and licence.");
+        const juce::String settingsHelp ("About and settings\nProduct, version, licence and the update check.");
+        expect (keyNamed ("About", aboutHelp) && findIn<ui::IconKey> (editor, "About and settings") == nullptr,
+                name + "no switch: the key is \"About\"");
+        editor.setUpdateSwitch (true);
+        expect (keyNamed ("About and settings", settingsHelp), name + "with the switch: \"About and settings\"");
+        editor.setUpdateSwitch (std::nullopt);
+        expect (keyNamed ("About", aboutHelp), name + "the switch gone: \"About\" again");
         editor.setUpdateSwitch (true);
 
         // A stand-in licence section with its Deactivate key.
@@ -2074,12 +2232,24 @@ void testAboutFocus()
         expect (! close.getMouseClickGrabsKeyboardFocus() && ! sw.getMouseClickGrabsKeyboardFocus(),
                 name + "a click does not take the focus (the focus ring follows the keyboard only)");
 
-        // The heading in the card's top margin, above the logo row and Close.
+        // The heading in the card's 32-unit top margin, above the logo row and Close, 10 units
+        // down: not pressed against the card's top edge.
         const auto card = panel->getCardArea();
         const auto heading = panel->getHeadingArea();
-        expect (card.contains (heading) && heading.getY() >= card.getY() + 4 && heading.getBottom() <= card.getY() + 20
-                    && heading.getBottom() < close.getY() && heading.getX() == card.getX() + 24,
+        expect (card.contains (heading) && heading.getY() == card.getY() + 10 && heading.getBottom() <= card.getY() + 32
+                    && heading.getBottom() < close.getY() && close.getY() == card.getY() + 32 && heading.getX() == card.getX() + 24,
                 name + "the heading " + heading.toString() + " sits in the card's top margin, above Close " + close.getBounds().toString());
+
+        // Space flips the focused switch, as Return does; each press tells onUpdateSwitch once.
+        auto flips = 0;
+        const auto before = sw.getToggleState();
+        panel->onUpdateSwitch = [&flips] (bool) { ++flips; };
+        const auto spaceUsed = sw.keyPressed (juce::KeyPress (juce::KeyPress::spaceKey));
+        expect (spaceUsed && flips == 1 && sw.getToggleState() != before, name + "Space flips the switch once");
+        expect (sw.keyPressed (juce::KeyPress (juce::KeyPress::spaceKey)) && flips == 2 && sw.getToggleState() == before,
+                name + "Space again flips it back");
+        expect (! sw.keyPressed (juce::KeyPress (juce::KeyPress::spaceKey, juce::ModifierKeys::commandModifier, 0)) && flips == 2,
+                name + "Cmd+Space is not the switch's (it goes on to the host) and flips nothing");
     }
 }
 
@@ -2301,6 +2471,7 @@ int main()
     testEditor();
     testUpdateNotice();
     testNoticeHit();
+    testClickFocus();
     testHttpTransport();
     testUpdateEditors();
     testUpdateSwitch();

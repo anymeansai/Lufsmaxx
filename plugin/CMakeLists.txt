@@ -157,9 +157,10 @@ if(LUFSMAXX_BUILD_TESTS)
 
     # Plug-in test: parameters, presets, descriptions, state, the meter bridge, the update notice,
     # the About and settings switch, several editors sharing one update check, and the HTTP
-    # transport on loopback, run against the real processor. It links the plug-in's shared code (the LufsMaxx static library, which holds
-    # the JUCE modules too) and compiles with that target's include paths and definitions, so the
-    # test sees exactly the classes the plug-in ships.
+    # transport on loopback, run against the real processor. It links the plug-in's shared code
+    # (the LufsMaxx static library, which holds the JUCE modules too) and compiles with that
+    # target's include paths and definitions, so the test sees exactly the classes the plug-in
+    # ships.
     add_executable(lufsmaxx_plugin_test tests/PluginTest.cpp)
     add_dependencies(lufsmaxx_plugin_test LufsMaxx)
     target_include_directories(lufsmaxx_plugin_test PRIVATE

@@ -99,6 +99,15 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
 
+    /** Tab moves through the editor's keys as usual, but nothing inside the editor is ever the
+        "default" key JUCE gives the keyboard focus to when a part that takes no focus is clicked
+        (the background, a knob, the notice's text), when a focused key is hidden (the notice's x
+        after a dismissal), or when the window gets the focus. So a later Return or Space never
+        presses a key the user did not click or Tab to (Download, the x, "<"): it goes to the host.
+        With setMouseClickGrabsKeyboardFocus (false) on the editor and its Content, and the editor
+        a keyboard focus container (a host window's own traverser does not look inside it). */
+    std::unique_ptr<juce::ComponentTraverser> createKeyboardFocusTraverser() override;
+
     static constexpr int baseWidth = 1120, baseHeight = 720;        ///< the full view (and every overlay)
     static constexpr int compactWidth = 780, compactHeight = 256;   ///< the compact view
     static constexpr double minZoom = 0.75, maxZoom = 2.0;

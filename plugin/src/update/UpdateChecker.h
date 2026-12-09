@@ -124,8 +124,9 @@ public:
         is added to the dismissed versions in the user settings file by the writer thread, so no
         process shows it again. A failed write is silent: this process still never shows it, and
         the version is written again at the next editor open, reread(), dismissal or switch
-        change, and once more when the checker goes. Never waits. `version` is taken by value: the call makes every editor drop its notice, and
-        the caller's string may live in one of them. */
+        change, and once more when the checker goes. Never waits. `version` is taken by value:
+        the call makes every editor drop its notice, and the caller's string may live in one of
+        them. */
     void dismiss (juce::String version);
 
     /** The "Check for updates" switch. */

@@ -66,13 +66,15 @@ struct CheckerHold
     too wide (the built sentence if not even its first word fits); otherwise the built sentence
     "LufsMaxx 0.10.2 is available", never cut, squeezed sideways (down to 0.85) if it must be.
     Only a version too long for that (over 10 characters; never a real one) drops the product
-    name, and one longer still is clipped. The whole text is in the hover help (a store message
+    name, and one longer still is cut at its end with an ellipsis ("999999999.99… is
+    available"). The whole text is in the hover help (a store message
     up to maxMessageLength characters). The keys follow the text (packed): Download
     `gapText` after it, the x `gapKeys` after Download, or the x `gapNoDownload` after the text.
     With the widest text the x ends at the bar's right edge.
 
     Only the text and the keys take the mouse; the rest (right of the x) lets clicks through.
-    Message thread. */
+    A click on the bar or its keys never takes the keyboard focus (Tab reaches the keys). Download
+    is printed in the lamp's light (ember::col::lit), unlike the header's keys. Message thread. */
 class NoticeBar final : public juce::Component,
                         public juce::SettableTooltipClient
 {
@@ -102,7 +104,8 @@ public:
     void setNotice (const Notice&);
 
     /** The line on show (the message, cut, or the built sentence), the part of it printed in DM
-        Mono (the version; empty when the line does not hold it whole), its width with both fonts
+        Mono (the version, or its start when a too-long version is cut; empty when the line does
+        not hold it), its width with both fonts
         (squeezed), the horizontal squeeze (1: none), the text box (exactly as wide as the text,
         local) and the font sizes. */
     const juce::String& getShownText() const noexcept      { return shown; }
@@ -123,8 +126,12 @@ public:
 private:
     void layOut();                                 // packs the keys after the text
     void chooseText();                             // the rules in the class comment
-    void use (const juce::String& line);           // shows `line`, split into runs, and measures it at `squeeze`
-    bool useSqueezed (const juce::String& line, float available);   // shows `line`, squeezed to fit (down to 0.85); false if it still does not
+    // Shows `line`, split into runs (`numberRun` in DM Mono where it stands whole), and measures
+    // it at `squeeze`.
+    void use (const juce::String& line, const juce::String& numberRun);
+    void use (const juce::String& line)   { use (line, notice.version); }
+    // Shows `line`, squeezed to fit (down to 0.85); false if it still does not.
+    bool useSqueezed (const juce::String& line, float available, const juce::String& numberRun);
 
     const bool compact;
     const Layout& layout;

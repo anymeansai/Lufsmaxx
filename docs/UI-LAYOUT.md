@@ -28,6 +28,10 @@ Colours, materials, shadows, fonts, knob art and icons belong to the skin design
   tabular figures, and every live value is measured at its widest value, so the check covers the
   worst case.
 - Every number here comes from that script. Change both together.
+- The shipped Ember look moved some items. Example: in the compact header the code puts Delta,
+  Full view, About and settings and Bypass a few units further right (About and settings at x 680,
+  not 668). Where this file and the code differ, the code is the current design
+  (`docs/EMBER.md`).
 - Behaviour (history drawing, spectrum maths, peak labels, presets menu, meters, tooltips) is in
   `docs/UI-SPEC.md` sections 8 to 13. Where v4 changes a behaviour, the note at the top of
   UI-SPEC.md says so.
@@ -177,7 +181,7 @@ Every key is 24 high at y 8.
 | Save preset | 720, 8, 24, 24 | icon key; factory presets open Save As |
 | Delta | 896, 8, 72, 24 | key with lamp; starts on the METERS title x |
 | Compact view | 976, 8, 24, 24 | icon key; switches to the compact view |
-| About and settings | 1004, 8, 24, 24 | icon key ("i"); opens the About and settings panel |
+| About and settings | 1004, 8, 24, 24 | icon key (gear); opens the About and settings panel |
 | Bypass | 1036, 8, 68, 24 | pill key: power icon + "BYPASS"; ends on the right margin |
 
 Preset window parts (drawn with the widest factory case, "TRANSPARENT" / "Transparent Ceiling"):

@@ -20,13 +20,14 @@ void drawLogoMark (juce::Graphics&, juce::Rectangle<float> area);
     than 368 units high (the compact view) the card is wide and low, with that area beside the
     product details.
 
-    The card's top margin holds its name, "ABOUT AND SETTINGS" ("ABOUT" without the settings
-    row), small and dim above the logo, so users who look for Settings see they are here.
+    The card's top margin (32, the other margins 24) holds its name, "ABOUT AND SETTINGS"
+    ("ABOUT" without the settings row), in the 10 pt caption of the SETTINGS and LICENCE
+    captions, above the logo, so users who look for Settings see they are here.
 
     Settings: one row, "SETTINGS" with the "Check for updates" switch, shown only while the
-    update check is there to switch (setUpdateSwitch()). Tall card: 440 x 356 with the row
-    (inner 0, 144, 392 x 26, between the details and the extra area), 336 without it. Wide card
-    (616 x 224): the row is right of the details, left of Close (inner 176, 0, 312 x 26), over the
+    update check is there to switch (setUpdateSwitch()). Tall card: 440 x 364 with the row
+    (inner 0, 144, 392 x 26, between the details and the extra area), 344 without it. Wide card
+    (616 x 232): the row is right of the details, left of Close (inner 176, 0, 312 x 26), over the
     extra area. It never covers the extra area. */
 class AboutPanel final : public juce::Component
 {
@@ -82,6 +83,7 @@ public:
 
 private:
     juce::Rectangle<int> cardArea() const;
+    juce::Rectangle<int> innerArea() const;   // the card less its margins (top 32, others 24)
     void paintDetails (juce::Graphics&, juce::Rectangle<float> column);
     void close();
 

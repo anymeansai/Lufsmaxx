@@ -53,6 +53,18 @@ What the user sees when opening the `.pkg`: Introduction, **Read Me** (the priva
 **License** (the licence agreement; Continue asks Agree or Disagree), then the usual install
 steps. Installing from the command line (`sudo installer -pkg`, as the CI test does) does not ask.
 
+**The name on the signature.** The signed installer and plug-in still show the old company name,
+not AnyMeans Audio: it is the name on the two Developer ID certificates. Users see it when they
+click the lock in Installer, and in the signature details (`pkgutil --check-signature`,
+`codesign -dv`). The build must use the certificate names exactly (`APP_IDENTITY` and
+`INSTALLER_IDENTITY` in `.github/workflows/build.yml`), or signing fails, so this cannot be
+fixed in the repository. Only new Developer ID certificates issued to AnyMeans Audio remove it.
+Then, together: replace the secrets `MACOS_APP_CERT_P12_BASE64`,
+`MACOS_INSTALLER_CERT_P12_BASE64` and `MACOS_CERT_P12_PASSWORD`; change `APP_IDENTITY` and
+`INSTALLER_IDENTITY`; and if the team ID changes, change `TEAM_ID` in `tools/check_repo_names.sh`
+(the guard that both CI jobs run, in the step **Check store address and business name**)
+and the team ID in the comment above **Import signing certificates**.
+
 Check the texts locally (Linux or macOS, no network, no macOS tools needed):
 
 ```sh
@@ -61,9 +73,14 @@ python3 -I tools/legal_texts.py render legal/EULA.md legal/PRIVACY.md --out buil
 python3 -I tools/legal_texts.py check legal/EULA.md legal/PRIVACY.md --html build/legal
 ```
 
-`self-test` also runs `distribution` and `check-pkg` on samples shaped like real productbuild
-output. The Linux CI job runs these three commands on every push (step **Check licence texts**);
-the real installer is only built on the macOS runner.
+`self-test` runs the tests in `tools/legal_texts_test.py` (kept apart, so that
+`tools/legal_texts.py`, which renders and checks the texts, stays short and easy to read). They
+also run `distribution` and `check-pkg` on samples shaped like real productbuild output, with and
+without `standalone="no"` in the XML declaration. The Linux CI job runs these three commands on
+every push (step **Check licence texts**); the real installer is only built on the macOS runner.
+
+The old store address and the old company name are kept out by `tools/check_repo_names.sh`
+(both CI jobs run it; run it locally with `bash tools/check_repo_names.sh`).
 
 ## Windows (future installer)
 
@@ -92,9 +109,11 @@ the AU component's `Contents/Resources`.
 ## Third-party notices
 
 `legal/THIRD-PARTY-NOTICES.txt` lists JUCE, Monocypher, the two fonts, and the libraries inside
-JUCE 9.0.6 that LufsMaxx builds (from JUCE's `JUCE.spdx.json`). Each licence text is copied
+JUCE that LufsMaxx builds (from JUCE's `JUCE.spdx.json`). Each licence text is copied
 unchanged from the component's own file (the font licences keep their Windows line ends). When
-JUCE is upgraded, check `JUCE.spdx.json` again for new or changed packages.
+JUCE is upgraded (`GIT_TAG` in `CMakeLists.txt`), `legal_texts.py self-test` fails until every
+"JUCE <version>" in the notices and in `README.md` names the new version. Before changing them,
+check `JUCE.spdx.json` of the new version for new or changed packages.
 
 ## What an installer never touches
 

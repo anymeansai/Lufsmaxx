@@ -463,8 +463,15 @@ def icon_key(s, name, x, y, w, h, kind, note=None, dim=False):
     elif kind == "full":
         s.rect(cx - 7 * k, cy - 6 * k, 14 * k, 12 * k, fill="none", stroke=INK, r=1.5, sw=1.2)
         s.rect(cx - 7 * k, cy - 6 * k, 14 * k, 8 * k, fill=INK, stroke=INK, r=1, sw=1)
-    elif kind == "about":
-        s.text(cx, cy + 4 * k, "i", size=12 * k, anchor="middle", weight=700, check=False)
+    elif kind == "gear":   # About and settings: a gear, so users find the settings there
+        pts = []
+        for i in range(8):
+            a = math.radians(i * 45)
+            for da, rr in ((-14, 5.2), (-9, 7.2), (9, 7.2), (14, 5.2)):
+                b = a + math.radians(da)
+                pts.append((cx + rr * k * math.sin(b), cy - rr * k * math.cos(b)))
+        s.path("M" + " L".join(f"{px:.2f},{py:.2f}" for px, py in pts) + " Z", fill=INK, stroke=INK, sw=0.6)
+        s.circle(cx, cy, round(2.2 * k, 2), fill=CTRL, stroke=CTRL, sw=0.6)
     elif kind == "expand":
         s.path(f"M{cx - 5},{cy + 5} L{cx + 5},{cy - 5} M{cx + 0.5},{cy - 5} L{cx + 5},{cy - 5} L{cx + 5},{cy - 0.5} "
                f"M{cx - 5},{cy + 0.5} L{cx - 5},{cy + 5} L{cx - 0.5},{cy + 5}", stroke=INK, sw=1.4, opacity=op)
@@ -1067,7 +1074,7 @@ def header_full(s):
     icon_key(s, "preset.save", *PRESET_SAVE, "save", note="saves; factory presets open Save As")
     key(s, "delta", *DELTA, "DELTA", led=True)
     icon_key(s, "view.compact", *VIEW_KEY, "compact", note="switches to the compact view")
-    icon_key(s, "about", *ABOUT, "about")
+    icon_key(s, "about", *ABOUT, "gear", note="About and settings")
     bypass_key(s, "bypass", *BYPASS, size=8)
 
 
@@ -1603,7 +1610,7 @@ def compact():
     icon_key(s, "preset.save", *CPRESET_SAVE, "save")
     key(s, "delta", *CDELTA, "DELTA", size=7.5)
     icon_key(s, "view.full", *CVIEW_KEY, "full", note="switches to the full view")
-    icon_key(s, "about", *CABOUT, "about")
+    icon_key(s, "about", *CABOUT, "gear", note="About and settings")
     bypass_key(s, "bypass", *CBYPASS, size=7.5)
 
     # K1 top: GAIN hero + DC Filter + Gain Match (the first stages, so the first column) ---------
