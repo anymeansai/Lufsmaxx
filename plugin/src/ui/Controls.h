@@ -170,6 +170,23 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (IconKey)
 };
 
+/** A raised key with a name, not attached to a parameter (the update notice's Download). Place
+    it with setKeyBounds(). `textSize` and `tracking` as ParamToggle (the compact view prints
+    smaller keys). Not a toggle: set onClick. */
+class TextKey final : public KeyButton
+{
+public:
+    TextKey (const juce::String& name, float textSize = 8.5f, float tracking = 0.14f);
+
+    void paintButton (juce::Graphics&, bool isHighlighted, bool isDown) override;
+
+private:
+    const float textSize;
+    juce::Font font;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TextKey)
+};
+
 /** A key with text, for dialogs (Close, Save, Cancel). `statusText` is "name<TAB>what it does";
     the part after the tab becomes the tooltip and the accessible description. Unlike the keys
     above it is placed with plain setBounds() and fills its bounds. */

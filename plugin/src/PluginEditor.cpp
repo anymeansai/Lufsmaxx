@@ -9,6 +9,7 @@
 #include "ui/DemoFeeder.h"
 #include "ui/Meters.h"
 #include "ui/Panels.h"
+#include "update/UpdateUI.h"
 
 using ui::Style;
 using ember::Align;
@@ -170,6 +171,9 @@ struct LufsMaxxEditor::Content final : public juce::Component,
             if (c != nullptr)
                 addAndMakeVisible (c);
 
+        // The update notice: shown by setUpdateNotice(). Added before the dialogs, which stay on top of it.
+        addChildComponent (updateBar);
+
         describe();
 
         // Header.
@@ -284,6 +288,7 @@ struct LufsMaxxEditor::Content final : public juce::Component,
         viewKey.setKeyBounds (972, 8, 24, 24);
         aboutKey.setKeyBounds (1004, 8, 24, 24);
         bypass.setKeyBounds (1036, 8, 68, 24);
+        updateBar.setBounds (update::NoticeBar::fullBounds);   // where ANYMEANS is printed
 
         // Screen and meters, inside their bezels.
         screen->setBounds (full::screenBezel.reduced ((int) ember::bezelInset));
@@ -332,6 +337,7 @@ struct LufsMaxxEditor::Content final : public juce::Component,
         viewKey.setKeyBounds (652, 6, 20, 20);
         aboutKey.setKeyBounds (680, 6, 20, 20);
         bypass.setKeyBounds (708, 6, 64, 20);
+        updateBar.setBounds (update::NoticeBar::compactBounds);   // where ANYMEANS is printed
 
         // Gain column: the knob, its value on the GAIN line, then DC Filter and Gain Match, as wide
         // together as the engraved line under them.
@@ -423,12 +429,16 @@ struct LufsMaxxEditor::Content final : public juce::Component,
     {
         ember::chassis (g, juce::Rectangle<float> ((float) baseWidth, (float) baseHeight));
 
-        // Header: the name, the company, an engraved line under them.
+        // Header: the name, the company (not while the update notice takes its place), an
+        // engraved line under them.
         g.setColour (col::ink);
         ember::text (g, wordmarkLight, "LUFS", 16.0f, 27.0f);
         ember::text (g, wordmarkBold, "MAXX", 16.0f + ember::textWidth (wordmarkLight, "LUFS"), 27.0f);
         g.setColour (col::inkSoft);
-        ember::text (g, companyFont, "ANYMEANS", 176.0f, 27.0f);
+
+        if (companyShown)
+            ember::text (g, companyFont, "ANYMEANS", 176.0f, 27.0f);
+
         ember::grooveH (g, 0.0f, 40.0f, (float) baseWidth);
 
         ember::bezel (g, full::screenBezel.toFloat());
@@ -470,13 +480,16 @@ struct LufsMaxxEditor::Content final : public juce::Component,
     {
         ember::chassis (g, juce::Rectangle<float> ((float) compactWidth, (float) compactHeight));
 
-        // Header: the name, the company (as far from the name, for its size, as in the full view),
-        // an engraved line under them.
+        // Header: the name, the company (as far from the name, for its size, as in the full view;
+        // not while the update notice takes its place), an engraved line under them.
         g.setColour (col::ink);
         ember::text (g, wordmarkLight, "LUFS", 8.0f, 21.0f);
         ember::text (g, wordmarkBold, "MAXX", 8.0f + ember::textWidth (wordmarkLight, "LUFS"), 21.0f);
         g.setColour (col::inkSoft);
-        ember::text (g, companyFont, "ANYMEANS", 124.0f, 21.0f);
+
+        if (companyShown)
+            ember::text (g, companyFont, "ANYMEANS", 124.0f, 21.0f);
+
         ember::grooveH (g, 0.0f, 32.0f, (float) compactWidth);
 
         ember::bezel (g, compact::loudnessBezel.toFloat());
@@ -803,6 +816,8 @@ struct LufsMaxxEditor::Content final : public juce::Component,
         for (auto* child : getChildren())
             child->setEnabled (overlay == nullptr);
 
+        showNoticeOrCompany();
+
         if (overlay != nullptr)
         {
             addAndMakeVisible (*overlay);
@@ -810,6 +825,32 @@ struct LufsMaxxEditor::Content final : public juce::Component,
             overlay->setEnabled (true);
             overlay->setAlwaysOnTop (true);
             overlay->toFront (true);
+        }
+    }
+
+    /** Shows `n` in the header where ANYMEANS is printed (ANYMEANS is left out while it shows),
+        or removes it. Hidden while an overlay is up. */
+    void setUpdateNotice (const std::optional<update::Notice>& n)
+    {
+        notice = n;
+
+        if (n.has_value())
+            updateBar.setNotice (*n);
+
+        showNoticeOrCompany();
+    }
+
+    // The notice, if any, in ANYMEANS's place; under an overlay, ANYMEANS as without a notice.
+    void showNoticeOrCompany()
+    {
+        const auto showNotice = notice.has_value() && overlay == nullptr;
+        updateBar.setVisible (showNotice);
+
+        if (companyShown == showNotice)
+        {
+            companyShown = ! showNotice;
+            chassisImage = {};   // ANYMEANS is printed on the chassis
+            repaint();
         }
     }
 
@@ -835,6 +876,9 @@ struct LufsMaxxEditor::Content final : public juce::Component,
     ui::IconKey viewKey { isCompact ? ember::Icon::expand : ember::Icon::collapse, isCompact ? "Full view" : "Compact view" };
     ui::IconKey aboutKey { ember::Icon::about, "About" };
     ui::ParamToggle bypass { state, params::id::bypass, ToggleKind::bypass, {}, keyText, keyTracking };
+    update::NoticeBar updateBar { isCompact };         // in ANYMEANS's place while a newer version is out
+    std::optional<update::Notice> notice;
+    bool companyShown = true;                           // ANYMEANS is printed (no notice shown)
 
     // Screens: the main screen in the full view; the loudness and multiband screens in the compact one.
     std::unique_ptr<ui::MainScreen> screen;
@@ -925,6 +969,9 @@ LufsMaxxEditor::LufsMaxxEditor (LufsMaxxProcessor& p)
     // While not activated, the key-entry screen covers everything (it wins over the demo overlay).
     licenceHook = activation::EditorHook::create (owner.licence.get(), *this);
 
+    // The update notice, a few seconds after opening, at most one request a day (update/UpdateUI.h).
+    updateHook = update::EditorHook::create (*this, owner);
+
     lastTick = juce::Time::getMillisecondCounterHiRes();
     startTimerHz (meterRateHz);
 }
@@ -940,6 +987,7 @@ LufsMaxxEditor::~LufsMaxxEditor()
     if (ownMenuOpen || (content != nullptr && content->menuOpen))
         juce::PopupMenu::dismissAllActiveMenus();
 
+    updateHook.reset();   // never waits: the processor keeps the update checker
     licenceHook.reset();
     demo.reset();
     retired.clear();
@@ -1021,6 +1069,28 @@ std::unique_ptr<LufsMaxxEditor::Content> LufsMaxxEditor::makeContent (View view)
 {
     auto c = std::make_unique<Content> (owner, view, [this] (View v) { requestView (v); });
     c->setBounds ({ 0, 0, baseSize (view).x, baseSize (view).y });
+
+    // The notice's keys. A copy of the notice is passed: a dismiss empties updateNotice while
+    // its handler runs. (Retired Contents keep these; the editor outlives them.)
+    c->updateBar.onDownload = [this]
+    {
+        if (updateNotice.has_value() && onUpdateDownload != nullptr)
+        {
+            const auto n = *updateNotice;
+            onUpdateDownload (n);
+        }
+    };
+
+    c->updateBar.onDismiss = [this]
+    {
+        if (updateNotice.has_value() && onUpdateDismiss != nullptr)
+        {
+            const auto n = *updateNotice;
+            onUpdateDismiss (n);
+        }
+    };
+
+    c->setUpdateNotice (updateNotice);
     return c;
 }
 
@@ -1172,6 +1242,12 @@ juce::Component* LufsMaxxEditor::getOverlay() const noexcept
 void LufsMaxxEditor::setAboutExtra (std::unique_ptr<juce::Component> component)
 {
     content->about.setExtra (std::move (component));
+}
+
+void LufsMaxxEditor::setUpdateNotice (std::optional<update::Notice> notice)
+{
+    updateNotice = std::move (notice);
+    content->setUpdateNotice (updateNotice);
 }
 
 void LufsMaxxEditor::paint (juce::Graphics& g)

@@ -72,7 +72,10 @@ target_compile_definitions(LufsMaxx
         # Store product ID that licences are issued for (a string literal).
         "LUFSMAXX_PRODUCT_ID=\"${LUFSMAXX_PRODUCT_ID}\""
         # 1: licence activation is compiled in (release builds). 0: left out (development builds).
-        LUFSMAXX_ACTIVATION=$<BOOL:${LUFSMAXX_ACTIVATION}>)
+        LUFSMAXX_ACTIVATION=$<BOOL:${LUFSMAXX_ACTIVATION}>
+        # Update check (update/UpdateUI.cpp): 1 on, 0 left out; and the store it asks.
+        LUFSMAXX_UPDATE_CHECK=$<BOOL:${LUFSMAXX_UPDATE_CHECK}>
+        "LUFSMAXX_UPDATE_URL=\"${LUFSMAXX_UPDATE_URL}\"")
 
 target_link_libraries(LufsMaxx
     PRIVATE
@@ -90,6 +93,10 @@ target_link_libraries(LufsMaxx
 
 if(NOT LUFSMAXX_ACTIVATION)
     message(WARNING "LUFSMAXX_ACTIVATION is OFF: this plug-in has no licence check. Never ship this build.")
+endif()
+
+if(LUFSMAXX_UPDATE_CHECK AND NOT LUFSMAXX_UPDATE_URL MATCHES "^https://")
+    message(WARNING "LUFSMAXX_UPDATE_URL is ${LUFSMAXX_UPDATE_URL}: a test build. Never ship it.")
 endif()
 
 # GCC runs link-time optimisation on one core unless told otherwise (and says so at every link).
@@ -121,6 +128,28 @@ if(LUFSMAXX_BUILD_TESTS)
             juce::juce_recommended_warning_flags)
     add_test(NAME lufsmaxx_activation_test COMMAND lufsmaxx_activation_test)
 
+    # Update check test (console app; a fake store, temporary settings files: no network).
+    juce_add_console_app(lufsmaxx_update_test PRODUCT_NAME "LufsMaxx Update Test")
+    target_sources(lufsmaxx_update_test PRIVATE
+        tests/UpdateTest.cpp
+        src/update/UpdateRules.cpp
+        src/update/UpdateSettings.cpp
+        src/update/UpdateChecker.cpp)
+    target_include_directories(lufsmaxx_update_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_definitions(lufsmaxx_update_test PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_link_libraries(lufsmaxx_update_test
+        PRIVATE
+            juce::juce_core
+            juce::juce_events
+            juce::juce_data_structures
+        PUBLIC
+            juce::juce_recommended_config_flags
+            juce::juce_recommended_warning_flags)
+    add_test(NAME lufsmaxx_update_test COMMAND lufsmaxx_update_test)
+
     # Plug-in test: parameters, presets, descriptions, state and the meter bridge, run against the
     # real processor. It links the plug-in's shared code (the LufsMaxx static library, which holds
     # the JUCE modules too) and compiles with that target's include paths and definitions, so the
@@ -138,4 +167,6 @@ if(LUFSMAXX_BUILD_TESTS)
     # build without activation has none, so no key-entry screen covers the editor.
     target_link_libraries(lufsmaxx_plugin_test PRIVATE LufsMaxx lufsmaxx_licence)
     add_test(NAME lufsmaxx_plugin_test COMMAND lufsmaxx_plugin_test)
+    # The test program turns real update checks off itself; this is a second guard.
+    set_tests_properties(lufsmaxx_plugin_test PROPERTIES ENVIRONMENT "LUFSMAXX_NO_UPDATE_CHECK=1")
 endif()

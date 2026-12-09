@@ -568,6 +568,33 @@ void IconKey::paintButton (juce::Graphics& g, bool isHighlighted, bool isDown)
 }
 
 //==============================================================================
+TextKey::TextKey (const juce::String& name, float textSizeIn, float tracking)
+    : KeyButton (name), textSize (textSizeIn), font (ember::label (textSizeIn, Weight::semibold, tracking))
+{
+    setButtonText (name);
+    setTitle (name);
+}
+
+void TextKey::paintButton (juce::Graphics& g, bool isHighlighted, bool isDown)
+{
+    const auto area = keyArea();
+    const auto state = keyState (isHighlighted, isDown);
+
+    ember::key (g, area, state, juce::jmin (6.0f, area.getHeight() * 0.3f));
+
+    const auto caption = getButtonText().toUpperCase();
+    const auto width = visibleWidth (font, caption);
+    const auto available = area.getWidth() - 8.0f;
+    auto fittedFont = font;
+
+    if (width > available && width > 0.0f)
+        fittedFont.setHorizontalScale (juce::jmax (0.8f, available / width));
+
+    g.setColour (ember::keyTextColour (state).withMultipliedAlpha (isEnabled() ? 1.0f : 0.4f));
+    ember::text (g, fittedFont, caption, area.getCentreX(), capsBaseline (area, textSize), Align::centre);
+}
+
+//==============================================================================
 FlatButton::FlatButton (const juce::String& buttonText, const juce::String& statusText)
     : juce::Button (buttonText), font (ember::label (9.0f, Weight::semibold, 0.12f))
 {

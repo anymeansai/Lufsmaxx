@@ -20,6 +20,9 @@ option(LUFSMAXX_BUILD_TESTS  "Build the DSP test-suite and tools" ON)
 set(LUFSMAXX_JUCE_PATH "" CACHE PATH "Use a local JUCE checkout instead of downloading it")
 set(LUFSMAXX_PRODUCT_ID "prod_VjZgSzuV1MR3rN" CACHE STRING "AnyMeans Store product ID that LufsMaxx licences are issued for")
 option(LUFSMAXX_ACTIVATION "Compile the licence activation into the plug-in (release builds: ON)" ON)
+option(LUFSMAXX_UPDATE_CHECK "Ask the AnyMeans store once a day whether a newer version is out (release builds: ON)" ON)
+set(LUFSMAXX_UPDATE_URL "https://anymeans-store.selfiat-marketing.workers.dev" CACHE STRING
+    "Store the update check asks (<url>/api/version?product=<id>). http:// works only for 127.0.0.1 or localhost (a local test server)")
 
 add_subdirectory(third_party)
 add_subdirectory(dsp)

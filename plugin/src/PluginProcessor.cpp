@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "activation/ActivationUI.h"
+#include "update/UpdateUI.h"
 
 #include <cmath>
 

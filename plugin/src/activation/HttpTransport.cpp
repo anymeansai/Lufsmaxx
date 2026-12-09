@@ -57,6 +57,53 @@ namespace
             return response;
         }
 
+        // Kept apart from post() on purpose: the licence path stays exactly as it was.
+        HttpResponse get (const juce::String& url, int timeoutMs) override
+        {
+            juce::WebInputStream stream (juce::URL (url), false);
+            stream.withExtraHeaders ("Accept: application/json\r\nUser-Agent: LufsMaxx")
+                  .withConnectionTimeout (timeoutMs)
+                  .withNumRedirectsToFollow (0);
+
+            {
+                const std::scoped_lock lock (mutex);
+
+                if (cancelled)
+                    return {};
+
+                active = &stream;
+            }
+
+            const juce::ScopeGuard forget { [this]
+            {
+                const std::scoped_lock lock (mutex);
+                active = nullptr;
+            } };
+
+            HttpResponse response;
+
+            if (! stream.connect (nullptr))
+                return response;
+
+            const auto status = stream.getStatusCode();
+
+            if (status <= 0)
+                return response;
+
+            juce::MemoryBlock body;
+            stream.readIntoMemoryBlock (body, (std::ptrdiff_t) maxBodyBytes);
+
+            const std::scoped_lock lock (mutex);
+
+            if (cancelled)
+                return response;
+
+            response.reached = true;
+            response.status = status;
+            response.body = body.toString();
+            return response;
+        }
+
         void cancel() override
         {
             const std::scoped_lock lock (mutex);

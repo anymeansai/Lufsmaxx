@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -7,9 +8,11 @@
 #include "PluginProcessor.h"
 #include "ui/Controls.h"
 #include "ui/Style.h"
+#include "update/UpdateRules.h"
 
 namespace ui { class DemoFeeder; }
 namespace activation { class EditorHook; }
+namespace update { class EditorHook; }
 
 /** The LufsMaxx editor, in the Ember look (ui/Ember.h).
 
@@ -30,14 +33,17 @@ namespace activation { class EditorHook; }
     then it takes the largest zoom that fits (fitZoom), and the zoom the user chose comes back with
     the next switch. In the Standalone app a switch also moves the window back inside the screen.
 
-    Hooks for other parts of the plug-in (the licence screens):
+    Hooks for other parts of the plug-in (the licence screens, the update check):
     - setOverlay(): a component over the whole editor that blocks everything underneath. While an
       overlay is up the editor shows the full view (fitted to the screen if needed), so an overlay
       is always laid out at baseWidth x baseHeight (1120 x 720).
     - setAboutExtra(): content under the product details in the About panel.
-    Both receive components laid out in base-size units; ui::Style (ui/Style.h) has the colours,
-    fonts and radii to match the rest of the editor, and a tooltip set on a component shows as
-    hover help like everywhere else.
+    - setUpdateNotice(): the notice that a newer LufsMaxx is out (update/UpdateUI.h). It sits in
+      the header of both views where the company name is printed (which is left out while it
+      shows), covers no control, and is hidden while an overlay is up.
+    setOverlay() and setAboutExtra() receive components laid out in base-size units; ui::Style
+    (ui/Style.h) has the colours, fonts and radii to match the rest of the editor, and a tooltip
+    set on a component shows as hover help like everywhere else.
 */
 class LufsMaxxEditor final : public juce::AudioProcessorEditor,
                              private juce::Timer
@@ -64,6 +70,16 @@ public:
     /** Content for the About panel, in the area under the product name, version and company
         (392 x 96 base units, in both views). Replaces any previous content; nullptr clears it. */
     void setAboutExtra (std::unique_ptr<juce::Component> component);
+
+    /** Shows `notice` in the header of both views, or removes it (nothing). Kept across view
+        switches. Message thread only. */
+    void setUpdateNotice (std::optional<update::Notice> notice);
+    const std::optional<update::Notice>& getUpdateNotice() const noexcept   { return updateNotice; }
+
+    /** Called on the message thread when the user clicks the notice's Download or x, with a copy
+        of the notice (the handler may remove the editor's own). Set by update::EditorHook; nothing
+        happens while unset. */
+    std::function<void (const update::Notice&)> onUpdateDownload, onUpdateDismiss;
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -131,6 +147,8 @@ private:
     std::vector<std::unique_ptr<Content>> retired;   // replaced Contents, deleted on the next timer tick
     std::unique_ptr<ui::DemoFeeder> demo;    // Standalone "--demo" only
     std::unique_ptr<activation::EditorHook> licenceHook;   // key entry and About section; nullptr without activation
+    std::optional<update::Notice> updateNotice;            // shown in the header of either view
+    std::unique_ptr<update::EditorHook> updateHook;        // nullptr when update checks are off
 
     View shownView = View::full;
     EditorLayout seen;                               // the processor's layout as last followed or stored

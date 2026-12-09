@@ -13,6 +13,7 @@
 #include "presets/PresetManager.h"
 
 namespace activation { class LicenceManager; }
+namespace update { struct CheckerHold; }
 
 /** The LufsMaxx audio processor: parameters, state, and the audio callback around the engine.
 
@@ -27,6 +28,7 @@ namespace activation { class LicenceManager; }
     - `licence`: the licence activation, or nullptr in builds without it.
     - getEditorLayout() / setEditorLayout(): the editor's view (full or compact) and size, saved
       with the session.
+    - `updateChecker`: keeps the update check alive while the plug-in is loaded.
 */
 class LufsMaxxProcessor final : public juce::AudioProcessor
 {
@@ -110,6 +112,12 @@ public:
     /** Licence activation (activation/LicenceManager.h); it keeps processingEnabled in step.
         nullptr in builds without activation (CMake option LUFSMAXX_ACTIVATION=OFF). */
     std::unique_ptr<activation::LicenceManager> licence;
+
+    /** Keeps the shared update checker (update/UpdateUI.h) from this processor's first editor
+        until the processor goes, so closing an editor never waits for a running check; only
+        unloading the plug-in does. Set by update::EditorHook; nullptr until an editor with update
+        checks has opened. Message thread. */
+    std::unique_ptr<update::CheckerHold> updateChecker;
 
     /** Which layout the editor shows. Saved with the session; sessions from before it existed open
         in the full view. */
