@@ -1,5 +1,5 @@
 // Tests for activation::LicenceManager: a fake store (its own HTTP transport and its own Ed25519
-// key pair) and a temporary settings file. Nothing here touches the network.
+// key pair) and a temporary activation file. Nothing here touches the network.
 
 #include <array>
 #include <iostream>
@@ -166,7 +166,7 @@ struct Fixture
         return make (unused);
     }
 
-    /** Writes a settings file by hand, in the manager's format. */
+    /** Writes an activation file by hand, in the manager's format. */
     void write (const juce::String& key, const juce::String& licence, const juce::String& signature) const
     {
         file.getParentDirectory().createDirectory();

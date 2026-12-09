@@ -873,12 +873,17 @@ void icon (juce::Graphics& g, Icon which, juce::Rectangle<float> area, float str
         case Icon::next:     data = "M9.5 5.5 L16 12 L9.5 18.5"; break;
         case Icon::down:     data = "M6 9.5 L12 15.5 L18 9.5"; break;
         case Icon::save:     data = "M12 4 L12 14 M7.5 10 L12 14.5 L16.5 10 M5 17.5 L5 20 L19 20 L19 17.5"; break;
-        case Icon::about:    data = "M12 11 L12 17.5 M12 7 L12 7.4"; break;
+        case Icon::settings: data = "M9.74 6.12 L10.07 3.62 L13.93 3.62 L14.26 6.12 A6.3 6.3 0 0 1 15.96 7.10 L18.29 6.13 L20.22 9.49 "
+                                    "L18.22 11.01 A6.3 6.3 0 0 1 18.22 12.99 L20.22 14.51 L18.29 17.87 L15.96 16.90 A6.3 6.3 0 0 1 14.26 17.88 "
+                                    "L13.93 20.38 L10.07 20.38 L9.74 17.88 A6.3 6.3 0 0 1 8.04 16.90 L5.71 17.87 L3.78 14.51 L5.78 12.99 "
+                                    "A6.3 6.3 0 0 1 5.78 11.01 L3.78 9.49 L5.71 6.13 L8.04 7.10 A6.3 6.3 0 0 1 9.74 6.12 Z "
+                                    "M14.5 12 A2.5 2.5 0 1 0 9.5 12 A2.5 2.5 0 1 0 14.5 12"; break;   // a gear: six teeth round a hole
         case Icon::power:    data = "M12 3.5 L12 11.5 M6.6 7 A7.6 7.6 0 1 0 17.4 7"; break;
         case Icon::reset:    data = "M5.5 12 A6.5 6.5 0 1 0 7.5 7.3 M5 4.5 L5 8.3 L8.8 8.3"; break;
         case Icon::expand:   data = "M13.5 5 L19 5 L19 10.5 M19 5 L13 11 M10.5 19 L5 19 L5 13.5 M5 19 L11 13"; break;
         case Icon::collapse: data = "M20 4 L14 10 M14 4.5 L14 10 L19.5 10 M4 20 L10 14 M10 19.5 L10 14 L4.5 14"; break;
         case Icon::close:    data = "M6.5 6.5 L17.5 17.5 M17.5 6.5 L6.5 17.5"; break;
+        case Icon::download: data = "M12 4.5 L12 18.5 M6.5 13 L12 18.5 L17.5 13"; break;   // no tray: unlike save
     }
 
     const auto scale = area.getWidth() / 24.0f;

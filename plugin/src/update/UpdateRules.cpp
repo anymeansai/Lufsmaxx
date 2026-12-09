@@ -5,10 +5,6 @@ namespace update
 
 namespace
 {
-    const juce::String ellipsis (juce::CharPointer_UTF8 ("\xe2\x80\xa6"));
-
-    bool isDigit (juce::juce_wchar c) noexcept    { return c >= '0' && c <= '9'; }
-
     bool isAsciiLetterOrDigit (juce::juce_wchar c) noexcept
     {
         return isDigit (c) || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
@@ -36,7 +32,7 @@ namespace
 
     /** Unicode's format characters (general category Cf, Unicode 15): invisible, and some of
         them reorder or hide the text round them. */
-    bool isRemoved (juce::juce_wchar c) noexcept
+    bool isFormatCharacter (juce::juce_wchar c) noexcept
     {
         struct Range { juce::juce_wchar first, last; };
 
@@ -211,7 +207,7 @@ juce::String cleanMessage (const juce::var& value)
 
     for (auto c : value.toString())
     {
-        if (isRemoved (c))
+        if (isFormatCharacter (c))
             continue;
 
         if (isLineBreakOrControl (c) || juce::CharacterFunctions::isWhitespace (c))
@@ -231,16 +227,16 @@ juce::String cleanMessage (const juce::var& value)
 
     if (text.length() > maxMessageLength)
     {
-        // Cut before the word that does not fit whole (a hard cut when the last space is far back).
-        // A cut after a whole sentence needs no ellipsis.
+        // Cut before the word that does not fit whole (a hard cut when the last space is far back),
+        // then an ellipsis, also after a whole sentence: the hover help shows that text is missing.
         auto cut = text.substring (0, maxMessageLength - 1);
         const auto space = cut.lastIndexOfChar (' ');
 
         if (text[maxMessageLength - 1] != ' ' && space >= maxMessageLength * 2 / 3)
             cut = cut.substring (0, space);
 
-        cut = cut.trimEnd();
-        text = cut.endsWithChar ('.') || cut.endsWithChar ('!') || cut.endsWithChar ('?') ? cut : cut + ellipsis;
+        const auto trimmed = cut.trimCharactersAtEnd (" ,;:.-");
+        text = (trimmed.isNotEmpty() ? trimmed : cut.trimEnd()) + ellipsis;
     }
 
     return text;
@@ -259,51 +255,60 @@ Platform thisPlatform() noexcept
 
 juce::String downloadUrlFor (const Reply& reply, Platform platform)
 {
-    if (platform == Platform::mac && reply.downloadUrlMac.isNotEmpty())
-        return reply.downloadUrlMac;
+    // Each platform its own installer, never another page in its place (no notesUrl).
+    return platform == Platform::windows ? reply.downloadUrl : reply.downloadUrlMac;   // mac and other (Linux, dev only)
+}
 
-    if (platform == Platform::windows && reply.downloadUrl.isNotEmpty())
-        return reply.downloadUrl;
+bool isDismissed (const juce::String& version, const juce::StringArray& dismissed)
+{
+    for (const auto& d : dismissed)
+        if (compareVersions (version, d).value_or (1) == 0)
+            return true;
 
-    return reply.notesUrl;
+    return false;
 }
 
 std::optional<Notice> noticeFor (const Reply& reply, const juce::String& currentVersion,
-                                 const juce::String& dismissedVersion, Platform platform,
+                                 const juce::StringArray& dismissedVersions, Platform platform,
                                  const juce::String& productName)
 {
     const auto latest = normaliseVersion (reply.latestVersion);
 
-    if (latest.isEmpty() || latest.length() > maxVersionLength || compareVersions (latest, currentVersion).value_or (0) <= 0)
+    if (latest.isEmpty() || compareVersions (latest, currentVersion).value_or (0) <= 0)
         return std::nullopt;
 
-    if (compareVersions (latest, dismissedVersion).value_or (1) == 0)
-        return std::nullopt;
-
-    const auto url = downloadUrlFor (reply, platform);
-
-    if (url.isEmpty())
+    if (isDismissed (latest, dismissedVersions))
         return std::nullopt;
 
     Notice notice;
     notice.version = latest;
-    notice.url = url;
+    notice.url = downloadUrlFor (reply, platform);   // may be empty: no Download key
     notice.fromServer = reply.message.isNotEmpty();
-    notice.text = notice.fromServer ? reply.message : productName + " " + latest + " is available";
+    notice.text = notice.fromServer ? reply.message : builtText (productName, latest);
     return notice;
 }
 
-juce::StringArray displayForms (const Notice& notice, const juce::String& productName)
+juce::String builtText (const juce::String& productName, const juce::String& version)
 {
-    juce::StringArray forms;
+    return productName + " " + version + " is available";
+}
 
-    if (notice.fromServer)
-        forms.add (notice.text);
+juce::String cutAtWord (const juce::String& text, const std::function<bool (const juce::String&)>& fits)
+{
+    // From the last word end back to the first: the first start that fits is the longest. A line
+    // that ends on a one-letter word ("adds a…") reads as broken: the word before is tried instead.
+    for (auto end = text.lastIndexOfChar (' '); end > 0; end = text.substring (0, end).lastIndexOfChar (' '))
+    {
+        const auto start = text.substring (0, end).trimCharactersAtEnd (" ,;:.-");
+        const auto lastWord = start.fromLastOccurrenceOf (" ", false, false);
+        const auto endsOnOneLetter = start.containsChar (' ') && lastWord.length() == 1
+                                     && juce::CharacterFunctions::isLetter (lastWord[0]);
 
-    forms.add (productName + " " + notice.version + " is available");
-    forms.add (notice.version + " is available");
-    forms.add (notice.version + " available");
-    return forms;
+        if (start.isNotEmpty() && ! endsOnOneLetter && fits (start + ellipsis))
+            return start + ellipsis;
+    }
+
+    return {};
 }
 
 bool isDue (juce::int64 lastCheckMs, juce::int64 nowMs) noexcept

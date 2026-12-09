@@ -1,6 +1,6 @@
-# Ember: the AnyMeans plug-in look
+# Ember: the AnyMeans Audio plug-in look
 
-Ember is the look shared by the AnyMeans plug-ins. LufsMaxx is the first plug-in built with it.
+Ember is the look shared by the AnyMeans Audio plug-ins. LufsMaxx is the first plug-in built with it.
 
 ## The look in five rules
 
@@ -18,7 +18,7 @@ Ember is the look shared by the AnyMeans plug-ins. LufsMaxx is the first plug-in
 | File | What it holds |
 | --- | --- |
 | `plugin/src/ui/Ember.h/.cpp` | The theme itself: palette, fonts, chassis, keys, knobs, LED rings, faders, glass. Nothing in it knows about LufsMaxx. |
-| `plugin/src/ui/Style.h/.cpp` | The colours and fonts dialogs use (licence screens, About), mapped onto Ember. Also tells Ember where the font files are. |
+| `plugin/src/ui/Style.h/.cpp` | The colours and fonts dialogs use (licence screens, About and settings), mapped onto Ember. Also tells Ember where the font files are. |
 | `plugin/src/ui/Controls.h/.cpp` | Controls attached to parameters: knobs, the fader, keys, selectors, the preset display, menus, tooltips. |
 | `plugin/src/ui/Meters.h/.cpp` | The screens: `MainScreen` (full view: loudness, history, multiband), `LoudnessScreen` and `BandMeters` (compact view), and `MeterStrip` (GR, in, out), which has a full and a compact layout. |
 | `plugin/src/PluginEditor.cpp` | The layout of both views: full 1120 × 720 and compact 780 × 256 base units, each scaled as a whole from 75 % to 200 %. The view key in the header switches; the view is saved with the session. While an overlay (the licence screen) is up, the full view is shown. |
@@ -29,7 +29,7 @@ To use Ember in another plug-in: copy `Ember.h`, `Ember.cpp` and the six font fi
 ## What is built, what is not
 
 Built: the full view, the compact view, tooltips, the preset menu, the save / rename / delete
-dialogs, About, the licence screens, the update notice.
+dialogs, About and settings, the licence screens, the update notice.
 
 Dropped by the owner: the expanded multiband view that `UI-LAYOUT.md` describes.
 `UI-SPEC.md` and `UI-LAYOUT.md` describe the earlier layout; where they differ from the code in
@@ -50,7 +50,8 @@ either view, the code is the current design.
   saved with it. A state without a size of that view's shape (an older session, or one saved
   before the editor was first opened) keeps the zoom in use, fitted to the screen. A restore that
   changes the view waits while a prompt (save, rename, delete) is open, so the prompt is not
-  dropped unanswered; it closes the About panel, the preset menu and a value being typed.
+  dropped unanswered; it closes the About and settings panel, the preset menu and a value being
+  typed.
 - The Output fader's cap follows the pointer: a drag over the fader's length sweeps its range,
   in both views.
 - The keys with a lamp (Delta, DC Filter, Gain Match, True Peak) have it in both views. In the
@@ -59,14 +60,93 @@ either view, the code is the current design.
 - The full view's Peak Labels key is not saved; it keeps its setting across view switches while
   the editor is open.
 - A notice that a newer version is out sits in the header of both views where the company name
-  is printed (full: 140, 0, 258 × 40; compact: 98, 0, 178 × 32), and the company name is left out
-  while it shows: a lit lamp, one line of text in the key captions' tone, Download and ×. Download
-  and × stand 4 apart, as the preset keys do, and 14 (compact: 12) from the preset keys, so the
-  two groups read apart. Its text area is 127 units wide in the full view (9 pt: about 26
-  characters) and 69 in the compact one (7.75 pt: about 15). The full view prints the store's
-  message when there is one, cut with "…" if it is longer; the compact view prints it only if it
-  fits whole, else "0.10.2 is available". It covers no control and is hidden while an overlay is
-  up.
+  is printed, and the company name is left out while it shows. It covers no control and is
+  hidden while an overlay is up. See "Update notice" below.
+
+## Update notice
+
+The notice is one line in the header: a lit lamp, the text, Download, and a flat × (no key
+body). All values are editor units.
+
+| | Full view | Compact view |
+| --- | --- | --- |
+| Bar bounds | 140, 0, 248 × 40 (right edge 388) | 98, 0, 176 × 32 (right edge 274) |
+| Lamp centre | 12, 20 | 10, 16 |
+| Text x, y, height | 21, 8, 24 (9 right of the lamp's centre) | 18, 6, 20 (8 right of the lamp's centre) |
+| Word font | Space Grotesk medium 9 pt | Space Grotesk medium 8.25 pt |
+| Version font | DM Mono 8.5 pt | DM Mono 8 pt |
+| Download | text key "DOWNLOAD" (8.5 pt), 66 × 24 | icon key (a long down arrow), 20 × 20 |
+| × box | 20 × 24, glyph 18 | 14 × 20, glyph 14 |
+| Gaps: text to Download, Download to ×, text to × (no Download) | 8, 4, 6 | 5, 2, 5 |
+| Most text width: with Download, without | 129, 201 | 117, 139 |
+
+- Packing: the keys follow the text. The text box is exactly as wide as the text on show, then
+  the gap, then Download, then ×. With the widest text, the × ends at the bar's right edge; its
+  ink is about 22 (compact: 12) from the "<" preset key. Clicks right of the × go through to the
+  header.
+- The text starts far enough right of the lamp that the lamp's glow never touches the first
+  letter, in both views and at 75 %.
+- Download shows only when the store gives a download link for this computer's system. Linux,
+  a development platform only, follows the Mac link. Without a link there is no Download key;
+  the × follows the text.
+- The text is the store's message when it sends one, in both views. A message that does not fit
+  is cut at the end of a word and "…" is added; the line never ends on a one-letter word such as
+  "a". If not even the first word fits, the built sentence is shown instead.
+- Without a message the text is "LufsMaxx 0.10.2 is available". This sentence is never cut: if it
+  is too wide, it is squeezed sideways, to no less than 0.85 of its width (the height stays). A
+  version of 10 characters or fewer always fits so. A longer one (no real LufsMaxx version is)
+  still gives a notice: the line drops "LufsMaxx" ("10.10.10.10 is available"), and a version too
+  long even for that is clipped at the text box.
+- All notice text is 8 pt or more. The hover help holds the whole text: the built sentence, or
+  the store's message up to 300 characters (a longer one is cut there, with "…"). × hides the
+  notice for that version only.
+
+### Update notice: for the store
+
+- With Download there is room for about 25 characters in both views. Without it, about 40 in the
+  full view and 30 in the compact view. Starting with "LufsMaxx " uses 9 of those 25.
+- A longer message is cut at the end of a word, with "…". Put the news first and keep it short,
+  for example "0.10.2 adds a fifth mode" (24 characters).
+- The hover help shows up to 300 characters of the message.
+- The version number is printed in DM Mono when it stands whole in the message.
+
+## About and settings
+
+The gear key in the header (named and hover help "About and settings") opens **About and
+settings**. The card's top margin holds its name, **ABOUT AND SETTINGS**, small and dim above the
+logo, so users who look for Settings find it. When the plug-in has the update check, the panel has
+a one-line **SETTINGS** row with the switch **Check for updates** (on by default). Without the
+update check the row is not there and the heading reads **ABOUT**.
+
+| | Full view (tall card) | Compact view (wide card) |
+| --- | --- | --- |
+| Card | 440 × 356 with the row (336 without), centred | 616 × 224, centred |
+| Heading "ABOUT AND SETTINGS" | card x 24, y 5, 14 high, 9 pt caption, dim | same |
+| SETTINGS row (inside the 24 padding) | 0, 144, 392 × 26 | 176, 0, 312 × 26, left of Close |
+| Caption | "SETTINGS" at the row's left, 10 pt, dim (as "LICENCE") | same |
+| Switch component | row x 72, 158 × 26 | same |
+| Licence section | inner 0, 184, 392 × 96 (164 without the row) | inner 176, 34, 392 × 96 |
+
+- The switch component is the label, then the track. The label starts 4 units in, so the focus
+  ring (shown for keyboard focus only, not after a click) clears its first letter. The track is
+  26 × 14 and sits 9 after the label. The component reaches 6 past the track, so the ON glow
+  stays inside. Its accessible role is a toggle button.
+- When the panel opens, the keyboard focus is on Close, and Tab moves only among the panel's
+  keys (Close, the switch, Deactivate): never to the header behind the dimmed editor. The key
+  with the focus shows a 1-unit ember ring (Close and Deactivate round the key, the switch round
+  its name and track). Close shows it as the panel opens, so a keyboard user sees where Return
+  goes. After that only Tab moves it: a click on a key does not take the focus.
+- The panel reads the switch from the user settings file as it opens, also in the first seconds
+  after the window opened (before the first check), so it never shows a stale state.
+- Off means no request is sent at all, and the notice goes from every open LufsMaxx window in the
+  same DAW at once. Other DAWs follow when one of their LufsMaxx windows or About and settings
+  panels opens. The choice is kept in the user settings file
+  (`<app data>/Anymeans/LufsMaxx/Settings.xml`, key `updateCheck`).
+- No check is made while an overlay (the licence key screen) is up, so nothing is sent before
+  the user can reach the switch.
+- On Linux (a development platform only) closing the plug-in can wait up to about a second for a
+  running check, and a hung DNS lookup can hold the message thread while the check is cancelled.
+  macOS and Windows do not have this.
 
 ## Naming
 
@@ -76,15 +156,15 @@ The limiter's speed knob is labelled **Response** (Fast … Slow). Its parameter
 ## Try it
 
 ```
-cmake -B build -G Ninja -DLUFSMAXX_ACTIVATION=OFF
+cmake -B build -G Ninja -DLUFSMAXX_ACTIVATION=OFF -DLUFSMAXX_UPDATE_CHECK=OFF
 cmake --build build --target LufsMaxx_Standalone
-build/plugin/LufsMaxx_artefacts/Standalone/LufsMaxx --demo --demo-preset=5
+LUFSMAXX_NO_UPDATE_CHECK=1 build/plugin/LufsMaxx_artefacts/Release/Standalone/LufsMaxx --demo --demo-preset=5
 ```
 
 `--demo` feeds test audio so the meters move. `--demo-preset=N` starts on factory preset N.
 `--demo-view=compact` opens in the compact view.
 
-A default build asks the real store about 3 s after its window opens. Set
-`LUFSMAXX_NO_UPDATE_CHECK=1` when you run it for anything else (the notice then never shows). To
-see the notice, build with `-DLUFSMAXX_UPDATE_URL=http://127.0.0.1:8765` and serve
-`/api/version` from a local test server.
+A build with the update check asks the real store about 3 s after its window opens. Build with
+`-DLUFSMAXX_UPDATE_CHECK=OFF`, or set `LUFSMAXX_NO_UPDATE_CHECK=1` when you run it (the notice then
+never shows). To see the notice, build with `-DLUFSMAXX_STORE_URL=http://127.0.0.1:8765` and serve
+`/api/version` from a local test server. Never ship that build.

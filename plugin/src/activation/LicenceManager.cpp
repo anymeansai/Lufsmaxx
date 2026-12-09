@@ -30,7 +30,7 @@ namespace
         constexpr const char* signature       = "signature";
     }
 
-    /** What the settings file holds. Any field may be empty. */
+    /** What the activation file holds. Any field may be empty. */
     struct Stored
     {
         juce::String key, activationToken, licence, signature;
@@ -95,10 +95,10 @@ namespace
 }
 
 //==============================================================================
-/** Settings files are shared by every instance in the process (and other processes). */
+/** Activation files are shared by every instance in the process (and other processes). */
 struct LicenceManager::Registry
 {
-    std::mutex fileMutex;                        // any thread: held while a settings file is read or written
+    std::mutex fileMutex;                        // any thread: held while an activation file is read or written
     std::vector<LicenceManager*> managers;       // message thread only
 
     static Registry& get()
@@ -237,7 +237,7 @@ juce::File LicenceManager::defaultSettingsFile()
     folder = folder.getChildFile ("Application Support");
    #endif
 
-    // Same folder as the other AnyMeans plug-ins: <app data>/Anymeans/LufsMaxx.activation.
+    // Same folder as the other AnyMeans Audio plug-ins: <app data>/Anymeans/LufsMaxx.activation.
     const auto file = folder.getChildFile ("Anymeans").getChildFile ("LufsMaxx.activation");
 
     // Versions up to 0.4.0 kept the activation in "AnyMeans Audio/LufsMaxx/activation.xml".

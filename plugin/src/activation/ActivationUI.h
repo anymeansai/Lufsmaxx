@@ -11,16 +11,19 @@
 class LufsMaxxEditor;
 
 /** The plug-in side of licence activation: the store's constants, the key-entry screen, the
-    licence section of the About panel, and the glue that shows and hides them. */
+    licence section of the About and settings panel, and the glue that shows and hides them. */
 namespace activation
 {
 
 /** The store's address and the page behind "Buy a licence". */
-inline constexpr const char* storeUrl = "https://anymeans-store.selfiat-marketing.workers.dev";
+#ifndef LUFSMAXX_STORE_URL
+ #error "LUFSMAXX_STORE_URL comes from CMake (top-level CMakeLists.txt)"
+#endif
+inline constexpr const char* storeUrl = LUFSMAXX_STORE_URL;   // the one store address (activation and update check)
 inline constexpr const char* buyUrl = "https://anymeansaudio.com";
 
 /** The plug-in's LicenceManager: the store, LufsMaxx's product ID (LUFSMAXX_PRODUCT_ID), the
-    store's public key and the default settings file. Keeps `processingEnabled` equal to
+    store's public key and the default activation file. Keeps `processingEnabled` equal to
     isActivated(). */
 std::unique_ptr<LicenceManager> createPluginLicence (std::atomic<bool>& processingEnabled);
 
@@ -61,7 +64,7 @@ private:
     juce::TextEditor keyField;
     juce::Label status;
     AccentButton activateButton { "Activate" };
-    ui::FlatButton buyButton { "Buy a licence", "Buy a licence\tOpens the AnyMeans store in your browser" };
+    ui::FlatButton buyButton { "Buy a licence", "Buy a licence\tOpens the AnyMeans Audio store in your browser" };
     juce::Font nameFont, bodyFont, captionFont, smallFont;
     bool formatting = false;
 
@@ -69,8 +72,8 @@ private:
 };
 
 //==============================================================================
-/** The licence part of the About panel: state, the key with only its last five characters shown,
-    and Deactivate (which asks for a second click to confirm). */
+/** The licence part of the About and settings panel: state, the key with only its last five
+    characters shown, and Deactivate (which asks for a second click to confirm). */
 class LicenceSection final : public juce::Component,
                              private LicenceManager::Listener,
                              private juce::Timer

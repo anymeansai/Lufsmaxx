@@ -20,7 +20,7 @@ namespace activation
     the stored key and this computer. activate() and deactivate() talk to the store on a
     background thread and report back on the message thread.
 
-    The settings file holds key, activationToken, licence and signature. It is written atomically
+    The activation file holds key, activationToken, licence and signature. It is written atomically
     and shared by every instance: when one instance activates or deactivates, the others in the
     same process follow at once; instances in other processes see it when their editor next
     opens (reload()).
@@ -80,7 +80,7 @@ public:
         the activation is kept. Returns false while another request runs or when not activated. */
     bool deactivate (Callback);
 
-    /** Reads and verifies the settings file again (another process may have changed it). */
+    /** Reads and verifies the activation file again (another process may have changed it). */
     void reload();
 
     /** Keeps `flag` equal to isActivated() from now on (the processor's processingEnabled). */

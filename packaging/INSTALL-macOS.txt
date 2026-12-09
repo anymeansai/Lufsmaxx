@@ -7,10 +7,13 @@ Manual install:
 1. Quit your DAW.
 2. Copy LufsMaxx.vst3 to:  ~/Library/Audio/Plug-Ins/VST3/
    (or /Library/Audio/Plug-Ins/VST3/ for all users)
-3. Start your DAW and rescan plug-ins. LufsMaxx is under AnyMeans.
+3. Start your DAW and rescan plug-ins. LufsMaxx is under AnyMeans Audio.
 4. Enter your licence key (XXXXX-XXXXX-XXXXX-XXXXX) when asked.
 
 If the DAW refuses to load a manually copied plug-in, clear the download flag once in Terminal:
    xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/LufsMaxx.vst3
+
+By installing or using LufsMaxx, you agree to the licence agreement in EULA.html.
+Privacy policy: PRIVACY.html. Third-party notices: THIRD-PARTY-NOTICES.txt.
 
 Questions: support@anymeansaudio.com

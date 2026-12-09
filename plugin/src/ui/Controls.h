@@ -170,9 +170,9 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (IconKey)
 };
 
-/** A raised key with a name, not attached to a parameter (the update notice's Download). Place
-    it with setKeyBounds(). `textSize` and `tracking` as ParamToggle (the compact view prints
-    smaller keys). Not a toggle: set onClick. */
+/** A raised key with a name, not attached to a parameter (the update notice's Download in the
+    full view). Place it with setKeyBounds(). `textSize` and `tracking` as ParamToggle (the
+    compact view prints smaller keys). Not a toggle: set onClick. */
 class TextKey final : public KeyButton
 {
 public:
@@ -189,7 +189,8 @@ private:
 
 /** A key with text, for dialogs (Close, Save, Cancel). `statusText` is "name<TAB>what it does";
     the part after the tab becomes the tooltip and the accessible description. Unlike the keys
-    above it is placed with plain setBounds() and fills its bounds. */
+    above it is placed with plain setBounds() and fills its bounds. With keyboard focus it shows
+    a ring round the key (Tab moves through a panel's buttons); a click does not take the focus. */
 class FlatButton final : public juce::Button
 {
 public:
@@ -201,6 +202,57 @@ private:
     juce::Font font;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FlatButton)
+};
+
+/** A flat icon with no key body (the update notice's dismiss x): ink in the captions' tone,
+    brighter on hover, lit while pressed. Placed with plain setBounds(); its whole box takes the
+    click. Not a toggle: set onClick. */
+class GlyphButton final : public juce::Button
+{
+public:
+    GlyphButton (ember::Icon icon, const juce::String& name);
+
+    /** The icon's square, in units (the cross inside it is 11/24 of this wide). Default 14. */
+    void setGlyphSize (float size);
+    float getGlyphSize() const noexcept   { return glyphSize; }
+
+    void paintButton (juce::Graphics&, bool isHighlighted, bool isDown) override;
+
+private:
+    const ember::Icon icon;
+    float glyphSize = 14.0f;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (GlyphButton)
+};
+
+/** A setting that is on or off: its name and a slide switch right of it, 26 units high (the
+    About and settings panel's "Check for updates"). The whole component takes the click and
+    flips the state; set onClick to hear it. Size it with getIdealWidth() x 26: the width holds
+    the name, the switch and the ON thumb's glow. The name starts textInset units in, so the
+    keyboard focus ring (round the name and the switch) clears its first letter. A click does not
+    take the keyboard focus (Tab does), so the ring shows only for keyboard use. */
+class LabelledSwitch final : public juce::Button
+{
+public:
+    explicit LabelledSwitch (const juce::String& label);
+
+    static constexpr int textInset = 4;
+
+    int getIdealWidth() const noexcept                     { return switchX + 26 + ember::keyMargin; }
+    juce::Rectangle<int> getLabelBox() const noexcept      { return { 0, 0, textInset + labelWidth, 26 }; }
+    juce::Rectangle<float> getTrack() const noexcept       { return { (float) switchX, 6.0f, 26.0f, 14.0f }; }
+    const juce::Font& getLabelFont() const noexcept        { return font; }
+
+    void paintButton (juce::Graphics&, bool isHighlighted, bool isDown) override;
+
+    /** A toggle button for screen readers, checked while on (juce::Button reports a plain button). */
+    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
+
+private:
+    juce::Font font;
+    int labelWidth = 0, switchX = 0;   // from the font, in the constructor
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LabelledSwitch)
 };
 
 //==============================================================================

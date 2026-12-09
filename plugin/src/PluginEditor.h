@@ -37,10 +37,12 @@ namespace update { class EditorHook; }
     - setOverlay(): a component over the whole editor that blocks everything underneath. While an
       overlay is up the editor shows the full view (fitted to the screen if needed), so an overlay
       is always laid out at baseWidth x baseHeight (1120 x 720).
-    - setAboutExtra(): content under the product details in the About panel.
+    - setAboutExtra(): content under the product details in the About and settings panel.
     - setUpdateNotice(): the notice that a newer LufsMaxx is out (update/UpdateUI.h). It sits in
       the header of both views where the company name is printed (which is left out while it
       shows), covers no control, and is hidden while an overlay is up.
+    - setUpdateSwitch(): the "Check for updates" switch in the About and settings panel (its
+      SETTINGS row), shown only while an update hook sets it.
     setOverlay() and setAboutExtra() receive components laid out in base-size units; ui::Style
     (ui/Style.h) has the colours, fonts and radii to match the rest of the editor, and a tooltip
     set on a component shows as hover help like everywhere else.
@@ -67,8 +69,9 @@ public:
     /** The current overlay, or nullptr. */
     juce::Component* getOverlay() const noexcept;
 
-    /** Content for the About panel, in the area under the product name, version and company
-        (392 x 96 base units, in both views). Replaces any previous content; nullptr clears it. */
+    /** Content for the About and settings panel, in the area under the product name, version,
+        company and SETTINGS row (392 x 96 base units, in both views). Replaces any previous
+        content; nullptr clears it. */
     void setAboutExtra (std::unique_ptr<juce::Component> component);
 
     /** Shows `notice` in the header of both views, or removes it (nothing). Kept across view
@@ -80,6 +83,18 @@ public:
         of the notice (the handler may remove the editor's own). Set by update::EditorHook; nothing
         happens while unset. */
     std::function<void (const update::Notice&)> onUpdateDownload, onUpdateDismiss;
+
+    /** Shows the "Check for updates" switch in the About and settings panel, on or off, or hides
+        it (nothing). Kept across view switches. Message thread only. */
+    void setUpdateSwitch (std::optional<bool> on);
+    const std::optional<bool>& getUpdateSwitch() const noexcept   { return updateSwitch; }
+
+    /** Called on the message thread when the user flips the switch (with its new state), each
+        time the About and settings panel opens, and each time an overlay goes up or away (with
+        whether one is up now). Set by update::EditorHook; nothing happens while unset. */
+    std::function<void (bool on)> onUpdateSwitch;
+    std::function<void()> onAboutOpened;
+    std::function<void (bool overlayUp)> onOverlayChanged;
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -148,6 +163,7 @@ private:
     std::unique_ptr<ui::DemoFeeder> demo;    // Standalone "--demo" only
     std::unique_ptr<activation::EditorHook> licenceHook;   // key entry and About section; nullptr without activation
     std::optional<update::Notice> updateNotice;            // shown in the header of either view
+    std::optional<bool> updateSwitch;                      // the About and settings panel's switch, when shown
     std::unique_ptr<update::EditorHook> updateHook;        // nullptr when update checks are off
 
     View shownView = View::full;

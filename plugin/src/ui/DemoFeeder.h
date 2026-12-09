@@ -35,6 +35,11 @@ public:
     /** With "--demo-overlay" also on the command line: a stand-in for the licence screen, to
         check LufsMaxxEditor::setOverlay(). Its Close button removes it. Otherwise nullptr. */
     static std::unique_ptr<juce::Component> createSampleOverlayIfRequested();
+
+    /** With "--demo-licence" also on the command line: a stand-in for the licence section of the
+        About and settings panel (392 x 96, as the activation's own), for screenshots of a build
+        without activation. Its Deactivate button does nothing. Otherwise nullptr. */
+    static std::unique_ptr<juce::Component> createSampleLicenceIfRequested();
 };
 
 } // namespace ui

@@ -35,6 +35,15 @@ namespace
     // detailsHeight from the top of the card's inner area.
     constexpr int cardPadding = 24;
     constexpr float detailsHeight = 40.0f + 12.0f + 18.0f + 18.0f + 8.0f + 20.0f;
+
+    // The tall card: 336 high, 356 with the settings row (inner y 144, 26 high, then 14 to the
+    // extra area). The extra area starts at inner y 164, or 184 under the row.
+    constexpr int tallHeight = 336, tallHeightWithSettings = 356;
+    constexpr int settingsRowY = 144, settingsRowHeight = 26;
+    constexpr int switchX = 72;   // in the row, after the "SETTINGS" caption
+
+    // The heading "ABOUT AND SETTINGS", in the card's top margin (24), above the logo row.
+    constexpr int headingY = 5, headingHeight = 14;
 }
 
 //==============================================================================
@@ -42,14 +51,32 @@ AboutPanel::AboutPanel()
     : nameFont (Style::semibold (26.0f)),
       lineFont (Style::regular (12.5f)),
       companyFont (Style::semibold (13.0f)),
-      smallFont (Style::regular (10.5f))
+      smallFont (Style::regular (10.5f)),
+      captionFont (Style::caption (10.0f)),
+      headingFont (Style::caption (9.0f))
 {
-    setTitle ("About LufsMaxx");
+    setTitle ("About and settings");
     setWantsKeyboardFocus (true);
     setFocusContainerType (FocusContainerType::keyboardFocusContainer);
 
     addAndMakeVisible (closeButton);
     closeButton.onClick = [this] { close(); };
+
+    // Tab order in both views: Close, the switch, then the extra section's keys (Deactivate).
+    // Without it the order follows the layout, which differs between the two views.
+    closeButton.setExplicitFocusOrder (1);
+    updateSwitch.setExplicitFocusOrder (2);
+
+    const juce::String switchHelp ("Once a day, asks the AnyMeans Audio store whether a newer LufsMaxx is out. "
+                                   "Only the product ID is sent.");
+    updateSwitch.setTooltip ("Check for updates\n" + switchHelp);
+    updateSwitch.setDescription (switchHelp);
+    updateSwitch.onClick = [this]
+    {
+        if (onUpdateSwitch != nullptr)
+            onUpdateSwitch (updateSwitch.getToggleState());
+    };
+    addChildComponent (updateSwitch);
 }
 
 AboutPanel::~AboutPanel() = default;
@@ -62,7 +89,10 @@ void AboutPanel::setExtra (std::unique_ptr<juce::Component> component)
     extra = std::move (component);
 
     if (extra != nullptr)
+    {
+        extra->setExplicitFocusOrder (3);
         addAndMakeVisible (*extra);
+    }
 
     resized();
 }
@@ -75,9 +105,46 @@ std::unique_ptr<juce::Component> AboutPanel::takeExtra()
     return std::move (extra);
 }
 
+void AboutPanel::setUpdateSwitch (std::optional<bool> on)
+{
+    if (on.has_value())
+        updateSwitch.setToggleState (*on, juce::dontSendNotification);
+
+    updateSwitch.setVisible (on.has_value());
+    resized();
+    repaint();
+}
+
 juce::Rectangle<int> AboutPanel::cardArea() const
 {
-    return getLocalBounds().withSizeKeepingCentre (isWide() ? 616 : 440, isWide() ? 224 : 336);
+    return getLocalBounds().withSizeKeepingCentre (isWide() ? 616 : 440,
+                                                   isWide() ? 224 : (hasSettings() ? tallHeightWithSettings : tallHeight));
+}
+
+juce::Rectangle<int> AboutPanel::settingsRow() const
+{
+    const auto card = cardArea().reduced (cardPadding);
+
+    // Wide: right of the 168-unit details column, left of Close (16 apart). Tall: between the
+    // details' groove and the extra area.
+    return isWide() ? juce::Rectangle<int> (card.getX() + 176, card.getY(), 312, settingsRowHeight)
+                    : juce::Rectangle<int> (card.getX(), card.getY() + settingsRowY, card.getWidth(), settingsRowHeight);
+}
+
+juce::Rectangle<int> AboutPanel::getHeadingArea() const
+{
+    const auto card = cardArea();
+    return { card.getX() + cardPadding, card.getY() + headingY, card.getWidth() - 2 * cardPadding, headingHeight };
+}
+
+juce::Rectangle<int> AboutPanel::getExtraArea() const
+{
+    const auto card = cardArea().reduced (cardPadding);
+
+    // Tall: under the details (and the settings row). Wide: right of the 168-unit details
+    // column, under the Close key.
+    return isWide() ? juce::Rectangle<int> (card.getX() + 176, card.getY() + 34, 392, 96)
+                    : card.withTrimmedTop (hasSettings() ? 184 : 164).withTrimmedBottom (28);
 }
 
 void AboutPanel::resized()
@@ -85,10 +152,11 @@ void AboutPanel::resized()
     auto card = cardArea().reduced (cardPadding);
     closeButton.setBounds (card.getRight() - 64, card.getY(), 64, 26);
 
-    // Tall: under the details. Wide: right of the 168-unit details column, under the Close key.
+    const auto row = settingsRow();
+    updateSwitch.setBounds (row.getX() + switchX, row.getY(), updateSwitch.getIdealWidth(), settingsRowHeight);
+
     if (extra != nullptr)
-        extra->setBounds (isWide() ? juce::Rectangle<int> (card.getX() + 176, card.getY() + 34, 392, 96)
-                                   : card.withTrimmedTop (164).withTrimmedBottom (28));
+        extra->setBounds (getExtraArea());
 }
 
 void AboutPanel::paintDetails (juce::Graphics& g, juce::Rectangle<float> column)
@@ -111,13 +179,20 @@ void AboutPanel::paintDetails (juce::Graphics& g, juce::Rectangle<float> column)
     column.removeFromTop (8.0f);
     g.setFont (companyFont);
     g.setColour (Style::text);
-    g.drawText ("AnyMeans", column.removeFromTop (20.0f), juce::Justification::centredLeft, false);
+    g.drawText ("AnyMeans Audio", column.removeFromTop (20.0f), juce::Justification::centredLeft, false);
 }
 
 void AboutPanel::paint (juce::Graphics& g)
 {
     g.fillAll (juce::Colours::black.withAlpha (0.62f));
     Style::drawCard (g, cardArea().toFloat());
+
+    // The panel's name, small and dim, in the card's top margin above the logo: the header key
+    // is a gear, and these words say where the settings are (the privacy policy sends users to
+    // "the plug-in's Settings").
+    g.setFont (headingFont);
+    g.setColour (Style::textDim);
+    g.drawText (hasSettings() ? "ABOUT AND SETTINGS" : "ABOUT", getHeadingArea(), juce::Justification::centredLeft, false);
 
     auto area = cardArea().reduced (cardPadding).toFloat();
 
@@ -131,6 +206,14 @@ void AboutPanel::paint (juce::Graphics& g)
         paintDetails (g, area);
         area.removeFromTop (detailsHeight + 14.0f);
         ember::grooveH (g, area.getX(), area.getY(), area.getWidth());
+    }
+
+    if (hasSettings())
+    {
+        // Captioned as the licence section is ("LICENCE"), centred on the row.
+        g.setFont (captionFont);
+        g.setColour (Style::textDim);
+        g.drawText ("SETTINGS", settingsRow().withWidth (switchX - 8), juce::Justification::centredLeft, false);
     }
 
     g.setFont (smallFont);
@@ -157,6 +240,12 @@ bool AboutPanel::keyPressed (const juce::KeyPress& key)
 }
 
 void AboutPanel::visibilityChanged()
+{
+    if (isShowing())
+        focusClose();
+}
+
+void AboutPanel::focusClose()
 {
     if (isShowing())
         closeButton.grabKeyboardFocus();

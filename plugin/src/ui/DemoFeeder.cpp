@@ -201,8 +201,60 @@ private:
     juce::Font titleFont { Style::semibold (20.0f) }, bodyFont { Style::regular (13.0f) };
 };
 
+//==============================================================================
+/** Drawn as activation::LicenceSection draws an activated licence, with a placeholder key. */
+class SampleLicence final : public juce::Component
+{
+public:
+    SampleLicence()
+    {
+        setSize (392, 96);
+        addAndMakeVisible (deactivateButton);   // does nothing: a stand-in
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.setFont (captionFont);
+        g.setColour (Style::textDim);
+        g.drawText ("LICENCE", juce::Rectangle<int> (0, 0, 200, 14), juce::Justification::centredLeft, false);
+
+        g.setColour (Style::accent);
+        g.fillEllipse (0.0f, 25.0f, 8.0f, 8.0f);
+
+        g.setFont (stateFont);
+        g.setColour (Style::text);
+        g.drawText ("Activated on this computer", juce::Rectangle<int> (16, 20, 240, 18), juce::Justification::centredLeft, true);
+
+        g.setFont (keyFont);
+        g.setColour (Style::textSoft);
+        g.drawText ("XXXX-XXXX-XXXX-XXXX", juce::Rectangle<int> (16, 40, 240, 16), juce::Justification::centredLeft, true);
+    }
+
+    void resized() override
+    {
+        deactivateButton.setBounds (getWidth() - 112, 16, 112, 28);
+    }
+
+private:
+    FlatButton deactivateButton { "Deactivate", "Deactivate\tA stand-in: does nothing" };
+    juce::Font captionFont { Style::caption (10.0f) }, stateFont { Style::semibold (13.0f) }, keyFont { Style::regular (12.5f) };
+};
+
 } // namespace
 #endif
+
+std::unique_ptr<juce::Component> DemoFeeder::createSampleLicenceIfRequested()
+{
+   #if JucePlugin_Build_Standalone
+    if (juce::JUCEApplicationBase::isStandaloneApp()
+        && juce::JUCEApplicationBase::getCommandLineParameterArray().contains ("--demo-licence"))
+    {
+        return std::make_unique<SampleLicence>();
+    }
+   #endif
+
+    return nullptr;
+}
 
 std::unique_ptr<juce::Component> DemoFeeder::createSampleOverlayIfRequested()
 {

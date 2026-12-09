@@ -1,5 +1,8 @@
 #pragma once
 
+#include <functional>
+#include <optional>
+
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "Controls.h"
@@ -11,15 +14,47 @@ namespace ui
 void drawLogoMark (juce::Graphics&, juce::Rectangle<float> area);
 
 //==============================================================================
-/** Product name, version and company, over a dimmed editor. Closes on Escape, on its Close
-    button, or on a click outside the card. Below the text is an area for content supplied by
-    others (the licence status): see setExtra(). In an editor less than 368 units high (the
-    compact view) the card is wide and low, with that area beside the product details. */
+/** About and settings: product name, version and company, the settings, over a dimmed editor.
+    Closes on Escape, on its Close button, or on a click outside the card. Below the text is an
+    area for content supplied by others (the licence status): see setExtra(). In an editor less
+    than 368 units high (the compact view) the card is wide and low, with that area beside the
+    product details.
+
+    The card's top margin holds its name, "ABOUT AND SETTINGS" ("ABOUT" without the settings
+    row), small and dim above the logo, so users who look for Settings see they are here.
+
+    Settings: one row, "SETTINGS" with the "Check for updates" switch, shown only while the
+    update check is there to switch (setUpdateSwitch()). Tall card: 440 x 356 with the row
+    (inner 0, 144, 392 x 26, between the details and the extra area), 336 without it. Wide card
+    (616 x 224): the row is right of the details, left of Close (inner 176, 0, 312 x 26), over the
+    extra area. It never covers the extra area. */
 class AboutPanel final : public juce::Component
 {
 public:
     AboutPanel();
     ~AboutPanel() override;
+
+    /** The "Check for updates" switch: nothing hides the settings row; a value shows it, in that
+        state (without calling onUpdateSwitch). */
+    void setUpdateSwitch (std::optional<bool> on);
+
+    /** Called when the user flips the switch, with its new state. */
+    std::function<void (bool)> onUpdateSwitch;
+
+    /** The switch itself (tests). */
+    LabelledSwitch& getUpdateSwitch() noexcept   { return updateSwitch; }
+
+    /** The card, in this panel's coordinates (tests). */
+    juce::Rectangle<int> getCardArea() const   { return cardArea(); }
+
+    /** Where the extra area is, whether or not it holds anything (tests). */
+    juce::Rectangle<int> getExtraArea() const;
+
+    /** Where the heading "ABOUT AND SETTINGS" is printed, in the card's top margin (tests). */
+    juce::Rectangle<int> getHeadingArea() const;
+
+    /** True while the extra area holds content. */
+    bool hasExtra() const noexcept   { return extra != nullptr; }
 
     /** Content for the area under the product details: 392 x 96 editor units, in both the tall and
         the wide card. Replaces what was there before; nullptr leaves the area empty. */
@@ -31,6 +66,13 @@ public:
 
     /** Called when the panel wants to be closed. */
     std::function<void()> onClose;
+
+    /** Gives the keyboard focus to Close, the first key in the panel; Tab then moves among the
+        panel's keys only (the editor calls this when it shows the panel). */
+    void focusClose();
+
+    /** The Close key (tests). */
+    juce::Button& getCloseButton() noexcept   { return closeButton; }
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -46,9 +88,15 @@ private:
     /** True in the compact editor (256 high): the card is wide and low. */
     bool isWide() const noexcept   { return getHeight() < 368; }
 
-    FlatButton closeButton { "Close", "Close\tClose the About panel" };
+    /** True while the settings row shows. */
+    bool hasSettings() const noexcept   { return updateSwitch.isVisible(); }
+
+    juce::Rectangle<int> settingsRow() const;   // in this panel's coordinates
+
+    FlatButton closeButton { "Close", "Close\tCloses About and settings" };
+    LabelledSwitch updateSwitch { "Check for updates" };
     std::unique_ptr<juce::Component> extra;
-    juce::Font nameFont, lineFont, companyFont, smallFont;
+    juce::Font nameFont, lineFont, companyFont, smallFont, captionFont, headingFont;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AboutPanel)
 };

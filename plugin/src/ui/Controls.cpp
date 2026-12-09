@@ -602,6 +602,7 @@ FlatButton::FlatButton (const juce::String& buttonText, const juce::String& stat
     setDescription (statusText.fromFirstOccurrenceOf ("\t", false, false));
     setTooltip (getDescription());
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    setMouseClickGrabsKeyboardFocus (false);   // the focus ring is for keyboard use (Tab)
 }
 
 void FlatButton::paintButton (juce::Graphics& g, bool isHighlighted, bool isDown)
@@ -621,6 +622,103 @@ void FlatButton::paintButton (juce::Graphics& g, bool isHighlighted, bool isDown
 
     g.setColour (ember::keyTextColour (state).withMultipliedAlpha (isEnabled() ? 1.0f : 0.4f));
     ember::text (g, fittedFont, caption, area.getCentreX(), capsBaseline (area, 9.0f), Align::centre);
+
+    if (hasKeyboardFocus (false))
+    {
+        // Round the key, in the switch's focus colour: the key's 6-unit corners, one unit out.
+        g.setColour (Style::accent);
+        g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), 6.5f, 1.0f);
+    }
+}
+
+//==============================================================================
+GlyphButton::GlyphButton (ember::Icon i, const juce::String& name)
+    : juce::Button (name), icon (i)
+{
+    setTitle (name);
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+}
+
+void GlyphButton::setGlyphSize (float size)
+{
+    glyphSize = size;
+    repaint();
+}
+
+void GlyphButton::paintButton (juce::Graphics& g, bool isHighlighted, bool isDown)
+{
+    const auto box = getLocalBounds().toFloat();
+    const auto active = isEnabled();
+
+    // No key body: it reads as part of the line it ends, not as one of the header's keys.
+    g.setColour ((isDown && active ? col::lit : (isHighlighted && active ? col::ink : col::inkSoft))
+                     .withMultipliedAlpha (active ? 1.0f : 0.4f));
+    ember::icon (g, icon, juce::Rectangle<float> (glyphSize, glyphSize).withCentre (box.getCentre()), 1.3f * 24.0f / glyphSize);
+
+    if (hasKeyboardFocus (false))
+    {
+        g.setColour (col::glow.withAlpha (0.6f));
+        g.drawRoundedRectangle (box.reduced (0.5f), 3.0f, 1.0f);
+    }
+}
+
+//==============================================================================
+LabelledSwitch::LabelledSwitch (const juce::String& label)
+    : juce::Button (label), font (Style::regular (12.5f))
+{
+    setButtonText (label);
+    setTitle (label);
+    setClickingTogglesState (true);
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    setMouseClickGrabsKeyboardFocus (false);   // the focus ring is for keyboard use (Tab)
+
+    // One unit spare, so the last letter is never clipped; the switch 9 units after the name.
+    labelWidth = (int) std::ceil (ember::textWidth (font, label)) + 1;
+    switchX = textInset + labelWidth + 9;
+}
+
+std::unique_ptr<juce::AccessibilityHandler> LabelledSwitch::createAccessibilityHandler()
+{
+    struct Handler final : juce::AccessibilityHandler
+    {
+        explicit Handler (LabelledSwitch& s)
+            : juce::AccessibilityHandler (s, juce::AccessibilityRole::toggleButton,
+                                          juce::AccessibilityActions()
+                                              .addAction (juce::AccessibilityActionType::press, [&s] { s.triggerClick(); })
+                                              .addAction (juce::AccessibilityActionType::toggle, [&s] { s.triggerClick(); })),
+              owner (s)
+        {
+        }
+
+        juce::AccessibleState getCurrentState() const override
+        {
+            const auto state = juce::AccessibilityHandler::getCurrentState().withCheckable();
+            return owner.getToggleState() ? state.withChecked() : state;
+        }
+
+        LabelledSwitch& owner;
+    };
+
+    return std::make_unique<Handler> (*this);
+}
+
+void LabelledSwitch::paintButton (juce::Graphics& g, bool isHighlighted, bool /*isDown*/)
+{
+    const auto active = isEnabled();
+
+    g.setFont (font);
+    g.setColour (Style::text.withMultipliedAlpha (active ? 1.0f : 0.4f));
+    g.drawText (getButtonText(), getLabelBox().withTrimmedLeft (textInset), juce::Justification::centredLeft, false);
+
+    ember::powerSwitch (g, getTrack(), getToggleState(), isHighlighted && active);
+
+    if (hasKeyboardFocus (false))
+    {
+        // Round the name and the switch: textInset before the name, 3 units past the track.
+        g.setColour (Style::accent);
+        g.drawRoundedRectangle (juce::Rectangle<float> (0.0f, 0.0f, getTrack().getRight() + 3.0f, 26.0f).reduced (0.5f),
+                                Style::radiusSmall, 1.0f);
+    }
 }
 
 //==============================================================================

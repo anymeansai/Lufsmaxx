@@ -3,6 +3,10 @@
 #include <chrono>
 #include <mutex>
 
+#if JUCE_LINUX || JUCE_BSD
+ #include <unistd.h>
+#endif
+
 namespace update
 {
 
@@ -33,6 +37,44 @@ namespace
         return cleanMessage (juce::String::fromUTF8 (data, size));
     }
 
+    /** Removes from `list` every version equal to `version` (compared as numbers). */
+    void removeVersion (juce::StringArray& list, const juce::String& version)
+    {
+        for (int i = list.size(); --i >= 0;)
+            if (compareVersions (list[i], version).value_or (1) == 0)
+                list.remove (i);
+    }
+
+    /** The dismissed versions in `p`, oldest first: updateDismissedVersions (each normalised,
+        anything else dropped, no repeats), with an older build's updateDismissedVersion put first
+        when the list does not have it; the last maxDismissedVersions. */
+    juce::StringArray readDismissed (const juce::PropertySet& p)
+    {
+        using key = Settings::key;
+        juce::StringArray list;
+
+        for (const auto& token : juce::StringArray::fromTokens (p.getValue (key::dismissedVersions), " ", {}))
+        {
+            const auto v = normaliseVersion (token);
+
+            if (v.isNotEmpty())
+            {
+                removeVersion (list, v);
+                list.add (v);
+            }
+        }
+
+        const auto single = normaliseVersion (p.getValue (key::dismissedVersion));
+
+        if (single.isNotEmpty() && ! isDismissed (single, list))
+            list.insert (0, single);
+
+        while (list.size() > maxDismissedVersions)
+            list.remove (0);
+
+        return list;
+    }
+
     /** What `p` holds, every value checked again with the same rules as a reply: a hand-edited
         or damaged file cannot put anything else on screen. */
     Settings::Stored readStored (const juce::PropertySet& p)
@@ -41,7 +83,8 @@ namespace
         Settings::Stored s;
 
         s.checkedAt = timeValue (p, key::checkedAt);
-        s.dismissedVersion = normaliseVersion (p.getValue (key::dismissedVersion));
+        s.dismissedVersions = readDismissed (p);
+        s.dismissedVersion = s.dismissedVersions.isEmpty() ? juce::String() : s.dismissedVersions[s.dismissedVersions.size() - 1];
         s.reply.latestVersion = normaliseVersion (p.getValue (key::latestVersion));
         s.reply.downloadUrl = safeHttpsUrl (p.getValue (key::downloadUrl));
         s.reply.downloadUrlMac = safeHttpsUrl (p.getValue (key::downloadUrlMac));
@@ -71,11 +114,20 @@ juce::File Settings::defaultFile()
     return base.getChildFile ("Anymeans").getChildFile ("LufsMaxx").getChildFile ("Settings.xml");
 }
 
+juce::String Settings::lockName()
+{
+   #if JUCE_LINUX || JUCE_BSD
+    return "AnymeansLufsMaxxSettings-" + juce::String ((int) getuid());
+   #else
+    return "AnymeansLufsMaxxSettings";
+   #endif
+}
+
 bool Settings::withFile (const std::function<bool (juce::PropertiesFile&)>& change) const
 {
     // One of each for every Settings object in the process (see the class comment).
     static std::timed_mutex threadLock;
-    static juce::InterProcessLock processLock ("AnymeansLufsMaxxSettings");
+    static juce::InterProcessLock processLock (lockName());
 
     using Clock = std::chrono::steady_clock;
     const auto deadline = Clock::now() + std::chrono::milliseconds (lockWaitMs);
@@ -112,7 +164,13 @@ bool Settings::withFile (const std::function<bool (juce::PropertiesFile&)>& chan
         return true;
     }
 
-    return properties.save();
+    if (! properties.save())
+    {
+        properties.setNeedsToBeSaved (false);   // and does not try again while the locks are held
+        return false;
+    }
+
+    return true;
 }
 
 //==============================================================================
@@ -129,7 +187,7 @@ std::optional<Settings::Stored> Settings::read() const
     return ok ? stored : std::nullopt;
 }
 
-Settings::Claim Settings::claimCheck (juce::int64 now) const
+Settings::Claim Settings::claimCheck (juce::int64 now, std::optional<bool> checkOnHere) const
 {
     Claim claim;
     auto wanted = false;
@@ -140,7 +198,9 @@ Settings::Claim Settings::claimCheck (juce::int64 now) const
         claim.fileRead = true;
         claim.previousCheckedAt = claim.stored.checkedAt;
 
-        if (claim.stored.checksOff || ! isDue (claim.stored.checkedAt, now))
+        const auto on = checkOnHere.value_or (! claim.stored.checksOff);
+
+        if (! on || ! isDue (claim.stored.checkedAt, now))
             return false;
 
         p.setValue (key::checkedAt, juce::String (now));
@@ -190,11 +250,40 @@ bool Settings::storeReply (const Reply& reply, juce::int64 now) const
     });
 }
 
-bool Settings::storeDismissed (const juce::String& version) const
+bool Settings::storeDismissed (const juce::StringArray& versions) const
 {
     return withFile ([&] (juce::PropertiesFile& p)
     {
-        p.setValue (key::dismissedVersion, normaliseVersion (version));
+        auto list = readDismissed (p);
+
+        for (const auto& version : versions)
+        {
+            const auto v = normaliseVersion (version);
+
+            if (v.isNotEmpty())
+            {
+                removeVersion (list, v);
+                list.add (v);
+            }
+        }
+
+        while (list.size() > maxDismissedVersions)
+            list.remove (0);
+
+        if (list.isEmpty())
+            return false;   // nothing to record
+
+        p.setValue (key::dismissedVersions, list.joinIntoString (" "));
+        p.setValue (key::dismissedVersion, list[list.size() - 1]);
+        return true;
+    });
+}
+
+bool Settings::storeCheckOn (bool on) const
+{
+    return withFile ([on] (juce::PropertiesFile& p)
+    {
+        p.setValue (key::updateCheck, on ? "1" : "0");
         return true;
     });
 }

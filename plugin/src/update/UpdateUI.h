@@ -23,16 +23,16 @@ namespace update
 void allowChecksInThisProcess (bool allowed) noexcept;
 
 /** True when the plug-in may check: built with LUFSMAXX_UPDATE_CHECK, allowed in this process,
-    LUFSMAXX_NO_UPDATE_CHECK not set, and LUFSMAXX_UPDATE_URL passes endpointAllowed(). */
+    LUFSMAXX_NO_UPDATE_CHECK not set, and LUFSMAXX_STORE_URL passes endpointAllowed(). */
 bool checksEnabled();
 
-/** The plug-in's checker config: LUFSMAXX_UPDATE_URL + LUFSMAXX_PRODUCT_ID, JucePlugin_Name,
+/** The plug-in's checker config: LUFSMAXX_STORE_URL + LUFSMAXX_PRODUCT_ID, JucePlugin_Name,
     JucePlugin_VersionString, Settings::defaultFile(), activation::createJuceHttpTransport, and
     enabled = checksEnabled(). Building it connects to nothing. */
 Checker::Config pluginConfig();
 
 /** Tests only. While set, the shared checker is built from `config` (a fake transport, a
-    temporary settings file) instead of pluginConfig(), and EditorHook::create() makes a hook for
+    temporary user settings file) instead of pluginConfig(), and EditorHook::create() makes a hook for
     any wrapper type, even while checksEnabled() is false. Set it before the first editor opens;
     clear it (nullopt) once the processors that had editors are gone (they keep the checker).
     Message thread. */
@@ -56,62 +56,100 @@ struct CheckerHold
 };
 
 //==============================================================================
-/** The update notice in the editor's header: a lit lamp, one line of text, a Download key and a
-    dismiss key (x). Two layouts: the full view's (fullBounds) and the compact view's
-    (compactBounds), in base units; the editor places it where the company name is printed.
-    The version number is printed in DM Mono and the words in Space Grotesk Medium (EMBER rule 5).
-    Only the text and the two keys take the mouse; the rest lets clicks through. Message thread. */
+/** The update notice in the editor's header: a lit lamp, one line of text, a Download key (only
+    when the store sent an installer for this platform) and a flat dismiss x. Two layouts: the
+    full view's (fullBounds) and the compact view's (compactBounds), in base units; the editor
+    places it where the company name is printed. The version number is printed in DM Mono and the
+    words in Space Grotesk Medium (EMBER rule 5), at 8 pt or more.
+
+    The text: the store's message when there is one, cut at a word end with an ellipsis if it is
+    too wide (the built sentence if not even its first word fits); otherwise the built sentence
+    "LufsMaxx 0.10.2 is available", never cut, squeezed sideways (down to 0.85) if it must be.
+    Only a version too long for that (over 10 characters; never a real one) drops the product
+    name, and one longer still is clipped. The whole text is in the hover help (a store message
+    up to maxMessageLength characters). The keys follow the text (packed): Download
+    `gapText` after it, the x `gapKeys` after Download, or the x `gapNoDownload` after the text.
+    With the widest text the x ends at the bar's right edge.
+
+    Only the text and the keys take the mouse; the rest (right of the x) lets clicks through.
+    Message thread. */
 class NoticeBar final : public juce::Component,
                         public juce::SettableTooltipClient
 {
 public:
     explicit NoticeBar (bool compact);
 
-    static inline const juce::Rectangle<int> fullBounds { 140, 0, 258, 40 };    // in the full view (1120 x 720)
-    static inline const juce::Rectangle<int> compactBounds { 98, 0, 178, 32 };  // in the compact view (780 x 256)
+    static inline const juce::Rectangle<int> fullBounds { 140, 0, 248, 40 };    // in the full view (1120 x 720)
+    static inline const juce::Rectangle<int> compactBounds { 98, 0, 176, 32 };  // in the compact view (780 x 256)
+
+    /** The layout of one view, in the bar's own units. */
+    struct Layout
+    {
+        juce::Point<float> lampCentre;
+        int textX, textY, textHeight;
+        float wordSize, numberSize;       // pt: Space Grotesk Medium, DM Mono
+        int gapText, gapKeys, gapNoDownload;
+        juce::Rectangle<int> downloadKey; // the visible key (x from the packing); placed with setKeyBounds()
+        juce::Rectangle<int> closeBox;    // the x's whole box (x from the packing); placed with setBounds()
+        float glyphSize;
+    };
+
+    static const Layout& layoutFor (bool compact) noexcept;
+
+    /** The widest text, with or without the Download key. */
+    int maxTextWidth (bool withDownload) const noexcept;
 
     void setNotice (const Notice&);
 
-    /** The line on show (one of displayForms(), perhaps cut), the part of it printed in DM Mono
-        (the version; empty when the line does not hold it whole), its width with both fonts, and
-        the area it must fit (local). */
+    /** The line on show (the message, cut, or the built sentence), the part of it printed in DM
+        Mono (the version; empty when the line does not hold it whole), its width with both fonts
+        (squeezed), the horizontal squeeze (1: none), the text box (exactly as wide as the text,
+        local) and the font sizes. */
     const juce::String& getShownText() const noexcept      { return shown; }
     const juce::String& getShownVersion() const noexcept   { return number; }
     float getShownWidth() const noexcept                   { return shownWidth; }
+    float getSqueeze() const noexcept                      { return squeeze; }
     juce::Rectangle<int> getTextArea() const noexcept      { return textArea; }
+    float getTextSize() const noexcept                     { return layout.wordSize; }
+    float getNumberSize() const noexcept                   { return layout.numberSize; }
+    bool isDownloadShown() const noexcept                  { return downloadKey->isVisible(); }
 
     std::function<void()> onDownload, onDismiss;
 
     void paint (juce::Graphics&) override;
     void resized() override;
-    bool hitTest (int x, int y) override;   // the text or either key
+    bool hitTest (int x, int y) override;   // the text or a key
 
 private:
-    void layOut();
-    void chooseText();                             // see displayForms() for the rules
-    void use (const juce::String& line);           // shows `line`, split into runs, and measures it
-    bool useCut (const juce::String& line, int shortest);   // the longest start of `line` that fits, with an ellipsis
+    void layOut();                                 // packs the keys after the text
+    void chooseText();                             // the rules in the class comment
+    void use (const juce::String& line);           // shows `line`, split into runs, and measures it at `squeeze`
+    bool useSqueezed (const juce::String& line, float available);   // shows `line`, squeezed to fit (down to 0.85); false if it still does not
 
     const bool compact;
-    const float textSize;
+    const Layout& layout;
     Notice notice;
     juce::String shown;
     juce::String before, number, after;   // `shown` in runs: words, the version (DM Mono), words
     float shownWidth = 0.0f, numberX = 0.0f, afterX = 0.0f;
+    float squeeze = 1.0f;
     juce::Font font;          // Space Grotesk Medium
-    juce::Font numberFont;    // DM Mono, half a point smaller: its digits stand taller
+    juce::Font numberFont;    // DM Mono, a little smaller: its digits stand taller
+    juce::Font shownFont, shownNumberFont;   // the two at `squeeze`
     juce::Rectangle<int> textArea;
-    juce::Point<float> lampCentre;
-    ui::TextKey downloadKey;
-    ui::IconKey closeKey { ember::Icon::close, "Dismiss" };
+    std::unique_ptr<ui::KeyButton> downloadKey;   // TextKey (full), IconKey (compact)
+    ui::GlyphButton closeKey { ember::Icon::close, "Dismiss" };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (NoticeBar)
 };
 
 //==============================================================================
 /** Owned by the editor: shows the shared checker's notice in it, opens Download, stores a
-    dismissal, and tells the checker when an editor opens and closes. Gives `processor` its
-    CheckerHold. Message thread. */
+    dismissal, shows and sets the "Check for updates" switch in the About and settings panel
+    (and has the checker read the user settings file again when the panel opens), and tells the
+    checker when an editor opens and closes. An editor counts as open only while no overlay (the
+    licence key screen) covers it: the switch cannot be reached under it, so no request goes out
+    then. Gives `processor` its CheckerHold. Message thread. */
 class EditorHook final : private Checker::Listener
 {
 public:
@@ -121,19 +159,22 @@ public:
     static std::unique_ptr<EditorHook> create (LufsMaxxEditor&, LufsMaxxProcessor&);
 
     EditorHook (LufsMaxxEditor&, LufsMaxxProcessor&);
-    ~EditorHook() override;   // stops listening, tells the checker; clears the editor's two callbacks
+    ~EditorHook() override;   // stops listening, tells the checker; clears the editor's callbacks and hides the switch
 
 private:
     void updateNoticeChanged() override;
+    void updateSwitchChanged() override;
+    void setCounted (bool);   // tells the checker an editor opened or closed, once each way
 
     LufsMaxxEditor& editor;
     juce::SharedResourcePointer<PluginChecker> checker;
+    bool counted = false;     // this editor counts as open for the checker
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (EditorHook)
 };
 
-/** Opens `url` in the browser if it is a safe https URL (safeHttpsUrl), exactly as given.
-    Message thread. */
+/** Opens `url` in the browser if it is a safe https URL (safeHttpsUrl), exactly as given; an
+    empty one opens nothing. Message thread. */
 void openInBrowser (const juce::String& url);
 
 } // namespace update

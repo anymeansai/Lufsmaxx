@@ -5,6 +5,7 @@
 // Runs against the real processor. Never asks the real store: real update checks are turned off
 // first thing in main().
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
@@ -29,6 +30,10 @@
 #include "ui/Panels.h"
 #include "update/UpdateSettings.h"
 #include "update/UpdateUI.h"
+
+#if LUFSMAXX_ACTIVATION
+ #include "activation/ActivationUI.h"
+#endif
 
 namespace
 {
@@ -973,8 +978,25 @@ T* findIn (juce::Component& root, const juce::String& title = {})
     return nullptr;
 }
 
+/** The notice's visible boxes in its parent's coordinates: the text, a visible Download key
+    (without its shadow margin) and the x's whole box. */
+std::vector<juce::Rectangle<int>> noticeBoxes (update::NoticeBar& bar)
+{
+    std::vector<juce::Rectangle<int>> boxes { bar.getTextArea() + bar.getPosition() };
+
+    for (auto* key : findAll<ui::KeyButton> (bar))
+        if (key->isVisible())
+            boxes.push_back (key->getBounds().reduced (ember::keyMargin) + bar.getPosition());
+
+    for (auto* glyph : findAll<ui::GlyphButton> (bar))
+        boxes.push_back (glyph->getBounds() + bar.getPosition());
+
+    return boxes;
+}
+
 /** The notice in the editor's header of both views: where it sits, what it shows, its keys, the
-    overlay rule, server messages and view switches. The editor is told the notice directly. */
+    packing, the overlay rule, server messages and view switches. The editor is told the notice
+    directly. */
 void testUpdateNotice()
 {
     section ("update notice");
@@ -988,22 +1010,29 @@ void testUpdateNotice()
     LufsMaxxProcessor p;
     p.licence.reset();   // no key-entry screen over the editor
 
+    const auto& url = plainNotice.url;
     const auto longMessage = update::cleanMessage (juce::String (
         "LufsMaxx 0.10.2 adds a fifth Style, a faster Response range and fixes a crash when closing the plug-in "
         "in some hosts. Please update."));
-    const update::Notice longNotice { "0.10.2", longMessage, plainNotice.url, true };
-    const update::Notice shortNotice { "0.10.2", "LufsMaxx 0.10.2 is out", plainNotice.url, true };
-    const update::Notice noVersionNotice { "0.10.2", "Fixes a crash in Logic, please update", plainNotice.url, true };
-    const update::Notice tinyNotice { "0.10.2", "0.10.2 is out", plainNotice.url, true };
-    const update::Notice longVersionNotice { "2026.12.31.1234", "LufsMaxx 2026.12.31.1234 is available", plainNotice.url, false };
+    const update::Notice noLink { "0.10.2", "LufsMaxx 0.10.2 is available", {}, false };
+    const update::Notice ver10 { "10.10.10.1", "LufsMaxx 10.10.10.1 is available", url, false };
+    const update::Notice longNotice { "0.10.2", longMessage, url, true };
+    const update::Notice shortNotice { "0.10.2", "LufsMaxx 0.10.2 is out", url, true };
+    const update::Notice oneLongWord { "0.10.2", "Supercalifragilisticexpialidociouslyimproved release", url, true };
+    const update::Notice ver11Message { "10.10.10.10", "Version 10.10.10.10 adds a fifth Style and fixes a crash, please update", url, true };
+    const update::Notice ver11 { "10.10.10.10", "LufsMaxx 10.10.10.10 is available", url, false };
+    const update::Notice ver39 { "999999999.999999999.999999999.999999999",
+                                 "LufsMaxx 999999999.999999999.999999999.999999999 is available", url, false };
+
+    expect (longMessage.length() > 120 && longMessage.endsWith ("Please update."),
+            "the 132-character message is kept whole (the hover help shows it all): \"" + longMessage.getLastCharacters (20) + "\"");
 
     for (const auto view : { View::full, View::compact })
     {
         const auto compact = view == View::compact;
         const juce::String name (compact ? "compact: " : "full: ");
-        const auto expectedBounds = compact ? update::NoticeBar::compactBounds : update::NoticeBar::fullBounds;
-        const auto headerHeight = compact ? 32 : 40;
-        const auto viewWidth = compact ? Editor::compactWidth : Editor::baseWidth;
+        const auto expectedBounds = compact ? juce::Rectangle<int> { 98, 0, 176, 32 } : juce::Rectangle<int> { 140, 0, 248, 40 };
+        const auto& layout = update::NoticeBar::layoutFor (compact);
 
         p.setEditorLayout ({ view, Editor::sizeFor (view, 1.0) });
         Editor editor (p);
@@ -1018,15 +1047,24 @@ void testUpdateNotice()
 
         auto* bar = shown.front();
         auto* content = bar->getParentComponent();
-        expect (bar->getBounds() == expectedBounds && bar->getBottom() <= headerHeight && bar->getRight() <= viewWidth,
-                name + "in the header, where the company name is printed");
+        expect (bar->getBounds() == expectedBounds && (compact ? update::NoticeBar::compactBounds : update::NoticeBar::fullBounds) == expectedBounds,
+                name + "the bounds of the table");
+        expect (bar->getRight() <= (compact ? 274 : 388), name + "ends at " + juce::String (bar->getRight()));
+        expect (bar->getTextSize() >= 8.0f && bar->getNumberSize() >= 8.0f, name + "the text is 8 pt or more");
+        expect (layout.textX - layout.lampCentre.x >= 8.0f, name + "the text starts 8 or more right of the lamp's centre (its glow stays clear)");
 
-        // It covers nothing: no other key and not the preset display overlap its text or keys.
-        std::vector<juce::Rectangle<int>> own { bar->getTextArea() + bar->getPosition() };
+        // The keys: Download a TextKey (full) or an IconKey (compact), both named "Download"; the
+        // dismiss x a flat GlyphButton named "Dismiss".
+        auto* download = findIn<ui::KeyButton> (*bar, "Download");
+        auto* dismiss = findIn<ui::GlyphButton> (*bar, "Dismiss");
+        expect (download != nullptr && (compact ? dynamic_cast<ui::IconKey*> (download) != nullptr : dynamic_cast<ui::TextKey*> (download) != nullptr),
+                name + (compact ? "Download is an IconKey" : "Download is a TextKey"));
+        expect (dismiss != nullptr && findIn<ui::KeyButton> (*bar, "Dismiss") == nullptr, name + "the x is a GlyphButton, no key");
 
-        for (auto* key : findAll<ui::KeyButton> (*bar))
-            own.push_back (key->getBounds().reduced (ember::keyMargin) + bar->getPosition());
+        if (download == nullptr || dismiss == nullptr)
+            continue;
 
+        // It covers nothing, and stays clear of the preset group's first key ("<").
         auto overlaps = 0;
 
         for (auto* key : findAll<ui::KeyButton> (*content))
@@ -1036,33 +1074,76 @@ void testUpdateNotice()
 
             const auto area = content->getLocalArea (key, key->getLocalBounds().reduced (ember::keyMargin));
 
-            for (const auto& mine : own)
+            for (const auto& mine : noticeBoxes (*bar))
                 if (mine.intersects (area))
                     ++overlaps;
         }
 
         for (auto* display : findAll<ui::PresetDisplay> (*content))
-            for (const auto& mine : own)
+            for (const auto& mine : noticeBoxes (*bar))
                 if (mine.intersects (content->getLocalArea (display, display->getLocalBounds())))
                     ++overlaps;
 
         expect (overlaps == 0, name + "covers no other control");
 
-        expect (bar->getShownText() == (compact ? "0.10.2 is available" : "LufsMaxx 0.10.2 is available"),
-                name + "shows \"" + bar->getShownText() + "\" (" + juce::String (bar->getShownWidth(), 1) + " of "
-                + juce::String (bar->getTextArea().getWidth()) + " units)");
-        expect (bar->getShownWidth() <= (float) bar->getTextArea().getWidth(), name + "the text fits");
-        expect (bar->getTooltip().contains (plainNotice.text), name + "the hover help holds the whole text");
+        if (auto* previous = findIn<ui::IconKey> (*content, "Previous preset"))
+        {
+            const auto previousKey = content->getLocalArea (previous, previous->getLocalBounds().reduced (ember::keyMargin));
+            auto touching = 0;
+
+            for (auto* child : bar->getChildren())
+                if ((child->getBounds() + bar->getPosition()).intersects (previousKey))
+                    ++touching;
+
+            expect (touching == 0 && bar->getRight() <= previousKey.getX(), name + "no part of the notice reaches the \"<\" key");
+        }
+
+        /** The rules every line obeys: the text box exactly as wide as the text, the keys packed
+            after it, the x inside the bar, the whole text in the hover help. */
+        const auto checkLayout = [&] (update::NoticeBar& b, const update::Notice& n, const juce::String& what)
+        {
+            const auto withDownload = n.url.isNotEmpty();
+            const auto text = b.getTextArea();
+            auto* d = findIn<ui::KeyButton> (b, "Download");
+            auto* x = findIn<ui::GlyphButton> (b, "Dismiss");
+
+            expect (text.getWidth() == (int) std::ceil (b.getShownWidth()), what + ": the text box is as wide as the text ("
+                                                                             + juce::String (b.getShownWidth(), 2) + ")");
+            expect (b.getShownWidth() <= (float) b.maxTextWidth (withDownload), what + ": the text fits ("
+                                                                                + juce::String (b.getShownWidth(), 1) + " of "
+                                                                                + juce::String (b.maxTextWidth (withDownload)) + ")");
+            expect (b.isDownloadShown() == withDownload && d != nullptr && d->isVisible() == withDownload,
+                    what + (withDownload ? ": Download shows" : ": no Download"));
+
+            if (d == nullptr || x == nullptr)
+                return;
+
+            if (withDownload)
+            {
+                const auto key = d->getBounds().reduced (ember::keyMargin);
+                expect (key.getX() == text.getRight() + layout.gapText && key.getWidth() == layout.downloadKey.getWidth()
+                            && key.getY() == layout.downloadKey.getY() && key.getHeight() == layout.downloadKey.getHeight(),
+                        what + ": Download packed after the text");
+                expect (x->getX() == key.getRight() + layout.gapKeys, what + ": the x packed after Download");
+            }
+            else
+            {
+                expect (x->getX() == text.getRight() + layout.gapNoDownload, what + ": the x packed after the text ("
+                                                                             + juce::String (layout.gapNoDownload) + ")");
+            }
+
+            expect (x->getBounds().withX (0) == layout.closeBox.withX (0) && x->getRight() <= b.getWidth(),
+                    what + ": the x's box, inside the bar");
+            expect (! b.hitTest (x->getRight() + 4, x->getBounds().getCentreY()), what + ": right of the x lets clicks through");
+            expect (b.getTooltip().contains (n.text), what + ": the whole text is in the hover help");
+        };
+
+        expect (bar->getShownText() == "LufsMaxx 0.10.2 is available" && juce::exactlyEqual (bar->getSqueeze(), 1.0f) && bar->getShownVersion() == "0.10.2",
+                name + "newer: \"" + bar->getShownText() + "\", not squeezed, the version in DM Mono");
+        checkLayout (*bar, plainNotice, name + "newer");
 
         // Download and dismiss. The dismiss handler empties the editor's notice before it reads
         // the one it was given: it must have been handed a copy.
-        auto* download = findIn<ui::TextKey> (*bar);
-        auto* dismiss = findIn<ui::IconKey> (*bar, "Dismiss");
-        expect (download != nullptr && dismiss != nullptr, name + "Download and Dismiss keys");
-
-        if (download == nullptr || dismiss == nullptr)
-            continue;
-
         juce::StringArray opened;
         editor.onUpdateDownload = [&opened] (const update::Notice& n) { opened.add (n.url); };
         download->onClick();
@@ -1088,47 +1169,92 @@ void testUpdateNotice()
         shown = visibleNotices (editor);
         expect (shown.size() == 1 && shown.front()->getBounds() == expectedBounds, name + "back when the overlay goes");
 
-        // Server messages. The full view shows the message, cut with an ellipsis when it does not
-        // fit; the compact view shows it only when it fits whole, else the built line. The version
-        // is in DM Mono wherever it stands whole; the whole message is in the hover help.
-        enum class Match { exact, cut, start };   // the line itself; a start of it and an ellipsis; anything starting with it
-        struct Case { update::Notice notice; juce::String full; Match fullMatch; juce::String compact; Match compactMatch; juce::String version; };
-
-        const Case cases[] = {
-            { longNotice, longMessage, Match::cut, "0.10.2 is available", Match::exact, "0.10.2" },
-            { shortNotice, "LufsMaxx 0.10.2 is out", Match::exact, "0.10.2 is available", Match::exact, "0.10.2" },
-            { noVersionNotice, noVersionNotice.text, Match::cut, "0.10.2 is available", Match::exact, "0.10.2" },
-            { tinyNotice, "0.10.2 is out", Match::exact, "0.10.2 is out", Match::exact, "0.10.2" },
-            { longVersionNotice, "2026.12.31.1234", Match::start, "2026.12.31.1234", Match::start, "2026.12.31.1234" },
+        // Every kind of line.
+        const auto showNotice = [&] (const update::Notice& n) -> update::NoticeBar*
+        {
+            editor.setUpdateNotice (n);
+            const auto bars = visibleNotices (editor);
+            expect (bars.size() == 1, name + "one notice for \"" + n.text + "\"");
+            return bars.size() == 1 ? bars.front() : nullptr;
         };
 
-        const juce::String ellipsis (juce::CharPointer_UTF8 ("\xe2\x80\xa6"));
-
-        for (const auto& c : cases)
+        /** True if `line` is a start of `message` that ends at a word end, plus the ellipsis. */
+        const auto isWordCut = [] (const juce::String& line, const juce::String& message)
         {
-            editor.setUpdateNotice (c.notice);
-            shown = visibleNotices (editor);
+            if (! line.endsWith (update::ellipsis))
+                return false;
 
-            if (shown.size() != 1)
-            {
-                expect (false, name + "one notice for \"" + c.notice.text + "\"");
-                continue;
-            }
+            const auto start = line.dropLastCharacters (update::ellipsis.length());
+            const auto next = message[start.length()];
+            return start.isNotEmpty() && message.startsWith (start) && start.length() < message.length()
+                   && (next == ' ' || juce::String (",;:.-").containsChar (next)) && ! juce::String (" ,;:.-").containsChar (start.getLastCharacter());
+        };
 
-            auto* b = shown.front();
+        if (auto* b = showNotice (noLink))
+        {
+            expect (b->getShownText() == "LufsMaxx 0.10.2 is available" && ! b->isDownloadShown(), name + "no installer link: no Download");
+            checkLayout (*b, noLink, name + "no installer link");
+            auto* x = findIn<ui::GlyphButton> (*b, "Dismiss");
+            expect (x != nullptr && x->getX() == b->getTextArea().getRight() + (compact ? 5 : 6), name + "the x 6 (compact 5) after the text");
+        }
+
+        if (auto* b = showNotice (ver10))
+        {
+            const auto what = name + "a 10-character version: \"" + b->getShownText() + "\" at " + juce::String (b->getSqueeze(), 3);
+            expect (b->getShownText() == ver10.text && b->getSqueeze() >= 0.85f && b->getSqueeze() < 1.0f && b->getShownVersion() == "10.10.10.1", what);
+            checkLayout (*b, ver10, name + "a 10-character version");
+        }
+
+        if (auto* b = showNotice (longNotice))
+        {
+            expect (isWordCut (b->getShownText(), longMessage) && juce::exactlyEqual (b->getSqueeze(), 1.0f),
+                    name + "a long message is cut at a word end: \"" + b->getShownText() + "\"");
+            checkLayout (*b, longNotice, name + "a long message");
+        }
+
+        if (auto* b = showNotice (shortNotice))
+        {
+            expect (b->getShownText() == shortNotice.text && b->getShownVersion() == "0.10.2", name + "a short message, whole: \"" + b->getShownText() + "\"");
+            checkLayout (*b, shortNotice, name + "a short message");
+        }
+
+        if (auto* b = showNotice (oneLongWord))
+        {
+            expect (b->getShownText() == "LufsMaxx 0.10.2 is available", name + "a first word that does not fit: the built sentence, \"" + b->getShownText() + "\"");
+            checkLayout (*b, oneLongWord, name + "a first word that does not fit");
+        }
+
+        if (auto* b = showNotice (ver11))
+        {
+            // Full: the sentence fits at a squeeze of 0.85 or more. Compact: it does not, so the line
+            // drops the product name. Either way the version shows whole, and the hover help holds
+            // the whole sentence.
             const auto text = b->getShownText();
-            const auto& expected = compact ? c.compact : c.full;
-            const auto match = compact ? c.compactMatch : c.fullMatch;
-            const auto matches = match == Match::exact ? text == expected
-                               : match == Match::start ? text.startsWith (expected)
-                               : text.endsWith (ellipsis) && text.length() > 12 && expected.startsWith (text.dropLastCharacters (1));
-            const juce::String what = name + "\"" + c.notice.text.substring (0, 24) + "\": shows \"" + text + "\" ("
-                                      + juce::String (b->getShownWidth(), 1) + " of " + juce::String (b->getTextArea().getWidth()) + " units)";
+            const auto what = name + "an 11-character version, no message: \"" + text + "\" at " + juce::String (b->getSqueeze(), 3);
+            expect ((text == ver11.text || text == "10.10.10.10 is available") && b->getShownVersion() == "10.10.10.10"
+                        && b->getSqueeze() >= 0.85f, what);
+            expect (compact ? text == "10.10.10.10 is available" : text == ver11.text, what + " (full: the sentence; compact: without the name)");
+            checkLayout (*b, ver11, name + "an 11-character version");
+        }
 
-            expect (matches, what);
-            expect (b->getShownWidth() <= (float) b->getTextArea().getWidth(), what + ": it fits");
-            expect (b->getShownVersion() == (text.contains (c.version) ? c.version : juce::String()), what + ": the version in DM Mono");
-            expect (b->getTooltip().contains (c.notice.text), what + ": the whole text is in the hover help");
+        if (auto* b = showNotice (ver39))
+        {
+            // Too long for any line: the version-first line, squeezed to 0.85 and clipped at the
+            // widest text box; the keys follow that box, and the hover help has it all.
+            const auto box = b->getTextArea();
+            auto* x = findIn<ui::GlyphButton> (*b, "Dismiss");
+            expect (b->getShownText() == ver39.version + " is available" && juce::exactlyEqual (b->getSqueeze(), 0.85f)
+                        && box.getWidth() == b->maxTextWidth (true),
+                    name + "a 39-character version: \"" + b->getShownText() + "\", clipped at " + juce::String (box.getWidth()));
+            expect (x != nullptr && x->getRight() <= b->getWidth() && b->getTooltip().contains (ver39.text),
+                    name + "a 39-character version: the x inside the bar, the whole sentence in the hover help");
+        }
+
+        if (auto* b = showNotice (ver11Message))
+        {
+            expect (isWordCut (b->getShownText(), ver11Message.text) && juce::exactlyEqual (b->getSqueeze(), 1.0f),
+                    name + "an 11-character version with a long message: \"" + b->getShownText() + "\"");
+            checkLayout (*b, ver11Message, name + "an 11-character version with a message");
         }
 
         // A view switch with a notice up: the other view's header shows it too.
@@ -1141,6 +1267,74 @@ void testUpdateNotice()
         const auto otherBounds = compact ? update::NoticeBar::fullBounds : update::NoticeBar::compactBounds;
         expect (shown.size() == 1 && shown.front()->getBounds() == otherBounds && editor.getUpdateNotice() == plainNotice,
                 name + "a view switch keeps the notice");
+    }
+}
+
+/** Where the notice takes the mouse: the whole x box (routed as a real click is), a Download key
+    without its shadow margin, nothing right of the x. Both views, with and without Download. */
+void testNoticeHit()
+{
+    section ("update notice: where it takes the mouse");
+    using View = LufsMaxxProcessor::EditorView;
+    using Editor = LufsMaxxEditor;
+
+    LufsMaxxProcessor p;
+    p.licence.reset();
+
+    for (const auto view : { View::full, View::compact })
+    {
+        for (const auto withDownload : { true, false })
+        {
+            const auto compact = view == View::compact;
+            const juce::String name = juce::String (compact ? "compact" : "full") + (withDownload ? ", with Download: " : ", no Download: ");
+            p.setEditorLayout ({ view, Editor::sizeFor (view, 1.0) });
+            Editor editor (p);
+            editor.setUpdateNotice (update::Notice { "0.10.2", "LufsMaxx 0.10.2 is available", withDownload ? plainNotice.url : juce::String(), false });
+
+            const auto shown = visibleNotices (editor);
+            auto* bar = shown.size() == 1 ? shown.front() : nullptr;
+            auto* x = bar != nullptr ? findIn<ui::GlyphButton> (*bar, "Dismiss") : nullptr;
+            auto* download = bar != nullptr ? findIn<ui::KeyButton> (*bar, "Download") : nullptr;
+            expect (x != nullptr && download != nullptr && download->isVisible() == withDownload, name + "the notice and its keys");
+
+            if (x == nullptr || download == nullptr)
+                continue;
+
+            auto dismissals = 0;
+            editor.onUpdateDismiss = [&dismissals] (const update::Notice&) { ++dismissals; };
+
+            const auto box = x->getBounds();
+            const juce::Point<int> points[] = { box.getCentre(), box.getTopLeft() + juce::Point<int> (1, 1),
+                                                { box.getRight() - 2, box.getY() + 1 }, { box.getX() + 1, box.getBottom() - 2 },
+                                                box.getBottomRight() - juce::Point<int> (2, 2) };
+
+            for (const auto& point : points)
+            {
+                const auto where = name + "(" + point.toString() + ")";
+                expect (bar->hitTest (point.x, point.y), where + ": the bar takes the click");
+
+                auto* target = bar->getComponentAt (point);
+                expect (target == x, where + ": it reaches the x");
+
+                if (auto* button = dynamic_cast<juce::Button*> (target); button != nullptr && button->onClick != nullptr)
+                {
+                    const auto before = dismissals;
+                    button->onClick();
+                    expect (dismissals == before + 1, where + ": the editor's onUpdateDismiss once");
+                }
+            }
+
+            if (withDownload)
+            {
+                const auto key = download->getBounds().reduced (ember::keyMargin);
+                expect (bar->hitTest (key.getCentreX(), key.getCentreY()), name + "Download's centre takes the click");
+                expect (! bar->hitTest (key.getCentreX(), key.getBottom() + 2), name + "Download's shadow margin does not");
+            }
+
+            expect (! bar->hitTest (x->getRight() + 4, box.getCentreY()), name + "right of the x lets clicks through");
+            expect (x->getMouseCursor() == juce::MouseCursor::PointingHandCursor, name + "the x has the pointing hand");
+            editor.onUpdateDismiss = nullptr;
+        }
     }
 }
 
@@ -1393,8 +1587,8 @@ void testHttpTransport()
 
 //==============================================================================
 /** The shared checker with several editors, through the test seam: a fake store, a temporary
-    settings file, a fixed clock and a queue the test drains itself (this program has no message
-    loop, so juce::MessageManager::callAsync would never deliver). */
+    user settings file, a fixed clock and a queue the test drains itself (this program has no
+    message loop, so juce::MessageManager::callAsync would never deliver). */
 struct UpdateEditorsFixture
 {
     enum class Mode { answer, blockUntilReleased, blockUntilCancelled };
@@ -1450,7 +1644,7 @@ struct UpdateEditorsFixture
         juce::WaitableEvent cancelledEvent { true };
     };
 
-    UpdateEditorsFixture()
+    explicit UpdateEditorsFixture (int startDelayMs = 1)
     {
         folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("lufsmaxx-update-editor-test", "");
         file = folder.getChildFile ("Anymeans").getChildFile ("LufsMaxx").getChildFile ("Settings.xml");
@@ -1467,7 +1661,7 @@ struct UpdateEditorsFixture
             const std::scoped_lock lock (queueMutex);
             queue.push_back (std::move (f));
         };
-        config.startDelayMs = 1;
+        config.startDelayMs = startDelayMs;
         config.timeoutMs = 2000;
         update::setPluginConfigForTests (config);
     }
@@ -1563,7 +1757,7 @@ void testUpdateEditors()
         expect (pa->updateChecker != nullptr && pb->updateChecker != nullptr && &pa->updateChecker->checker.get() == &pb->updateChecker->checker.get(),
                 "both processors keep the one shared checker");
 
-        auto* dismiss = findIn<ui::IconKey> (*visibleNotices (*a).front(), "Dismiss");
+        auto* dismiss = findIn<ui::GlyphButton> (*visibleNotices (*a).front(), "Dismiss");
         expect (dismiss != nullptr && dismiss->onClick != nullptr, "the Dismiss key");
 
         if (dismiss != nullptr && dismiss->onClick != nullptr)
@@ -1654,6 +1848,296 @@ void testUpdateEditors()
         expect (c->onUpdateDownload == nullptr && c->onUpdateDismiss == nullptr, "a hook clears the editor's callbacks when it goes");
         c.reset();
     }
+}
+
+//==============================================================================
+/** Processors as a host makes them, without the licence screen. */
+std::unique_ptr<LufsMaxxProcessor> makeHostedProcessor (LufsMaxxProcessor::EditorView view)
+{
+    auto p = std::make_unique<LufsMaxxProcessor>();
+    p->licence.reset();
+    p->setEditorLayout ({ view, LufsMaxxEditor::sizeFor (view, 1.0) });
+    return p;
+}
+
+/** The "Check for updates" switch in the About and settings panel, both views, with the shared
+    checker on a fake store. */
+void testUpdateSwitch()
+{
+    section ("update switch (About and settings)");
+    using View = LufsMaxxProcessor::EditorView;
+    using Editor = LufsMaxxEditor;
+
+    UpdateEditorsFixture f;
+
+    for (const auto view : { View::full, View::compact })
+    {
+        f.fresh();
+        const auto compact = view == View::compact;
+        const juce::String name (compact ? "compact: " : "full: ");
+
+        auto pa = makeHostedProcessor (view), pb = makeHostedProcessor (view == View::full ? View::compact : View::full);
+        auto a = std::make_unique<Editor> (*pa);
+        auto b = std::make_unique<Editor> (*pb);
+        expect (f.pump ([&] { return visibleNotices (*a).size() == 1 && visibleNotices (*b).size() == 1; }),
+                name + "the notice shows in both editors");
+
+        auto* panel = findIn<ui::AboutPanel> (*a);
+        auto* sw = panel != nullptr ? &panel->getUpdateSwitch() : nullptr;
+        expect (sw != nullptr && sw->isVisible() && sw->getToggleState() && a->getUpdateSwitch() == std::optional<bool> (true),
+                name + "with a hook the row shows, on");
+
+        if (panel == nullptr || sw == nullptr)
+            continue;
+
+        // The panel opens from the "About and settings" key: the hook reads the file again.
+        auto opened = 0;
+        const auto hookOpened = a->onAboutOpened;
+        a->onAboutOpened = [&opened, hookOpened] { ++opened; if (hookOpened != nullptr) hookOpened(); };
+        auto* aboutKey = findIn<ui::IconKey> (*a, "About and settings");
+        expect (aboutKey != nullptr && aboutKey->getTooltip() == "About and settings\nProduct, version, licence and the update check.",
+                name + "the About and settings key");
+
+        if (aboutKey != nullptr && aboutKey->onClick != nullptr)
+            aboutKey->onClick();
+
+        expect (panel->isVisible() && opened == 1, name + "showing the panel calls onAboutOpened once");
+        a->onAboutOpened = hookOpened;
+        f.pump ([&] { return ! pa->updateChecker->checker->isBusy(); });
+
+        // Geometry: inside the card, clear of the licence area and Close; room for the glow.
+        a->setAboutExtra (std::make_unique<juce::Component>());
+        const auto card = panel->getCardArea();
+        const auto extra = panel->getExtraArea();
+        const auto switchBox = sw->getBounds();
+        auto* close = findIn<ui::FlatButton> (*panel, "Close");
+        expect (card.getHeight() == (compact ? 224 : 356) && card.getWidth() == (compact ? 616 : 440), name + "the card with the row: " + card.toString());
+        expect (card.contains (switchBox), name + "the switch " + switchBox.toString() + " lies inside the card");
+        expect (extra.getWidth() == 392 && extra.getHeight() == 96 && ! extra.intersects (switchBox),
+                name + "the switch clear of the licence area " + extra.toString());
+        expect (close != nullptr && ! close->getBounds().intersects (switchBox), name + "the switch clear of Close");
+        expect (sw->getWidth() == sw->getIdealWidth() && sw->getHeight() == 26, name + "the switch at its ideal size");
+        expect ((float) sw->getIdealWidth() >= sw->getTrack().getRight() + 6.0f, name + "room right of the track for the ON glow");
+        expect ((float) sw->getLabelBox().getWidth() >= ember::textWidth (sw->getLabelFont(), "Check for updates") + 0.5f,
+                name + "the label box holds the label");
+        expect (sw->getTooltip().startsWith ("Check for updates\n") && sw->getTooltip().contains ("Only the product ID is sent"),
+                name + "the switch's hover help");
+
+        const auto handler = static_cast<juce::Component&> (*sw).createAccessibilityHandler();
+        expect (handler != nullptr && handler->getRole() == juce::AccessibilityRole::toggleButton && sw->getTitle() == "Check for updates",
+                name + "a toggle button titled \"Check for updates\" for accessibility");
+
+        // Off in one editor: the notice goes from both at once, the other switch follows.
+        auto* otherPanel = findIn<ui::AboutPanel> (*b);
+        sw->setToggleState (false, juce::sendNotificationSync);
+        expect (visibleNotices (*a).empty() && visibleNotices (*b).empty() && ! a->getUpdateNotice().has_value() && ! b->getUpdateNotice().has_value(),
+                name + "switched off: the notice goes from both editors at once");
+        expect (otherPanel != nullptr && ! otherPanel->getUpdateSwitch().getToggleState() && b->getUpdateSwitch() == std::optional<bool> (false),
+                name + "the other editor's switch is off too");
+
+        auto& checker = pa->updateChecker->checker.get();
+        expect (f.pump ([&] { return checker.isSwitchSaved() && ! checker.isWriting(); }), name + "the choice is written");
+        const juce::PropertiesFile::Options options;
+        expect (juce::PropertiesFile (f.file, options).getValue (update::Settings::key::updateCheck) == "0",
+                name + "the user settings file says updateCheck=\"0\"");
+
+        const auto getsBefore = f.store.gets.load();
+        const auto transportsBefore = f.store.transports.load();
+        f.store.gets = 0;
+        auto pc = makeHostedProcessor (view);
+        auto c = std::make_unique<Editor> (*pc);
+        f.pump ([] { return false; }, 100);
+        expect (f.store.gets == 0 && f.store.transports == transportsBefore && ! checker.isBusy(), name + "a third editor opens: no request");
+        expect (getsBefore == 1, name + "one request in all");
+
+        // Without a hook the row is hidden and the tall card is as before.
+        c.reset();
+        a->setUpdateSwitch (std::nullopt);
+        expect (! sw->isVisible() && panel->getCardArea().getHeight() == (compact ? 224 : 336), name + "no hook: no row, the card as before");
+        a->setUpdateSwitch (checker.isCheckOn());
+        expect (sw->isVisible() && ! sw->getToggleState(), name + "shown again, off");
+    }
+}
+
+/** The panel opens before the first check has read the user settings file (in the start delay):
+    it reads the file at once, so the switch never shows the default over the user's choice. */
+void testPanelInStartDelay()
+{
+    section ("update switch: the panel opens during the start delay");
+    using View = LufsMaxxProcessor::EditorView;
+    using Editor = LufsMaxxEditor;
+
+    for (const auto view : { View::full, View::compact })
+    {
+        const juce::String name (view == View::compact ? "compact: " : "full: ");
+        UpdateEditorsFixture f (400);
+        expect (update::Settings (f.file).storeCheckOn (false), name + "the user settings file says off");
+
+        auto pa = makeHostedProcessor (view);
+        auto a = std::make_unique<Editor> (*pa);
+        auto& checker = pa->updateChecker->checker.get();
+        expect (checker.isBusy() && a->getUpdateSwitch() == std::optional<bool> (true),
+                name + "before any read: the start delay runs and the switch shows the default (on)");
+
+        auto* aboutKey = findIn<ui::IconKey> (*a, "About and settings");
+        expect (aboutKey != nullptr && aboutKey->onClick != nullptr, name + "the About and settings key");
+
+        if (aboutKey == nullptr || aboutKey->onClick == nullptr)
+            continue;
+
+        const auto start = juce::Time::getMillisecondCounter();
+        aboutKey->onClick();
+        const auto read = f.pump ([&] { return a->getUpdateSwitch() == std::optional<bool> (false); }, 2000);
+        const auto took = juce::Time::getMillisecondCounter() - start;
+        auto* panel = findIn<ui::AboutPanel> (*a);
+        expect (read && took < 200, name + "the panel reads the file at once: off after " + juce::String (took) + " ms (the delay is 400)");
+        expect (panel != nullptr && panel->isVisible() && ! panel->getUpdateSwitch().getToggleState(), name + "the panel's switch shows off");
+
+        f.pump ([] { return false; }, 700);
+        expect (f.store.gets == 0 && f.store.transports == 0 && ! checker.isBusy(), name + "off: no run follows, no request");
+        a.reset();
+        pa.reset();
+    }
+}
+
+/** Keyboard focus in About and settings: Close first, and Tab only among the panel's keys. */
+void testAboutFocus()
+{
+    section ("About and settings: keyboard focus and heading");
+    using View = LufsMaxxProcessor::EditorView;
+    using Editor = LufsMaxxEditor;
+
+    LufsMaxxProcessor p;
+    p.licence.reset();
+
+    for (const auto view : { View::full, View::compact })
+    {
+        const juce::String name (view == View::compact ? "compact: " : "full: ");
+        p.setEditorLayout ({ view, Editor::sizeFor (view, 1.0) });
+        Editor editor (p);
+        editor.setUpdateSwitch (true);
+
+        // A stand-in licence section with its Deactivate key.
+        auto extra = std::make_unique<juce::Component>();
+        auto deactivate = std::make_unique<juce::TextButton> ("Deactivate");
+        auto* deactivateKey = deactivate.get();
+        extra->addAndMakeVisible (*deactivate);
+        deactivate->setBounds (200, 30, 100, 26);
+        juce::Component::SafePointer<juce::Component> keepAlive (extra.get());
+        editor.setAboutExtra (std::move (extra));
+
+        auto* aboutKey = findIn<ui::IconKey> (editor, "About and settings");
+
+        if (aboutKey != nullptr && aboutKey->onClick != nullptr)
+            aboutKey->onClick();
+
+        auto* panel = findIn<ui::AboutPanel> (editor);
+        expect (panel != nullptr && panel->isVisible(), name + "the panel shows");
+
+        if (panel == nullptr)
+            continue;
+
+        auto& close = panel->getCloseButton();
+        auto& sw = panel->getUpdateSwitch();
+        const auto traverser = panel->createKeyboardFocusTraverser();
+        const auto all = traverser->getAllComponents (panel);
+        const auto has = [&all] (juce::Component* c) { return std::find (all.begin(), all.end(), c) != all.end(); };
+        expect (all.size() == 3 && has (&close) && has (&sw) && has (deactivateKey),
+                name + "Tab reaches Close, the switch and Deactivate (" + juce::String ((int) all.size()) + " keys)");
+
+        // From Close forwards and backwards: never a component outside the panel (the header).
+        auto outside = 0, steps = 0;
+
+        for (const auto forwards : { true, false })
+        {
+            for (auto* c = (juce::Component*) &close; c != nullptr && steps < 20; ++steps)
+            {
+                c = forwards ? traverser->getNextComponent (c) : traverser->getPreviousComponent (c);
+
+                if (c != nullptr && ! panel->isParentOf (c))
+                    ++outside;
+            }
+        }
+
+        expect (outside == 0, name + "Tab from Close never leaves the panel");
+        // The order Tab follows (it wraps from the last back to the first).
+        const auto nameOf = [&] (juce::Component* c) -> juce::String
+        { return c == &close ? "Close" : c == &sw ? "switch" : c == deactivateKey ? "Deactivate" : "other"; };
+        juce::StringArray order;
+
+        for (auto* c : all)
+            order.add (nameOf (c));
+
+        expect (order.joinIntoString (", ") == "Close, switch, Deactivate",
+                name + "Tab goes Close, the switch, Deactivate (" + order.joinIntoString (", ") + ")");
+        expect (close.getWantsKeyboardFocus() && panel->isKeyboardFocusContainer(), name + "Close takes the focus; the panel keeps Tab inside");
+        expect (! close.getMouseClickGrabsKeyboardFocus() && ! sw.getMouseClickGrabsKeyboardFocus(),
+                name + "a click does not take the focus (the focus ring follows the keyboard only)");
+
+        // The heading in the card's top margin, above the logo row and Close.
+        const auto card = panel->getCardArea();
+        const auto heading = panel->getHeadingArea();
+        expect (card.contains (heading) && heading.getY() >= card.getY() + 4 && heading.getBottom() <= card.getY() + 20
+                    && heading.getBottom() < close.getY() && heading.getX() == card.getX() + 24,
+                name + "the heading " + heading.toString() + " sits in the card's top margin, above Close " + close.getBounds().toString());
+    }
+}
+
+/** No update request while an overlay (the licence key screen) covers the only editor. */
+void testUpdateUnderOverlay()
+{
+    section ("update check under an overlay");
+    using View = LufsMaxxProcessor::EditorView;
+    using Editor = LufsMaxxEditor;
+
+    UpdateEditorsFixture f;
+    auto pa = makeHostedProcessor (View::full);
+    auto a = std::make_unique<Editor> (*pa);
+    a->setOverlay (std::make_unique<juce::Component>());   // before any timer runs: the 1 ms start delay has not fired
+    f.pump ([] { return false; }, 50);
+    auto& checker = pa->updateChecker->checker.get();
+    expect (f.store.transports == 0 && f.store.gets == 0 && checker.getOpenEditors() == 0, "an overlay over the only editor: no transport, no request");
+
+    a->setOverlay (nullptr);
+    expect (f.pump ([&] { return f.store.gets == 1 && ! checker.isBusy(); }), "the overlay goes: the check runs (1 request)");
+
+    a->setOverlay (std::make_unique<juce::Component>());
+    a->setOverlay (nullptr);
+    f.pump ([&] { return ! checker.isBusy(); });
+    f.pump ([] { return false; }, 30);
+    expect (f.store.gets == 1, "up and down again: still 1 request (once a day)");
+
+    auto pb = makeHostedProcessor (View::compact);
+    auto b = std::make_unique<Editor> (*pb);
+    expect (checker.getOpenEditors() == 2, "two editors open");
+    a->setOverlay (std::make_unique<juce::Component>());
+    expect (checker.getOpenEditors() == 1, "an overlay over the first: one counts");
+    a.reset();
+    expect (checker.getOpenEditors() == 1, "closing the first under its overlay leaves the second counted");
+    b.reset();
+    expect (checker.getOpenEditors() == 0, "and none once both are closed");
+    f.pump ([&] { return ! checker.isBusy(); });
+}
+
+/** One store address for everything, and the business name. */
+void testStoreUrl()
+{
+    section ("store address and company");
+
+   #if LUFSMAXX_ACTIVATION
+    expect (juce::String (activation::storeUrl) == LUFSMAXX_STORE_URL, "activation uses LUFSMAXX_STORE_URL");
+   #endif
+
+   #if LUFSMAXX_UPDATE_CHECK
+    expect (update::pluginConfig().url == update::versionUrl (LUFSMAXX_STORE_URL, LUFSMAXX_PRODUCT_ID),
+            "the update check asks LUFSMAXX_STORE_URL: " + update::pluginConfig().url);
+   #endif
+
+    // Only a build for the local mock store has an http:// address.
+    if (! juce::String (LUFSMAXX_STORE_URL).startsWith ("http://"))
+        expect (juce::String (LUFSMAXX_STORE_URL) == "https://store.anymeansaudio.com", "the store is " + juce::String (LUFSMAXX_STORE_URL));
+
+    expect (juce::String (JucePlugin_Manufacturer) == "AnyMeans Audio", "the company name is " + juce::String (JucePlugin_Manufacturer));
 }
 
 //==============================================================================
@@ -1816,8 +2300,14 @@ int main()
     testEditorView();
     testEditor();
     testUpdateNotice();
+    testNoticeHit();
     testHttpTransport();
     testUpdateEditors();
+    testUpdateSwitch();
+    testPanelInStartDelay();
+    testAboutFocus();
+    testUpdateUnderOverlay();
+    testStoreUrl();
     testMeterBridge();
     testAutoReset();
 

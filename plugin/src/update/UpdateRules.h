@@ -1,12 +1,14 @@
 #pragma once
 
+#include <functional>
 #include <optional>
 #include <vector>
 
 #include <juce_core/juce_core.h>
 
-/** The update check: once a day the plug-in asks the AnyMeans store whether a newer LufsMaxx is
-    out, and shows a small notice in the editor if one is (UpdateChecker.h, UpdateUI.h). */
+/** The update check: once a day the plug-in asks the AnyMeans Audio store whether a newer LufsMaxx
+    is out, and shows a small notice in the editor if one is (UpdateChecker.h, UpdateUI.h). The
+    user can turn it off in the About and settings panel ("Check for updates"). */
 namespace update
 {
 
@@ -14,14 +16,21 @@ namespace update
    tests can check every case. Any thread. */
 
 inline constexpr juce::int64 checkIntervalMs = 24 * 60 * 60 * 1000;   // at most one request a day
-inline constexpr int requestTimeoutMs = 5000;
-inline constexpr int watchdogMarginMs = 2000;    // the stream is cancelled at timeout + this
+inline constexpr int requestTimeoutMs = 5000;    // the whole request: the watchdog cancels it then
+inline constexpr int transportMarginMs = 500;    // the transport's own time-out is this much shorter, so it normally ends first
+inline constexpr int watchdogTickMs = 100;       // how often the watchdog looks while a request runs
+inline constexpr int followUpMarginMs = 1000;    // another process's request: read its reply this long after its time-out
 inline constexpr int startDelayMs = 3000;        // after the editor opens
 inline constexpr int maxReplyBytes = 16 * 1024;  // a bigger reply is ignored (the real one is ~400 bytes)
-inline constexpr int maxMessageLength = 120;     // characters, after cleaning
-inline constexpr int maxVersionLength = 15;      // characters of a normalised version the notice will show
+inline constexpr int maxMessageLength = 300;     // characters, after cleaning: what the hover help shows at most
+inline constexpr int maxDismissedVersions = 8;   // dismissed versions the user settings file keeps
 inline constexpr int maxUrlLength = 2048;
 inline constexpr const char* disableVariable = "LUFSMAXX_NO_UPDATE_CHECK";
+
+/** "…", the one ellipsis the update check prints. */
+inline const juce::String ellipsis { juce::CharPointer_UTF8 ("\xe2\x80\xa6") };
+
+inline bool isDigit (juce::juce_wchar c) noexcept   { return c >= '0' && c <= '9'; }
 
 /** A version as numbers: "0.10.2" -> { 0, 10, 2 }. Accepts surrounding spaces and one leading
     'v' or 'V'; 1 to 4 parts, each 1 to 9 digits. Anything else (letters, "-beta", "1..2", "1.")
@@ -63,47 +72,56 @@ juce::String safeHttpsUrl (const juce::var& value);
     controls and marks, zero-width characters, the soft hyphen, word joiners, invisible
     operators, tag characters) removed, runs of whitespace made one space,
     trimmed, cut to at most maxMessageLength characters when longer: before the word that does
-    not fit whole (unless that word is very long), then an ellipsis unless the cut ends a
-    sentence. Empty for anything else. */
+    not fit whole (unless that word is very long), then an ellipsis, so a cut always shows.
+    Empty for anything else. */
 juce::String cleanMessage (const juce::var& value);
 
+/** other: Linux and anything else, development only (LufsMaxx ships no installer there): it uses
+    the Mac link, so a development run shows what Mac users see. */
 enum class Platform { mac, windows, other };
 
 /** JUCE_MAC / JUCE_WINDOWS / anything else. */
 Platform thisPlatform() noexcept;
 
-/** The page the Download key opens: macOS downloadUrlMac, Windows downloadUrl, each falling
-    back to notesUrl; other platforms (Linux, where LufsMaxx ships no installer) notesUrl. Empty
-    when there is none. */
+/** The installer the Download key opens: Windows downloadUrl; macOS (and other, see Platform)
+    downloadUrlMac. Never notesUrl. Empty when the store sent none for this platform, or one that
+    failed safeHttpsUrl(): the notice then has no Download key. */
 juce::String downloadUrlFor (const Reply&, Platform);
 
 /** What the editor shows. */
 struct Notice
 {
     juce::String version;      // normalised, e.g. "0.10.2"
-    juce::String text;         // the server's message, or "LufsMaxx 0.10.2 is available"
-    juce::String url;          // safe https URL for this platform
+    juce::String text;         // the server's message, or builtText(): "LufsMaxx 0.10.2 is available"
+    juce::String url;          // the installer for this platform (safe https), or empty: no Download key
     bool fromServer = false;   // text is the server's message
 
     bool operator== (const Notice&) const = default;
 };
 
+/** True when `version` equals (compared as versions: "1.0" equals "1.0.0") one of `dismissed`.
+    Only that exact version: dismissing 0.10.3 does not hide 0.10.2. */
+bool isDismissed (const juce::String& version, const juce::StringArray& dismissed);
+
 /** The notice for `reply`, or nothing: no notice unless latestVersion is a version newer than
-    `currentVersion` (which must itself be a version), at most maxVersionLength characters once
-    normalised (a longer one could not be shown), not equal to `dismissedVersion` (compared as
-    versions: dismissing "1.0" also covers "1.0.0"), and there is a download URL for
-    `platform`. */
+    `currentVersion` (which must itself be a version) and not one of `dismissedVersions`
+    (isDismissed). The text is the store's message, or builtText() when there is none, whatever
+    the version's length (NoticeBar fits a long one on screen; the hover help holds it whole).
+    The notice holds the installer for `platform` (downloadUrlFor), or an empty url (no Download
+    key). */
 std::optional<Notice> noticeFor (const Reply& reply, const juce::String& currentVersion,
-                                 const juce::String& dismissedVersion, Platform platform,
+                                 const juce::StringArray& dismissedVersions, Platform platform,
                                  const juce::String& productName);
 
-/** The lines the notice may show, in order of preference. With a server message: the message,
-    then the three built forms. Without one: the three built forms, "LufsMaxx 0.10.2 is
-    available", "0.10.2 is available", "0.10.2 available". The full view shows the message
-    whenever there is one, cut with an ellipsis if it does not fit; the compact view, which has
-    room for about 15 characters, shows the first line that fits whole and cuts the last if none
-    does. The whole message is always in the hover help (UpdateUI.h). */
-juce::StringArray displayForms (const Notice&, const juce::String& productName);
+/** "<productName> <version> is available", for example "LufsMaxx 0.10.2 is available". */
+juce::String builtText (const juce::String& productName, const juce::String& version);
+
+/** The longest start of `text` that ends at a word end (before a space) and, with an ellipsis
+    added, passes `fits`; trailing spaces and , ; : . - are dropped before the ellipsis. A start
+    that would end on a one-letter word ("adds a…") steps back one more word, unless that word is
+    the first. Empty when not even the first word fits. (Text that fits whole is the caller's to
+    keep.) */
+juce::String cutAtWord (const juce::String& text, const std::function<bool (const juce::String&)>& fits);
 
 /** True when a check is due: never checked (lastCheckMs <= 0), a clock that went back
     (nowMs < lastCheckMs), or checkIntervalMs or more since. */

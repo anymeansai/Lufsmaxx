@@ -1,6 +1,6 @@
-// Tests for the update check: the rules, the settings file and the checker, with a fake store
-// (its own transport), temporary settings files and a fake clock. Nothing here touches the
-// network.
+// Tests for the update check: the rules, the user settings file and the checker, with a fake
+// store (its own transport), temporary user settings files and a fake clock. Nothing here touches
+// the network.
 
 #include <atomic>
 #include <cstdlib>
@@ -11,6 +11,10 @@
 #include <juce_core/juce_core.h>
 #include <juce_data_structures/juce_data_structures.h>
 #include <juce_events/juce_events.h>
+
+#if JUCE_LINUX || JUCE_BSD
+ #include <unistd.h>
+#endif
 
 #include "update/UpdateChecker.h"
 #include "update/UpdateRules.h"
@@ -43,8 +47,6 @@ constexpr const char* notesUrl = "https://www.example.invalid/lufsmaxx";
 constexpr juce::int64 hour = 60 * 60 * 1000;
 constexpr juce::int64 day = 24 * hour;
 constexpr juce::int64 t0 = 1765000000000;   // December 2025
-
-const juce::String ellipsis (juce::CharPointer_UTF8 ("\xe2\x80\xa6"));
 
 juce::String withChar (const juce::String& before, juce::juce_wchar c, const juce::String& after)
 {
@@ -196,8 +198,46 @@ bool pumpUntil (const std::function<bool()>& done, int timeoutMs = 5000)
 
 struct Counter final : Checker::Listener
 {
-    int calls = 0;
+    int calls = 0, switchCalls = 0;
     void updateNoticeChanged() override   { ++calls; }
+    void updateSwitchChanged() override   { ++switchCalls; }
+};
+
+/** Holds a run or the writer at a Checker::Pause until opened (Config::pauseForTests). Open
+    every point before a checker that uses it is destroyed. */
+struct Gate
+{
+    struct Point
+    {
+        std::atomic<bool> hold { false };
+        juce::WaitableEvent reached { true }, go { true };   // manual reset
+
+        void pass()
+        {
+            if (! hold)
+                return;
+
+            reached.signal();
+            go.wait (10000);
+        }
+
+        void close()        { go.reset(); reached.reset(); hold = true; }
+        void open()         { hold = false; go.signal(); }
+        bool isReached()    { return reached.wait (0); }
+    };
+
+    Point jobStart, beforeRequest, writer;
+
+    std::function<void (Checker::Pause)> function()
+    {
+        return [this] (Checker::Pause p)
+        {
+            (p == Checker::Pause::jobStart ? jobStart : p == Checker::Pause::beforeRequest ? beforeRequest : writer).pass();
+        };
+    }
+
+    void openAll()   { jobStart.open(); beforeRequest.open(); writer.open(); }
+    ~Gate()          { openAll(); }
 };
 
 /** A temporary folder with Anymeans/LufsMaxx/Settings.xml in it, a fake store and a fake clock. */
@@ -234,7 +274,7 @@ struct Fixture
         return pumpUntil ([&checker] { return ! checker.isBusy(); }, timeoutMs);
     }
 
-    /** A fresh start: no settings file, the store's counters back to 0, the clock at t0. */
+    /** A fresh start: no user settings file, the store's counters back to 0, the clock at t0. */
     void fresh()
     {
         folder.deleteRecursively();
@@ -359,13 +399,16 @@ void testReplies()
                 == juce::String (juce::CharPointer_UTF8 ("Caf\xc3\xa9 \xe2\x80\x94 \xe6\x96\xb0\xe7\x89\x88")),
             "visible non-ASCII text is kept");
 
-    const auto longMessage = messageOf (juce::String::repeatedString ("a", 300));
-    expect (longMessage.length() == maxMessageLength && longMessage.endsWith (ellipsis), "a 300-character message is cut to 120 with an ellipsis");
-    const auto words = messageOf (juce::String::repeatedString ("abcdefgh ", 40));   // the 120th character is inside a word
-    expect (words.length() == 13 * 9 && words.endsWith ("abcdefgh" + ellipsis),
+    const auto exact = juce::String::repeatedString ("a", maxMessageLength);
+    expect (messageOf (exact) == exact, "a message of exactly 300 characters is kept whole (the hover help shows it all)");
+    const auto longMessage = messageOf (juce::String::repeatedString ("a", 500));
+    expect (longMessage.length() == maxMessageLength && longMessage.endsWith (ellipsis), "a 500-character message is cut to 300 with an ellipsis");
+    const auto words = messageOf (juce::String::repeatedString ("abcdefgh ", 40));   // 359 characters; the 300th is inside a word
+    expect (words.length() == 33 * 9 && words.endsWith ("abcdefgh" + ellipsis),
             "a long message of words is cut before the word that does not fit: \"" + words + "\"");
-    const auto sentences = messageOf (juce::String::repeatedString ("One two three. ", 10));
-    expect (sentences.length() == 8 * 15 - 1 && sentences.endsWith ("three."), "a cut after a whole sentence has no ellipsis: \"" + sentences + "\"");
+    const auto sentences = messageOf (juce::String::repeatedString ("One two three. ", 20) + "Please update.");
+    expect (sentences.endsWith ("three" + ellipsis) && ! sentences.contains ("Please") && sentences.length() <= maxMessageLength,
+            "a cut after a whole sentence still shows an ellipsis (no dot before it): \"" + sentences.getLastCharacters (20) + "\"");
     expect (messageOf ("   \n\t ").isEmpty(), "a message of whitespace only: empty");
     expect (messageOf ("LufsMaxx 0.10.2 is out") == "LufsMaxx 0.10.2 is out", "a plain message is kept as sent");
 }
@@ -391,71 +434,124 @@ void testUrls()
             && safeHttpsUrl (juce::var (new juce::DynamicObject())).isEmpty(), "dropped: not a string");
 }
 
-// 4. Download per platform
+// 4. Download per platform: only the installer for this platform, never the product page
 void testDownloadUrls()
 {
     const auto full = newerReply();
-    expect (downloadUrlFor (full, Platform::mac) == macUrl, "macOS: downloadUrlMac");
-    expect (downloadUrlFor (full, Platform::windows) == windowsUrl, "Windows: downloadUrl");
-    expect (downloadUrlFor (full, Platform::other) == notesUrl, "other (Linux): notesUrl");
+    expect (downloadUrlFor (full, Platform::mac) == macUrl, "macOS + both links: downloadUrlMac");
+    expect (downloadUrlFor (full, Platform::windows) == windowsUrl, "Windows + both links: downloadUrl");
+    expect (downloadUrlFor (full, Platform::other) == macUrl, "other (Linux) + both links: downloadUrlMac");
 
     auto noMac = full;
     noMac.downloadUrlMac = {};
-    expect (downloadUrlFor (noMac, Platform::mac) == notesUrl, "macOS without its URL: notesUrl");
-
-    const auto httpMac = parseReply (replyJson ({ { "downloadUrlMac", "http://dl.example.invalid/a.pkg" } }));
-    expect (httpMac.has_value() && downloadUrlFor (*httpMac, Platform::mac) == notesUrl, "macOS with an http URL: notesUrl");
+    expect (downloadUrlFor (noMac, Platform::mac).isEmpty(), "macOS + only downloadUrl: empty (no notesUrl fallback)");
+    expect (downloadUrlFor (noMac, Platform::other).isEmpty(), "other + only downloadUrl: empty");
 
     auto noWindows = full;
     noWindows.downloadUrl = {};
-    expect (downloadUrlFor (noWindows, Platform::windows) == notesUrl, "Windows without its URL: notesUrl");
+    expect (downloadUrlFor (noWindows, Platform::windows).isEmpty(), "Windows + only downloadUrlMac: empty");
 
-    auto onlyInstallers = full;
-    onlyInstallers.notesUrl = {};
-    expect (downloadUrlFor (onlyInstallers, Platform::other).isEmpty()
-            && ! noticeFor (onlyInstallers, "0.4.1", {}, Platform::other, "LufsMaxx").has_value(),
-            "nothing usable for the platform: no notice");
+    auto onlyNotes = full;
+    onlyNotes.downloadUrl = {};
+    onlyNotes.downloadUrlMac = {};
 
-    const auto allHttp = parseReply (replyJson ({ { "downloadUrl", "http://a.invalid/x" }, { "downloadUrlMac", "http://a.invalid/y" },
-                                                  { "notesUrl", "http://a.invalid/z" } }));
-    expect (allHttp.has_value() && ! noticeFor (*allHttp, "0.4.1", {}, Platform::mac, "LufsMaxx").has_value(),
-            "every URL http: no notice");
+    for (const auto platform : { Platform::mac, Platform::windows, Platform::other })
+        expect (downloadUrlFor (onlyNotes, platform).isEmpty(), "only notesUrl: empty on every platform");
+
+    const auto httpMac = parseReply (replyJson ({ { "downloadUrlMac", "http://dl.example.invalid/a.pkg" } }));
+    expect (httpMac.has_value() && downloadUrlFor (*httpMac, Platform::mac).isEmpty(), "an unsafe http:// Mac link (through parseReply): empty");
+
+    const auto nullMac = parseReply (replyJson ({ { "downloadUrlMac", juce::var() } }));
+    expect (nullMac.has_value() && downloadUrlFor (*nullMac, Platform::mac).isEmpty()
+                && downloadUrlFor (*nullMac, Platform::windows) == windowsUrl,
+            "a null Mac link: empty on macOS, the Windows link on Windows");
 }
 
 // 5. Notice rules
 void testNotices()
 {
+    const juce::StringArray none;
     const auto reply = newerReply();
-    const auto notice = noticeFor (reply, "0.4.1", {}, Platform::other, "LufsMaxx");
-    expect (notice.has_value() && notice->text == "LufsMaxx 0.10.2 is available" && notice->url == notesUrl
-            && notice->version == "0.10.2" && ! notice->fromServer, "newer, not dismissed: the notice");
+    const auto notice = noticeFor (reply, "0.4.1", none, Platform::other, "LufsMaxx");
+    expect (notice.has_value() && notice->text == "LufsMaxx 0.10.2 is available" && notice->url == macUrl
+            && notice->version == "0.10.2" && ! notice->fromServer, "newer, not dismissed: the notice (Linux: the Mac link)");
+    expect (builtText ("LufsMaxx", "0.10.2") == "LufsMaxx 0.10.2 is available", "the built text");
 
-    expect (! noticeFor (newerReply ("0.4.1"), "0.4.1", {}, Platform::other, "LufsMaxx").has_value(), "the same version: none");
-    expect (! noticeFor (newerReply ("0.4.0"), "0.4.1", {}, Platform::other, "LufsMaxx").has_value(), "an older version: none");
-    expect (! noticeFor (Reply {}, "0.4.1", {}, Platform::other, "LufsMaxx").has_value(), "no release (null): none");
-    expect (! noticeFor (reply, "0.4.1", "0.10.2", Platform::other, "LufsMaxx").has_value(), "dismissed 0.10.2: none");
-    expect (! noticeFor (newerReply ("0.10.0"), "0.4.1", "0.10", Platform::other, "LufsMaxx").has_value(),
+    expect (! noticeFor (newerReply ("0.4.1"), "0.4.1", none, Platform::other, "LufsMaxx").has_value(), "the same version: none");
+    expect (! noticeFor (newerReply ("0.4.0"), "0.4.1", none, Platform::other, "LufsMaxx").has_value(), "an older version: none");
+    expect (! noticeFor (Reply {}, "0.4.1", none, Platform::other, "LufsMaxx").has_value(), "no release (null): none");
+    expect (! noticeFor (reply, "0.4.1", juce::StringArray { "0.10.2" }, Platform::other, "LufsMaxx").has_value(), "dismissed 0.10.2: none");
+    expect (! noticeFor (newerReply ("0.10.0"), "0.4.1", juce::StringArray { "0.10" }, Platform::other, "LufsMaxx").has_value(),
             "dismissed 0.10 covers 0.10.0");
-    expect (noticeFor (reply, "0.4.1", "0.9.0", Platform::other, "LufsMaxx").has_value(), "an older version dismissed: the notice");
-    expect (! noticeFor (reply, "unknown", {}, Platform::other, "LufsMaxx").has_value(), "this build's version not a version: none");
-    expect (! noticeFor (newerReply ("999999999.999999999.999999999.999999999"), "0.4.1", {}, Platform::other, "LufsMaxx").has_value(),
-            "a version longer than the notice can show (39 characters): none");
-    expect (noticeFor (newerReply ("2026.12.31.12345"), "0.4.1", {}, Platform::other, "LufsMaxx").has_value() == false
-                && noticeFor (newerReply ("2026.12.31.1234"), "0.4.1", {}, Platform::other, "LufsMaxx").has_value(),
-            "16 characters: none; 15: the notice");
+    expect (noticeFor (reply, "0.4.1", juce::StringArray { "0.9.0" }, Platform::other, "LufsMaxx").has_value(), "an older version dismissed: the notice");
+    expect (! noticeFor (reply, "unknown", none, Platform::other, "LufsMaxx").has_value(), "this build's version not a version: none");
+
+    // No installer for the platform: still a notice, without a Download link.
+    auto onlyNotes = reply;
+    onlyNotes.downloadUrl = {};
+    onlyNotes.downloadUrlMac = {};
+
+    for (const auto platform : { Platform::mac, Platform::windows, Platform::other })
+    {
+        const auto n = noticeFor (onlyNotes, "0.4.1", none, platform, "LufsMaxx");
+        expect (n.has_value() && n->url.isEmpty(), "no installer links: the notice, with an empty url");
+    }
+
+    auto noMac = reply;
+    noMac.downloadUrlMac = {};
+    const auto macNotice = noticeFor (noMac, "0.4.1", none, Platform::mac, "LufsMaxx");
+    const auto windowsNotice = noticeFor (noMac, "0.4.1", none, Platform::windows, "LufsMaxx");
+    expect (macNotice.has_value() && macNotice->url.isEmpty() && windowsNotice.has_value() && windowsNotice->url == windowsUrl,
+            "no Mac link: macOS without Download, Windows with");
+
+    // Any version length gives a notice (owner rule 4: newer and not dismissed); NoticeBar fits it.
+    expect (noticeFor (newerReply ("10.10.10.1"), "0.4.1", none, Platform::other, "LufsMaxx").has_value(),
+            "no message, a 10-character version: the notice");
+    const auto eleven = noticeFor (newerReply ("10.10.10.10"), "0.4.1", none, Platform::other, "LufsMaxx");
+    expect (eleven.has_value() && eleven->text == "LufsMaxx 10.10.10.10 is available" && ! eleven->fromServer,
+            "no message, an 11-character version: the notice, with the built sentence");
+    expect (noticeFor (newerReply ("999999999.999999999.999999999.999999999"), "0.4.1", none, Platform::other, "LufsMaxx").has_value(),
+            "no message, a 39-character version: the notice");
+
+    auto longVersion = newerReply ("10.10.10.10");
+    longVersion.message = "A new LufsMaxx is out";
+    const auto withLong = noticeFor (longVersion, "0.4.1", none, Platform::other, "LufsMaxx");
+    expect (withLong.has_value() && withLong->text == "A new LufsMaxx is out" && withLong->fromServer && withLong->version == "10.10.10.10",
+            "with a message, an 11-character version: the notice, whose text is the message");
 
     auto withMessage = reply;
     withMessage.message = "LufsMaxx 0.10.2 is out";
-    const auto fromServer = noticeFor (withMessage, "0.4.1", {}, Platform::other, "LufsMaxx");
+    const auto fromServer = noticeFor (withMessage, "0.4.1", none, Platform::other, "LufsMaxx");
     expect (fromServer.has_value() && fromServer->text == "LufsMaxx 0.10.2 is out" && fromServer->fromServer,
             "the server's message is the text");
+}
 
-    expect (notice.has_value() && displayForms (*notice, "LufsMaxx")
-                == juce::StringArray { "LufsMaxx 0.10.2 is available", "0.10.2 is available", "0.10.2 available" },
-            "display forms without a message: the three built forms");
-    expect (fromServer.has_value() && displayForms (*fromServer, "LufsMaxx")
-                == juce::StringArray { "LufsMaxx 0.10.2 is out", "LufsMaxx 0.10.2 is available", "0.10.2 is available", "0.10.2 available" },
-            "display forms with a message: the message, then the built forms (from the version)");
+// 5b. Cutting a message at a word end
+void testCutAtWord()
+{
+    const auto atMost = [] (int n) { return [n] (const juce::String& line) { return line.length() <= n; }; };
+    const juce::String message ("LufsMaxx 0.10.2 adds a fifth mode, faster release");
+
+    const auto cut = cutAtWord (message, atMost (26));
+    expect (cut == "LufsMaxx 0.10.2 adds" + ellipsis, "26 characters: never ends on the one-letter word \"a\": \"" + cut + "\"");
+    expect (cutAtWord ("A new build is out", atMost (3)) == "A" + ellipsis, "a one-letter first word is kept (nothing shorter)");
+    expect (cutAtWord ("Version 2 is out now", atMost (12)) == "Version 2" + ellipsis, "a one-digit word is kept (only letters step back)");
+
+    const auto afterComma = cutAtWord (message, atMost (35));
+    expect (afterComma == "LufsMaxx 0.10.2 adds a fifth mode" + ellipsis && ! afterComma.contains ("," + ellipsis),
+            "a cut after \"mode,\" drops the comma: \"" + afterComma + "\"");
+
+    for (const auto* punctuation : { ";", ":", ".", "-", " -" })
+    {
+        const auto line = cutAtWord (juce::String ("Out now") + punctuation + " grab it today", atMost (9));
+        expect (line == "Out now" + ellipsis, juce::String ("trailing \"") + punctuation + "\" dropped before the ellipsis: \"" + line + "\"");
+    }
+
+    expect (cutAtWord (juce::String::repeatedString ("x", 40), atMost (20)).isEmpty(), "one 40-character word, 20 allowed: empty");
+    expect (cutAtWord (juce::String::repeatedString ("x", 40) + " more", atMost (20)).isEmpty(), "a first word that does not fit: empty");
+
+    const auto longest = cutAtWord ("one two three four", atMost (100));
+    expect (longest == "one two three" + ellipsis, "the longest start that fits, never the whole text (the caller keeps a text that fits)");
 }
 
 // 6. The 24 h rule
@@ -476,7 +572,7 @@ void testEndpoint()
     expect (versionUrl ("https://store.invalid", "a b&c") == "https://store.invalid/api/version?product=a%20b%26c", "the ID is escaped");
 
     // String checks only: nothing is contacted.
-    for (const auto* good : { "https://anymeans-store.selfiat-marketing.workers.dev", "http://127.0.0.1:8765", "http://localhost:8765",
+    for (const auto* good : { "https://store.anymeansaudio.com", "http://127.0.0.1:8765", "http://localhost:8765",
                               "http://localhost", "http://127.0.0.1:8765/" })
         expect (endpointAllowed (good), juce::String ("allowed: ") + good);
 
@@ -519,7 +615,7 @@ void testEnvironment()
 }
 
 //==============================================================================
-// 9. The settings file
+// 9. The user settings file
 void testSettingsFile()
 {
     Fixture f;
@@ -566,7 +662,7 @@ void testSettingsFile()
         auto reply = newerReply();
         reply.message = "<b>New</b> build out";
         expect (settings.storeReply (reply, t0 + 5), "storeReply");
-        expect (settings.storeDismissed ("v0.9.0"), "storeDismissed");
+        expect (settings.storeDismissed (juce::StringArray { "v0.9.0" }), "storeDismissed");
 
         const auto stored = settings.read();
         expect (stored.has_value() && stored->reply == reply && stored->repliedAt == t0 + 5, "the reply reads back as stored");
@@ -590,8 +686,9 @@ void testSettingsFile()
         const auto stored = settings.read();
         expect (stored.has_value() && stored->reply.downloadUrl.isEmpty() && stored->reply.notesUrl.isEmpty(), "unsafe URLs read as empty");
         expect (stored.has_value() && stored->reply.latestVersion.isEmpty(), "a version that is not a version reads as empty");
-        expect (stored.has_value() && stored->reply.message.length() == maxMessageLength && ! stored->reply.message.containsChar ('\n'),
-                "a stored message is cleaned again");
+        expect (stored.has_value() && stored->reply.message.length() <= maxMessageLength && stored->reply.message.endsWith (ellipsis)
+                    && ! stored->reply.message.containsChar ('\n'),
+                "a stored message is cleaned again (cut to 300 at most, with an ellipsis)");
         expect (stored.has_value() && stored->checkedAt == 0, "a negative time reads as 0");
 
         f.writeRaw ({ { key::message, "%%% not base64 %%%" } });
@@ -622,7 +719,7 @@ void testSettingsFile()
         const Settings underFile (blocker.getChildFile ("LufsMaxx").getChildFile ("Settings.xml"));
         const auto claim = underFile.claimCheck (t0);
         expect (claim.fileRead && ! claim.claimed, "a path whose parent is a file: no claim, nothing thrown");
-        expect (! underFile.storeDismissed ("0.10.2"), "and no write");
+        expect (! underFile.storeDismissed (juce::StringArray { "0.10.2" }), "and no write");
 
         const auto folderPath = f.folder.getChildFile ("isFolder.xml");
         folderPath.createDirectory();
@@ -651,7 +748,7 @@ void testCheckerBasics()
         expect (f.store.posts == 0, "no POST");
         expect (counter.calls == 1, "the listener is told once");
         expect (checker->getNotice().has_value() && checker->getNotice()->text == "LufsMaxx 0.10.2 is available"
-                && checker->getNotice()->url == notesUrl, "the notice, with the product page on this platform");
+                && checker->getNotice()->url == macUrl, "the notice, with the Mac installer (Linux follows the Mac link)");
         expect (f.value (key::checkedAt) == juce::String (t0) && f.value (key::latestVersion) == "0.10.2"
                 && f.value (key::notesUrl) == notesUrl && f.value (key::downloadUrlMac) == macUrl,
                 "the file holds the attempt time and the cached reply");
@@ -684,6 +781,8 @@ void testFailures()
     const std::pair<const char*, std::function<HttpResponse (const juce::String&)>> cases[] = {
         { "not reached", [] (const juce::String&) { return HttpResponse {}; } },
         { "HTTP 500", [] (const juce::String&) { return HttpResponse { true, 500, replyJson() }; } },
+        { "HTTP 201 with a good body", [] (const juce::String&) { return HttpResponse { true, 201, replyJson() }; } },
+        { "HTTP 204", [] (const juce::String&) { return HttpResponse { true, 204, replyJson() }; } },
         { "bad JSON", [] (const juce::String&) { return ok ("{this is not json"); } },
         { "ok false", [] (const juce::String&) { return ok (R"({"ok":false,"error":"Unknown product"})"); } },
         { "latestVersion null", [] (const juce::String&) { return ok (replyJson ({ { "latestVersion", juce::var() } })); } },
@@ -745,7 +844,7 @@ void testDismiss()
 
         checker->dismiss ("0.10.2");
         expect (! checker->getNotice().has_value() && counter.calls == 1, "dismissed: gone at once, the listener told");
-        expect (pumpUntil ([&] { return ! checker->isWritingDismissal(); }), "the dismissal is written on its own thread");
+        expect (pumpUntil ([&] { return ! checker->isWriting(); }), "the dismissal is written on its own thread");
         expect (f.value (Settings::key::dismissedVersion) == "0.10.2", "the file holds the dismissed version");
         checker->removeListener (&counter);
     }
@@ -790,8 +889,9 @@ void testWatchdog()
     const auto ended = pumpUntil ([&] { return ! checker->isBusy(); }, 8000);
     const auto took = juce::Time::getMillisecondCounter() - start;
 
-    expect (ended && f.store.cancels == 1 && took < 4000, "a request that ignores its time-out is cancelled by the watchdog ("
-                                                          + juce::String (took) + " ms)");
+    expect (ended && f.store.cancels == 1 && took >= 200 && took < 1500,
+            "a request that ignores its time-out is cancelled by the watchdog at its time-out (200 ms here; took "
+            + juce::String (took) + " ms)");
     expect (f.value (Settings::key::checkedAt) == juce::String (t0) && ! checker->getNotice().has_value(),
             "the attempt stays recorded; no notice");
 }
@@ -1022,7 +1122,7 @@ void testDismissDuringRun()
     expect (! checker->getNotice().has_value(), "dismissed while the GET waits");
 
     f.store.released.signal();
-    expect (pumpUntil ([&] { return ! checker->isBusy() && ! checker->isWritingDismissal(); }), "the run ends");
+    expect (pumpUntil ([&] { return ! checker->isBusy() && ! checker->isWriting(); }), "the run ends");
     expect (! checker->getNotice().has_value(), "the notice stays hidden");
     expect (f.value (Settings::key::dismissedVersion) == "0.10.2" && f.value (Settings::key::repliedAt) == juce::String (t0 + day),
             "the file holds the dismissal and the new reply");
@@ -1065,16 +1165,535 @@ void testNoTransport()
     }
 }
 
-// 24. The user's off switch
+// 24. The user's off switch, as the file says it
 void testUserOffSwitch()
 {
     Fixture f;
     Settings (f.file).storeReply (newerReply(), t0 - hour);
+
+    expect (! Settings (f.file).read()->checksOff, "updateCheck absent: on");
+
+    for (const auto* on : { "1", "yes", " 1 ", "" })
+    {
+        f.writeRaw ({ { Settings::key::updateCheck, on } });
+        expect (! Settings (f.file).read()->checksOff, juce::String ("updateCheck \"") + on + "\": on");
+    }
+
+    f.writeRaw ({ { Settings::key::updateCheck, " 0 " } });
+    expect (Settings (f.file).read()->checksOff, "updateCheck \" 0 \": off");
     f.writeRaw ({ { Settings::key::updateCheck, "0" } });
 
     auto checker = f.make();
     expect (Fixture::run (*checker) && f.store.gets == 0 && ! checker->getNotice().has_value(),
             "updateCheck = 0: no GET, no notice (even with a cached newer reply)");
+    expect (! checker->isCheckOn(), "and the switch shows off");
+}
+
+// 25. The "Check for updates" switch
+void testSwitch()
+{
+    using key = Settings::key;
+    const auto wait = [] (int ms) { pumpUntil ([] { return false; }, ms); };
+    const auto idle = [] (Checker& c) { return pumpUntil ([&c] { return ! c.isBusy() && ! c.isWriting(); }); };
+    const auto saved = [] (Checker& c) { return pumpUntil ([&c] { return c.isSwitchSaved() && ! c.isWriting(); }); };
+
+    {
+        // 1, 2. Off inside the start delay: no request; open again while off: the run only reads.
+        Fixture f;
+        auto config = f.config();
+        config.startDelayMs = 50;
+        Checker checker (config);
+        checker.editorOpened();
+        checker.setCheckOn (false);
+        wait (150);
+        expect (f.store.gets == 0 && f.store.transports == 0 && ! checker.isBusy(), "1: off inside the start delay: no request");
+        expect (idle (checker) && f.value (key::updateCheck) == "0", "1: the file holds updateCheck=\"0\"");
+
+        checker.editorClosed();
+        checker.editorOpened();
+        expect (idle (checker) && f.store.transports == 0 && f.store.gets == 0, "2: opened again while off: no transport, no request");
+        expect (! checker.isCheckOn(), "2: still off");
+    }
+
+    {
+        // 3. The claim uses this process's choice before the file holds it.
+        Fixture f;
+        Gate gate;
+        f.writeRaw ({ { key::updateCheck, "0" } });
+        auto config = f.config();
+        config.pauseForTests = gate.function();
+        Checker checker (config);
+        expect (Fixture::run (checker) && ! checker.isCheckOn() && f.store.gets == 0, "3: the file says off: off, no request");
+
+        gate.writer.close();
+        checker.setCheckOn (true);
+        expect (pumpUntil ([&] { return f.store.gets == 1 && ! checker.isBusy(); }), "3: on with an editor open: 1 request");
+        expect (f.value (key::updateCheck) == "0", "3: the writer held: the file still says \"0\" (the claim used this process's choice)");
+        gate.writer.open();
+        expect (saved (checker) && f.value (key::updateCheck) == "1", "3: the writer released: the file says \"1\"");
+    }
+
+    {
+        // 4. claimCheck never writes updateCheck.
+        Fixture f;
+        f.writeRaw ({ { key::updateCheck, "0" } });
+        const Settings settings (f.file);
+        const auto on = settings.claimCheck (t0, true);
+        expect (on.claimed && f.value (key::updateCheck) == "0", "4: claimCheck (now, true) on \"0\": claims, the file still says \"0\"");
+
+        f.fresh();
+        const auto off = settings.claimCheck (t0, false);
+        juce::PropertiesFile::Options options;
+        options.millisecondsBeforeSaving = -1;
+        const auto hasKey = f.file.existsAsFile() && juce::PropertiesFile (f.file, options).containsKey (key::updateCheck);
+        expect (off.fileRead && ! off.claimed && ! hasKey, "4: claimCheck (now, false) without the key: no claim, no key added");
+    }
+
+    {
+        // 5. Off while a run waits before its claim.
+        Fixture f;
+        Gate gate;
+        f.writeRaw ({ { key::updateCheck, "0" } });
+        auto config = f.config();
+        config.pauseForTests = gate.function();
+        Checker checker (config);
+        Fixture::run (checker);
+        f.store.reset();
+
+        gate.writer.close();
+        gate.jobStart.close();
+        checker.setCheckOn (true);
+        expect (pumpUntil ([&] { return gate.jobStart.isReached(); }), "5: the run waits at its start");
+        checker.setCheckOn (false);
+        gate.openAll();
+        expect (idle (checker) && f.store.gets == 0, "5: off before the claim: no request");
+        expect (saved (checker) && f.value (key::updateCheck) == "0" && ! checker.isCheckOn(), "5: the file says \"0\", the switch is off");
+    }
+
+    {
+        // 6. Off after the claim: the claim is given back, no request, no new run.
+        Fixture f;
+        Gate gate;
+        auto config = f.config();
+        config.pauseForTests = gate.function();
+        Checker checker (config);
+
+        gate.beforeRequest.close();
+        checker.editorOpened();
+        expect (pumpUntil ([&] { return gate.beforeRequest.isReached(); }) && f.value (key::checkedAt) == juce::String (t0),
+                "6: the run has claimed");
+        checker.setCheckOn (false);
+        gate.openAll();
+        expect (idle (checker), "6: the run ends");
+        wait (30);
+        expect (! checker.isBusy() && f.store.gets == 0 && f.store.transports == 1 && f.value (key::checkedAt).isEmpty(),
+                "6: no request, the claim given back, no new run");
+    }
+
+    {
+        // 7. A run that read the file before the switch went off does not turn it back on.
+        Fixture f;
+        Gate gate;
+        Counter counter;
+        auto config = f.config();
+        config.pauseForTests = gate.function();
+        Checker checker (config);
+        checker.addListener (&counter);
+
+        gate.beforeRequest.close();
+        checker.editorOpened();
+        expect (pumpUntil ([&] { return gate.beforeRequest.isReached(); }), "7: the run has read the file (on) and claimed");
+        checker.setCheckOn (false);
+        expect (saved (checker) && counter.switchCalls == 1, "7: off, saved, the listener told once");
+        gate.openAll();
+        expect (idle (checker), "7: the run ends");
+        expect (! checker.isCheckOn() && ! checker.getNotice().has_value() && counter.switchCalls == 1 && f.store.gets == 0,
+                "7: still off, no notice, no further switch change, no request");
+        checker.removeListener (&counter);
+    }
+
+    {
+        // 8. On while a read-only run is going: a normal run follows.
+        Fixture f;
+        Gate gate;
+        f.writeRaw ({ { key::updateCheck, "0" } });
+        auto config = f.config();
+        config.pauseForTests = gate.function();
+        Checker checker (config);
+        Fixture::run (checker);
+        f.store.reset();
+
+        gate.jobStart.close();
+        checker.editorClosed();
+        checker.editorOpened();
+        expect (pumpUntil ([&] { return gate.jobStart.isReached(); }), "8: a read-only run (off) waits at its start");
+        checker.setCheckOn (true);
+        gate.openAll();
+        expect (pumpUntil ([&] { return f.store.gets == 1 && ! checker.isBusy(); }) && f.store.transports == 1,
+                "8: a normal run follows: 1 request");
+    }
+
+    {
+        // 9. A failed switch write is tried again.
+        Fixture f;
+        f.folder.createDirectory();
+        const auto blocker = f.folder.getChildFile ("Anymeans");
+        blocker.replaceWithText ("a file where a folder should be");
+        Checker checker (f.config());
+
+        checker.setCheckOn (false);
+        expect (! checker.isCheckOn(), "9: off at once");
+        expect (pumpUntil ([&] { return ! checker.isWriting(); }), "9: the write ends");
+        wait (30);
+        expect (! checker.isSwitchSaved(), "9: the write failed: not saved");
+
+        checker.editorOpened();
+        expect (idle (checker) && f.store.gets == 0 && f.store.transports == 0, "9: an editor opens: no request");
+        wait (30);
+
+        blocker.deleteFile();
+        f.file.getParentDirectory().createDirectory();
+        checker.reread();
+        expect (saved (checker) && f.value (key::updateCheck) == "0", "9: the folder is back: reread() writes the switch again");
+        expect (idle (checker) && f.store.gets == 0, "9: still no request");
+    }
+
+    {
+        // 10. Two checkers on one file follow each other through reread().
+        Fixture f;
+        auto a = f.make();
+        auto b = f.make();
+        Fixture::run (*a);
+        Fixture::run (*b);
+        expect (a->getNotice().has_value() && b->getNotice().has_value() && f.store.gets == 1, "10: both show the notice");
+
+        a->setCheckOn (false);
+        expect (saved (*a) && ! a->getNotice().has_value(), "10: A off: its notice goes");
+        b->reread();
+        expect (idle (*b) && ! b->isCheckOn() && ! b->getNotice().has_value(), "10: B rereads: off, its notice gone");
+
+        b->setCheckOn (true);
+        expect (saved (*b), "10: B on, saved");
+        a->reread();
+        expect (idle (*a) && a->isCheckOn() && a->getNotice().has_value(), "10: A rereads: on, the notice back");
+        expect (f.store.gets == 1, "10: still one request (not due)");
+    }
+
+    {
+        // 11. Another process turns the check back on: a closed checker sees it at its next open.
+        Fixture f;
+        auto a = f.make();
+        auto b = f.make();
+        a->setCheckOn (false);
+        expect (saved (*a), "11: A off, saved");
+        b->reread();
+        expect (idle (*b) && ! b->isCheckOn(), "11: B rereads: off");
+
+        a->setCheckOn (true);
+        expect (saved (*a) && f.store.gets == 0, "11: A on (no editor: no run), saved");
+
+        b->editorOpened();
+        expect (pumpUntil ([&] { return f.store.gets == 1 && ! b->isBusy(); }), "11: B's open: a read-only run finds on, a normal run follows: 1 request");
+        expect (b->isCheckOn() && f.store.transports == 1, "11: B is on; one transport made (the read-only run has none)");
+    }
+
+    {
+        // 12. updateSwitchChanged once per change.
+        Fixture f;
+        Counter counter;
+        auto checker = f.make();
+        checker->addListener (&counter);
+        checker->setCheckOn (false);
+        expect (counter.switchCalls == 1, "12: off: told once");
+        checker->setCheckOn (false);
+        expect (counter.switchCalls == 1, "12: off again: not told");
+        checker->setCheckOn (true);
+        expect (counter.switchCalls == 2, "12: on: told once");
+        expect (saved (*checker) && counter.switchCalls == 2, "12: the write confirmed: not told again");
+        checker->removeListener (&counter);
+    }
+
+    {
+        // 13. The message thread never waits for the writer.
+        Fixture f;
+        auto checker = f.make();
+        const auto start = juce::Time::getMillisecondCounterHiRes();
+
+        for (int i = 0; i < 20; ++i)
+        {
+            checker->dismiss ("0." + juce::String (20 + i));
+            checker->setCheckOn (i % 2 == 1);
+        }
+
+        const auto took = juce::Time::getMillisecondCounterHiRes() - start;
+        expect (took < 50.0, "13: 40 calls take " + juce::String (took, 1) + " ms (under 50)");
+        expect (saved (*checker), "13: all written");
+        expect (f.value (key::updateCheck) == "1" && f.value (key::dismissedVersion) == "0.39"
+                    && f.value (key::dismissedVersions) == "0.32 0.33 0.34 0.35 0.36 0.37 0.38 0.39",
+                "13: the file holds the last values: " + f.value (key::dismissedVersions));
+    }
+}
+
+// 26. The list of dismissed versions
+void testDismissedList()
+{
+    using key = Settings::key;
+    const juce::StringArray none;
+
+    {
+        Fixture f;
+        const Settings settings (f.file);
+        settings.storeDismissed (juce::StringArray { "0.10.2" });
+        settings.storeDismissed (juce::StringArray { "0.10.3" });
+        const auto both = settings.read();
+        expect (both.has_value() && both->dismissedVersions == juce::StringArray { "0.10.2", "0.10.3" } && both->dismissedVersion == "0.10.3",
+                "0.10.2, then 0.10.3: both kept, newest last");
+        expect (both.has_value() && ! noticeFor (newerReply ("0.10.2"), "0.4.1", both->dismissedVersions, Platform::other, "LufsMaxx").has_value(),
+                "the latest back to 0.10.2 (a rollback): no notice");
+        expect (noticeFor (newerReply ("0.10.2"), "0.4.1", juce::StringArray { "0.10.3" }, Platform::other, "LufsMaxx").has_value(),
+                "only 0.10.3 dismissed, latest 0.10.2: the notice");
+        expect (noticeFor (newerReply ("0.10.2"), "0.4.1", juce::StringArray { "0.9.0" }, Platform::other, "LufsMaxx").has_value(),
+                "0.9.0 dismissed, latest 0.10.2: the notice");
+
+        settings.storeDismissed (juce::StringArray { "v0.10.2" });
+        expect (f.value (key::dismissedVersions) == "0.10.3 0.10.2", "a version dismissed again moves to the end, once");
+
+        for (int i = 0; i < 9; ++i)
+            settings.storeDismissed (juce::StringArray { "1." + juce::String (i) });
+
+        expect (f.value (key::dismissedVersions) == "1.1 1.2 1.3 1.4 1.5 1.6 1.7 1.8" && f.value (key::dismissedVersion) == "1.8",
+                "nine dismissals keep the last 8: " + f.value (key::dismissedVersions));
+    }
+
+    {
+        Fixture f;
+        f.writeRaw ({ { key::dismissedVersion, "0.10.2" } });
+        const Settings settings (f.file);
+        const auto old = settings.read();
+        expect (old.has_value() && old->dismissedVersions == juce::StringArray { "0.10.2" }
+                    && ! noticeFor (newerReply(), "0.4.1", old->dismissedVersions, Platform::other, "LufsMaxx").has_value(),
+                "an older build's file (only updateDismissedVersion): still dismissed");
+        settings.storeDismissed (juce::StringArray { "0.10.3" });
+        expect (f.value (key::dismissedVersions) == "0.10.2 0.10.3" && f.value (key::dismissedVersion) == "0.10.3",
+                "and the next dismissal keeps it, first");
+    }
+
+    {
+        // Two dismissals before the writer runs: both reach the file.
+        Fixture f;
+        Gate gate;
+        auto config = f.config();
+        config.pauseForTests = gate.function();
+        Checker checker (config);
+        gate.writer.close();
+        checker.dismiss ("0.10.2");
+        checker.dismiss ("0.10.3");
+        expect (pumpUntil ([&] { return gate.writer.isReached(); }), "the writer waits");
+        gate.writer.open();
+        expect (pumpUntil ([&] { return ! checker.isWriting(); }), "written");
+        expect (f.value (key::dismissedVersions) == "0.10.2 0.10.3" && f.value (key::dismissedVersion) == "0.10.3",
+                "two dismissals before the writer runs: both in the file");
+    }
+
+    {
+        // Two checkers (two processes, as far as the file goes): neither writes over the other.
+        Fixture f;
+        auto a = f.make();
+        auto b = f.make();
+        a->dismiss ("0.10.2");
+        expect (pumpUntil ([&] { return ! a->isWriting(); }), "A written");
+        b->dismiss ("0.10.3");
+        expect (pumpUntil ([&] { return ! b->isWriting(); }), "B written");
+        expect (f.value (key::dismissedVersions) == "0.10.2 0.10.3", "the file keeps both: " + f.value (key::dismissedVersions));
+    }
+
+    expect (none.isEmpty(), "(nothing dismissed is an empty list)");
+}
+
+// 27. A failed save gives up at once and leaves nothing behind
+void testSaveFailure()
+{
+    Fixture f;
+    f.folder.createDirectory();
+    const auto blocker = f.folder.getChildFile ("Anymeans");
+    const juce::String text ("a file where a folder should be");
+    blocker.replaceWithText (text);
+
+    {
+        const Settings settings (f.file);
+        const auto start = juce::Time::getMillisecondCounter();
+        const auto stored = settings.storeDismissed (juce::StringArray { "0.10.2" });
+        const auto took = juce::Time::getMillisecondCounter() - start;
+        expect (! stored && took < (juce::uint32) (Settings::lockWaitMs + 100), "the save fails, in " + juce::String (took) + " ms");
+        expect (! settings.storeCheckOn (false), "a switch write fails the same way");
+    }
+
+    expect (blocker.existsAsFile() && blocker.loadFileAsString() == text, "nothing wrote over the file in the folder's place");
+
+    Fixture other;
+    const Settings working (other.file);
+    expect (working.storeCheckOn (false) && other.value (Settings::key::updateCheck) == "0", "the next Settings on a normal file still works");
+}
+
+// 29. The panel opens during the start delay: the file is read at once
+void testRereadInStartDelay()
+{
+    using key = Settings::key;
+    const auto wait = [] (int ms) { pumpUntil ([] { return false; }, ms); };
+
+    {
+        // The file says off; nothing has read it yet, so the switch shows the default, on.
+        Fixture f;
+        Settings (f.file).storeReply (newerReply(), t0 - 2 * day);
+        f.writeRaw ({ { key::updateCheck, "0" } });
+        Counter counter;
+        auto config = f.config();
+        config.startDelayMs = 400;
+        Checker checker (config);
+        checker.addListener (&counter);
+
+        checker.editorOpened();
+        expect (checker.isCheckOn() && checker.isBusy(), "1: before any read: the default (on), the start delay running");
+
+        const auto start = juce::Time::getMillisecondCounter();
+        checker.reread();   // the About and settings panel opened 0 ms into the 400 ms delay
+        const auto readSoon = pumpUntil ([&] { return ! checker.isCheckOn(); }, 2000);
+        const auto took = juce::Time::getMillisecondCounter() - start;
+        expect (readSoon && took < 200, "1: the panel reads the file at once: off after " + juce::String (took) + " ms (the delay is 400)");
+        expect (counter.switchCalls == 1, "1: updateSwitchChanged once");
+
+        wait (700);
+        expect (! checker.isBusy() && f.store.gets == 0 && f.store.transports == 0, "1: off: no run follows, no request");
+        expect (! checker.getNotice().has_value() && counter.switchCalls == 1, "1: no notice; the switch did not change again");
+        checker.removeListener (&counter);
+    }
+
+    {
+        // The file says on (no key): the read, then the check the delay was for: one request.
+        Fixture f;
+        auto config = f.config();
+        config.startDelayMs = 300;
+        Checker checker (config);
+
+        checker.editorOpened();
+        checker.reread();
+        checker.reread();   // twice: still one read at a time
+        expect (pumpUntil ([&] { return f.store.gets == 1 && ! checker.isBusy(); }), "2: on: the read, then the delayed check: 1 request");
+        expect (checker.getNotice().has_value() && f.store.transports == 1, "2: the notice; one transport (reads have none)");
+    }
+
+    {
+        // The editor closes right after the panel read: the delayed check never starts.
+        Fixture f;
+        auto config = f.config();
+        config.startDelayMs = 300;
+        Checker checker (config);
+
+        checker.editorOpened();
+        checker.reread();
+        checker.editorClosed();
+        wait (700);
+        expect (! checker.isBusy() && f.store.gets == 0 && f.store.transports == 0, "3: closed after the read: no check, no request");
+    }
+}
+
+// 30. A dismissal whose write failed is written again
+void testDismissRetry()
+{
+    using key = Settings::key;
+
+    const auto block = [] (Fixture& f)
+    {
+        f.folder.createDirectory();
+        f.folder.getChildFile ("Anymeans").replaceWithText ("a file where a folder should be");
+    };
+
+    const auto unblock = [] (Fixture& f)
+    {
+        f.folder.getChildFile ("Anymeans").deleteFile();
+        f.file.getParentDirectory().createDirectory();
+    };
+
+    {
+        Fixture f;
+        block (f);
+        Checker checker (f.config());
+        checker.dismiss ("0.10.2");
+        expect (pumpUntil ([&] { return ! checker.isWriting() && checker.getUnsavedDismissals().contains ("0.10.2"); }),
+                "1: the write fails: 0.10.2 waits to be written again");
+
+        unblock (f);
+        checker.reread();   // the panel opened
+        expect (pumpUntil ([&] { return ! checker.isWriting() && ! checker.isBusy() && checker.getUnsavedDismissals().isEmpty(); }),
+                "1: reread(): written, nothing left");
+        expect (f.value (key::dismissedVersions) == "0.10.2" && f.value (key::dismissedVersion) == "0.10.2",
+                "1: the file holds 0.10.2: " + f.value (key::dismissedVersions));
+    }
+
+    {
+        Fixture f;
+        block (f);
+        Checker checker (f.config());
+        checker.dismiss ("0.10.2");
+        expect (pumpUntil ([&] { return ! checker.isWriting() && checker.getUnsavedDismissals().size() == 1; }), "2: the first write fails");
+
+        unblock (f);
+        checker.dismiss ("0.10.3");   // the next dismissal takes the failed one with it
+        expect (pumpUntil ([&] { return ! checker.isWriting() && checker.getUnsavedDismissals().isEmpty(); }), "2: written");
+        expect (f.value (key::dismissedVersions) == "0.10.2 0.10.3", "2: both in the file, in order: " + f.value (key::dismissedVersions));
+    }
+
+    {
+        Fixture f;
+        block (f);
+
+        {
+            Checker checker (f.config());
+            checker.dismiss ("0.10.4");
+            expect (pumpUntil ([&] { return ! checker.isWriting() && checker.getUnsavedDismissals().size() == 1; }), "3: the write fails");
+            unblock (f);
+        }   // the checker goes: one last try
+
+        expect (f.value (key::dismissedVersions) == "0.10.4", "3: the checker's last try, as it goes, writes it: " + f.value (key::dismissedVersions));
+    }
+}
+
+// 31. Another process's slow request: this one reads its reply once it must have ended
+void testSlowOtherProcess()
+{
+    Fixture f;
+    f.store.mode = Store::Mode::blockUntilReleased;
+    auto a = f.make();
+    auto b = f.make();
+
+    a->editorOpened();
+    expect (pumpUntil ([&] { return f.store.getStarted.load(); }), "A's request waits (a slow store)");
+
+    b->editorOpened();   // B: not due (A claimed it), no reply in the file yet
+    pumpUntil ([] { return false; }, 150);
+    expect (! b->getNotice().has_value() && b->isBusy(), "B shows nothing yet, and waits to read A's reply");
+
+    f.store.released.signal();
+    expect (pumpUntil ([&] { return a->getNotice().has_value() && b->getNotice().has_value(); }, 4000),
+            "A's reply comes: B reads it from the file and shows the notice too");
+    expect (pumpUntil ([&] { return ! a->isBusy() && ! b->isBusy(); }) && f.store.gets == 1 && f.store.transports == 2,
+            "one request in all; two transports (A's and B's first run): B's follow-up had none, it only read the file");
+
+    // A reply already in the file: no follow-up read.
+    b->editorClosed();
+    b->editorOpened();
+    expect (pumpUntil ([&] { return ! b->isBusy(); }, 1000), "with the reply in the file, B's next run ends at once");
+}
+
+// 28. The lock's name
+void testLockName()
+{
+    const auto name = Settings::lockName();
+   #if JUCE_LINUX || JUCE_BSD
+    expect (name == "AnymeansLufsMaxxSettings-" + juce::String ((int) getuid()), "Linux: one lock per user: " + name);
+   #else
+    expect (name == "AnymeansLufsMaxxSettings", "one name: " + name);
+   #endif
 }
 } // namespace
 
@@ -1089,10 +1708,11 @@ int main()
         { "URLs", testUrls },
         { "download per platform", testDownloadUrls },
         { "notice rules", testNotices },
+        { "cut at a word end", testCutAtWord },
         { "24 h rule", testDue },
         { "endpoint", testEndpoint },
         { "environment", testEnvironment },
-        { "settings file", testSettingsFile },
+        { "user settings file", testSettingsFile },
         { "checker: first open, cache, daily, one run", testCheckerBasics },
         { "checker: failures", testFailures },
         { "checker: dismiss", testDismiss },
@@ -1107,6 +1727,13 @@ int main()
         { "checker: two checkers, one file", testTwoCheckers },
         { "checker: no transport", testNoTransport },
         { "checker: the user's off switch", testUserOffSwitch },
+        { "checker: the Check for updates switch", testSwitch },
+        { "dismissed versions", testDismissedList },
+        { "settings: a failed save", testSaveFailure },
+        { "settings: the lock name", testLockName },
+        { "checker: the panel reads during the start delay", testRereadInStartDelay },
+        { "checker: a failed dismissal write is retried", testDismissRetry },
+        { "checker: another process's slow request", testSlowOtherProcess },
     };
 
     for (const auto& [name, test] : tests)

@@ -1,6 +1,6 @@
 # LufsMaxx
 
-Mastering limiter plug-in by AnyMeans. VST3 for macOS (Apple Silicon and Intel).
+Mastering limiter plug-in by AnyMeans Audio. VST3 for macOS (Apple Silicon and Intel).
 
 ![LufsMaxx](docs/screenshots/main.png)
 
@@ -12,14 +12,14 @@ Downloads are on the repository's **Releases** page, under **Assets**. Every suc
 
 Download `LufsMaxx-<version>-macOS.pkg` and open it. It installs the VST3 (`LufsMaxx.vst3`) into `/Library/Audio/Plug-Ins/VST3/`. Then rescan plug-ins in your DAW and enter your licence key when LufsMaxx asks for it.
 
-The installer and the plug-in are signed with AnyMeans' Developer ID (SELFIAT LLC) and notarised by Apple, so the installer opens with a double-click.
+The installer and the plug-in are signed with our Apple Developer ID and notarised by Apple, so the installer opens with a double-click. Before it installs, it shows the licence agreement (you must agree to it) and the privacy policy.
 
 <!-- Windows (later): "### Windows: installer" for LufsMaxx-<version>-Windows-Setup.exe, as in Crème. -->
 <!-- Audio Unit (later): add LufsMaxx.component and /Library/Audio/Plug-Ins/Components/ above. -->
 
 ### Manual install (macOS)
 
-Download `LufsMaxx-VST3-macOS.zip`, unzip it, and copy `LufsMaxx.vst3` to `~/Library/Audio/Plug-Ins/VST3/` (or `/Library/Audio/Plug-Ins/VST3/` for all users).
+Download `LufsMaxx-VST3-macOS.zip`, unzip it, and copy `LufsMaxx.vst3` to `~/Library/Audio/Plug-Ins/VST3/` (or `/Library/Audio/Plug-Ins/VST3/` for all users). The zip also holds the licence agreement (`EULA.html`), the privacy policy (`PRIVACY.html`) and the third-party notices.
 
 Then rescan plug-ins in your DAW and enter your licence key when LufsMaxx asks for it.
 
@@ -46,33 +46,23 @@ xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/LufsMaxx.vst3
 | DC Filter | Removes DC offset. |
 | Delta | Plays only what the processing removes. |
 | Bypass | Latency-compensated bypass. |
-| View | The key beside About switches between the full window and the compact one. Every control is in both. |
+| View | The key beside the **i** key (About and settings) switches between the full window and the compact one. Every control is in both. |
 
 The meters show input and output peaks, per-band reduction, a scrolling history, and
 BS.1770 loudness (integrated, short-term, momentary) with maximum true peak.
 
-## Update check
+When a newer version is out, a small notice in the header offers **Download**; **×** hides it for that version.
 
-At most once a day, a few seconds after you open the LufsMaxx window, the plug-in asks the
-AnyMeans store whether a newer version is out. If one is, a small notice appears in the header:
-**Download** opens it in your browser, **×** hides the notice (that version is not mentioned
-again). Nothing shows when you are up to date (a notice already found keeps showing while you
-are offline).
+## Privacy
 
-The notice prints the store's `message` when it sends one, else "LufsMaxx 0.10.2 is available".
-There is room for about 26 characters in the full view: a longer message is cut with "…", so
-put the news first. The compact view shows the message only if it has at most about 15
-characters (for example "0.10.2 is out"), else "0.10.2 is available". The whole message (up to
-120 characters) is always in the notice's hover help.
-
-Privacy: the request carries only LufsMaxx's product ID (`/api/version?product=...`) and names
-itself "LufsMaxx": no licence key, no computer ID, no LufsMaxx version, nothing about your
-sessions. Like any web request, it shows the store your IP address and the standard headers
-your system's web library adds (such as its language). The time of the last
-check and a dismissed version are kept in `Settings.xml` in LufsMaxx's settings folder (macOS:
-`~/Library/Application Support/Anymeans/LufsMaxx/`, Windows: `%APPDATA%\Anymeans\LufsMaxx\`).
-To turn the check off, make that file hold
-`<PROPERTIES><VALUE name="updateCheck" val="0"/></PROPERTIES>` (keep any other `VALUE` lines).
+At most once a day, a few seconds after you open its window, LufsMaxx asks the AnyMeans Audio
+store whether a newer version is out. The request sends only LufsMaxx's product ID and the name
+LufsMaxx: no licence key and no computer ID. Like any web request, it also shows the store your
+IP address. To turn it off, click the **i** key in the header (**About and settings**) and
+switch off **Check for updates** under **Settings**. The user settings file
+(`~/Library/Application Support/Anymeans/LufsMaxx/Settings.xml` on macOS) keeps that choice, the
+time of the last check, the store's last reply and the versions you dismissed. Activation sends
+your licence key and a computer ID. Full policy: [legal/PRIVACY.md](legal/PRIVACY.md).
 
 ## Build from source
 
@@ -85,15 +75,18 @@ ctest --test-dir build
 ```
 
 macOS universal: add `"-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"`. GitHub Actions builds,
-signs (ad hoc), validates (pluginval), packages (zip and `.pkg` installer) and publishes the
-Mac VST3 to the Releases page on every push to a `claude/**` branch, on `v*` tags and on
-manual runs.
+signs (Developer ID when the signing secrets are set, else ad hoc), validates (pluginval),
+packages (zip and `.pkg` installer with the licence and privacy pages) and publishes the Mac
+VST3 to the Releases page on every push to a `claude/**` branch, on `v*` tags and on manual
+runs.
 
-`-DLUFSMAXX_UPDATE_CHECK=OFF` builds without the update check; `-DLUFSMAXX_UPDATE_URL=http://127.0.0.1:8765`
-points it at a local test server (plain http is accepted only for 127.0.0.1 and localhost). For
-developers and CI, `LUFSMAXX_NO_UPDATE_CHECK=1` in the environment turns the check off for a run
-(a DAW started from the Finder or the Start menu does not see shell variables, so this is not the
-user's switch).
+`-DLUFSMAXX_UPDATE_CHECK=OFF` builds without the update check. `-DLUFSMAXX_STORE_URL=http://127.0.0.1:8765`
+moves licence activation and the update check to a local test server (default
+`https://store.anymeansaudio.com`; plain http is accepted only for 127.0.0.1 and localhost, and
+any other value that is not `https://<host>` stops the configure step). For developers and CI,
+`LUFSMAXX_NO_UPDATE_CHECK=1` in the environment turns the check off for a run (a DAW started from
+the Finder or the Start menu does not see shell variables, so this is not the user's switch: that
+is **Check for updates** in **About and settings**).
 
 ## Repository
 
@@ -101,8 +94,17 @@ user's switch).
 |---|---|
 | `dsp/` | The engine (no dependencies). Design: `docs/DESIGN.md`. |
 | `plugin/` | JUCE plug-in: parameters, state, editor, licence activation. |
-| `licence/` | Licence parsing and Ed25519 verification (AnyMeans Store). |
+| `licence/` | Licence parsing and Ed25519 verification (AnyMeans Audio store). |
 | `tests/` | Engine, module and licence tests. |
-| `tools/` | `lufsmaxx-render`: offline renderer for any settings and tuning. |
+| `tools/` | `lufsmaxx-render`: offline renderer for any settings and tuning. `legal_texts.py`: renders and checks the licence texts for the installer. |
 | `measure/` | Test signal, measurement tools and the tuning fit (`measure/fit/FIT-REPORT.md`). |
 | `third_party/` | Monocypher (Ed25519). |
+| `legal/` | EULA, privacy policy, third-party notices. |
+
+## Licence
+
+LufsMaxx is proprietary software. Copyright © 2026 AnyMeans Audio. All rights reserved.
+See [LICENSE](LICENSE). Use of the plug-in is governed by the licence agreement in
+[legal/EULA.md](legal/EULA.md); the privacy policy is in [legal/PRIVACY.md](legal/PRIVACY.md).
+Third-party components keep their own licences: see
+[legal/THIRD-PARTY-NOTICES.txt](legal/THIRD-PARTY-NOTICES.txt).

@@ -6,10 +6,10 @@
 
 /** The LufsMaxx side of the look.
 
-    The look itself is Ember (Ember.h), which every AnyMeans plug-in shares. This file gives the
-    parts of LufsMaxx that are laid out like ordinary dialogs (the About panel, the licence
-    screens, prompts) a small set of colours, fonts and radii taken from it, and hands Ember the
-    fonts embedded in this plug-in.
+    The look itself is Ember (Ember.h), which every AnyMeans Audio plug-in shares. This file gives
+    the parts of LufsMaxx that are laid out like ordinary dialogs (the About and settings panel,
+    the licence screens, prompts) a small set of colours, fonts and radii taken from it, and hands
+    Ember the fonts embedded in this plug-in.
 
     All sizes are in editor units: the editor is laid out at its base size and scaled as a whole,
     so a component never needs to know the current zoom. Building a Font allocates: in paint code

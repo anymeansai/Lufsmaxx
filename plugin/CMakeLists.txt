@@ -13,7 +13,10 @@ endif()
 
 juce_add_plugin(LufsMaxx
     VERSION "${CMAKE_PROJECT_VERSION}"
-    COMPANY_NAME "AnyMeans"
+    COMPANY_NAME "AnyMeans Audio"
+    COMPANY_COPYRIGHT "Copyright 2026 AnyMeans Audio. All rights reserved."
+    COMPANY_WEBSITE "https://anymeansaudio.com"
+    COMPANY_EMAIL "support@anymeansaudio.com"
     BUNDLE_ID "com.anymeans.lufsmaxx"
     PLUGIN_MANUFACTURER_CODE Anym
     PLUGIN_CODE LfMx
@@ -73,9 +76,10 @@ target_compile_definitions(LufsMaxx
         "LUFSMAXX_PRODUCT_ID=\"${LUFSMAXX_PRODUCT_ID}\""
         # 1: licence activation is compiled in (release builds). 0: left out (development builds).
         LUFSMAXX_ACTIVATION=$<BOOL:${LUFSMAXX_ACTIVATION}>
-        # Update check (update/UpdateUI.cpp): 1 on, 0 left out; and the store it asks.
+        # Update check (update/UpdateUI.cpp): 1 on, 0 left out.
         LUFSMAXX_UPDATE_CHECK=$<BOOL:${LUFSMAXX_UPDATE_CHECK}>
-        "LUFSMAXX_UPDATE_URL=\"${LUFSMAXX_UPDATE_URL}\"")
+        # The store for licences and the update check (a string literal, no path).
+        "LUFSMAXX_STORE_URL=\"${LUFSMAXX_STORE_URL}\"")
 
 target_link_libraries(LufsMaxx
     PRIVATE
@@ -95,8 +99,9 @@ if(NOT LUFSMAXX_ACTIVATION)
     message(WARNING "LUFSMAXX_ACTIVATION is OFF: this plug-in has no licence check. Never ship this build.")
 endif()
 
-if(LUFSMAXX_UPDATE_CHECK AND NOT LUFSMAXX_UPDATE_URL MATCHES "^https://")
-    message(WARNING "LUFSMAXX_UPDATE_URL is ${LUFSMAXX_UPDATE_URL}: a test build. Never ship it.")
+# The top-level CMakeLists.txt allows http:// only for a local test server.
+if(LUFSMAXX_STORE_URL MATCHES "^http://")
+    message(WARNING "LUFSMAXX_STORE_URL is ${LUFSMAXX_STORE_URL}: a local test server. Never ship this build.")
 endif()
 
 # GCC runs link-time optimisation on one core unless told otherwise (and says so at every link).
@@ -128,7 +133,7 @@ if(LUFSMAXX_BUILD_TESTS)
             juce::juce_recommended_warning_flags)
     add_test(NAME lufsmaxx_activation_test COMMAND lufsmaxx_activation_test)
 
-    # Update check test (console app; a fake store, temporary settings files: no network).
+    # Update check test (console app; a fake store, temporary user settings files: no network).
     juce_add_console_app(lufsmaxx_update_test PRODUCT_NAME "LufsMaxx Update Test")
     target_sources(lufsmaxx_update_test PRIVATE
         tests/UpdateTest.cpp
@@ -150,8 +155,9 @@ if(LUFSMAXX_BUILD_TESTS)
             juce::juce_recommended_warning_flags)
     add_test(NAME lufsmaxx_update_test COMMAND lufsmaxx_update_test)
 
-    # Plug-in test: parameters, presets, descriptions, state and the meter bridge, run against the
-    # real processor. It links the plug-in's shared code (the LufsMaxx static library, which holds
+    # Plug-in test: parameters, presets, descriptions, state, the meter bridge, the update notice,
+    # the About and settings switch, several editors sharing one update check, and the HTTP
+    # transport on loopback, run against the real processor. It links the plug-in's shared code (the LufsMaxx static library, which holds
     # the JUCE modules too) and compiles with that target's include paths and definitions, so the
     # test sees exactly the classes the plug-in ships.
     add_executable(lufsmaxx_plugin_test tests/PluginTest.cpp)
@@ -169,4 +175,26 @@ if(LUFSMAXX_BUILD_TESTS)
     add_test(NAME lufsmaxx_plugin_test COMMAND lufsmaxx_plugin_test)
     # The test program turns real update checks off itself; this is a second guard.
     set_tests_properties(lufsmaxx_plugin_test PROPERTIES ENVIRONMENT "LUFSMAXX_NO_UPDATE_CHECK=1")
+
+    # Every binary must be free of the old store address; the plug-in binaries must hold the
+    # configured one when something in them uses it (activation or the update check). Each list
+    # goes in as one quoted argument: unquoted, only its first item would arrive.
+    set(store_url_all "$<TARGET_FILE:LufsMaxx_VST3>" "$<TARGET_FILE:lufsmaxx_activation_test>"
+        "$<TARGET_FILE:lufsmaxx_update_test>" "$<TARGET_FILE:lufsmaxx_plugin_test>")
+    set(store_url_own "$<TARGET_FILE:LufsMaxx_VST3>")
+    if(TARGET LufsMaxx_Standalone)
+        list(APPEND store_url_all "$<TARGET_FILE:LufsMaxx_Standalone>")
+        list(APPEND store_url_own "$<TARGET_FILE:LufsMaxx_Standalone>")
+    endif()
+    if(NOT (LUFSMAXX_ACTIVATION OR LUFSMAXX_UPDATE_CHECK))
+        set(store_url_own "")   # nothing uses the address, so the binaries need not hold it
+    endif()
+    list(LENGTH store_url_all store_url_all_count)
+    list(LENGTH store_url_own store_url_own_count)
+    add_test(NAME lufsmaxx_store_url_test
+        COMMAND ${CMAKE_COMMAND}
+            "-DFILES=$<JOIN:${store_url_all},$<SEMICOLON>>" "-DEXPECTED=${store_url_all_count}"
+            "-DOWN=$<JOIN:${store_url_own},$<SEMICOLON>>" "-DOWN_EXPECTED=${store_url_own_count}"
+            "-DSTORE=${LUFSMAXX_STORE_URL}"
+            -P "${PROJECT_SOURCE_DIR}/cmake/CheckStoreUrl.cmake")
 endif()

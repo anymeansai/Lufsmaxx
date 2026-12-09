@@ -5,7 +5,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
-/** Ember: the AnyMeans hardware look, shared by every AnyMeans plug-in.
+/** Ember: the AnyMeans Audio hardware look, shared by every AnyMeans Audio plug-in.
 
     A near-black anodised chassis, dark knobs with a machined metal collar, LED-segment value
     rings and glass screens. Colour appears only as light: the heat ramp (plum, magenta, coral,
@@ -220,7 +220,7 @@ void lcd (juce::Graphics&, juce::Rectangle<float> bounds, float radius = 6.0f);
 //==============================================================================
 // Icons, stroked in the current colour on a 24-unit grid scaled to `area`.
 
-enum class Icon { previous, next, down, save, about, power, reset, expand, collapse, close };
+enum class Icon { previous, next, down, save, settings, power, reset, expand, collapse, close, download };
 
 void icon (juce::Graphics&, Icon, juce::Rectangle<float> area, float strokeWidth = 1.8f);
 

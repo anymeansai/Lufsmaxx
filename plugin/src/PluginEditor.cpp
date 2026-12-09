@@ -239,7 +239,7 @@ struct LufsMaxxEditor::Content final : public juce::Component,
         saveKey.setTooltip (tooltip (key::presetSave));
         presetDisplay.setTooltip (tooltip (key::presetMenu));
         viewKey.setTooltip (tooltip (isCompact ? key::viewExpand : key::viewCompact));
-        aboutKey.setTooltip ("About\nProduct, version and licence.");
+        aboutKey.setTooltip ("About and settings\nProduct, version, licence and the update check.");
 
         const std::pair<juce::SettableTooltipClient*, const char*> controls[] = {
             { &gain, params::id::gain }, { &output, params::id::output }, { &link, params::id::link },
@@ -793,10 +793,17 @@ struct LufsMaxxEditor::Content final : public juce::Component,
 
         if (shouldShow)
         {
-            about.toFront (true);
+            // Not toFront (true): that would move the focus from the panel's Close key (given when
+            // the panel shows) to the panel itself, and Tab would then walk the header behind it.
+            // From Close, Tab stays inside the panel (a keyboard focus container).
+            about.toFront (false);
+            about.focusClose();
 
             if (overlay != nullptr)
                 overlay->toFront (false);
+
+            if (onAboutShown != nullptr)
+                onAboutShown();   // the update hook reads the switch from the user settings file again
         }
         else
         {
@@ -862,6 +869,7 @@ struct LufsMaxxEditor::Content final : public juce::Component,
     const float keyTracking = isCompact ? 0.08f : 0.14f;   // compact: tighter, so a lamp fits beside the name
     const ToggleKind lampKey = isCompact ? ToggleKind::keyCompact : ToggleKind::key;
     std::function<void (View)> onViewKey;
+    std::function<void()> onAboutShown;   // set by the editor
 
     juce::Font wordmarkLight, wordmarkBold, companyFont, titleFont, tagFont, numberFont;
     juce::Image chassisImage;
@@ -874,7 +882,7 @@ struct LufsMaxxEditor::Content final : public juce::Component,
     ui::IconKey saveKey { ember::Icon::save, "Save preset" };
     ui::ParamToggle delta { state, params::id::delta, lampKey, {}, keyText, keyTracking };
     ui::IconKey viewKey { isCompact ? ember::Icon::expand : ember::Icon::collapse, isCompact ? "Full view" : "Compact view" };
-    ui::IconKey aboutKey { ember::Icon::about, "About" };
+    ui::IconKey aboutKey { ember::Icon::settings, "About and settings" };   // a gear: where users look for settings
     ui::ParamToggle bypass { state, params::id::bypass, ToggleKind::bypass, {}, keyText, keyTracking };
     update::NoticeBar updateBar { isCompact };         // in ANYMEANS's place while a newer version is out
     std::optional<update::Notice> notice;
@@ -969,8 +977,15 @@ LufsMaxxEditor::LufsMaxxEditor (LufsMaxxProcessor& p)
     // While not activated, the key-entry screen covers everything (it wins over the demo overlay).
     licenceHook = activation::EditorHook::create (owner.licence.get(), *this);
 
-    // The update notice, a few seconds after opening, at most one request a day (update/UpdateUI.h).
+    // The update notice, a few seconds after opening, at most one request a day (update/UpdateUI.h),
+    // and the "Check for updates" switch in the About and settings panel.
     updateHook = update::EditorHook::create (*this, owner);
+
+    // "--demo-licence": a stand-in licence section in the About and settings panel, for
+    // screenshots of a build without activation.
+    if (demo != nullptr && ! content->about.hasExtra())
+        if (auto sample = ui::DemoFeeder::createSampleLicenceIfRequested())
+            setAboutExtra (std::move (sample));
 
     lastTick = juce::Time::getMillisecondCounterHiRes();
     startTimerHz (meterRateHz);
@@ -1091,6 +1106,24 @@ std::unique_ptr<LufsMaxxEditor::Content> LufsMaxxEditor::makeContent (View view)
     };
 
     c->setUpdateNotice (updateNotice);
+
+    // The "Check for updates" switch in the About and settings panel (shown only while the update
+    // hook sets it), and the panel opening.
+    c->about.onUpdateSwitch = [this] (bool on)
+    {
+        updateSwitch = on;
+
+        if (onUpdateSwitch != nullptr)
+            onUpdateSwitch (on);
+    };
+
+    c->onAboutShown = [this]
+    {
+        if (onAboutOpened != nullptr)
+            onAboutOpened();
+    };
+
+    c->about.setUpdateSwitch (updateSwitch);
     return c;
 }
 
@@ -1232,6 +1265,9 @@ void LufsMaxxEditor::setOverlay (std::unique_ptr<juce::Component> overlay)
 
     if (content->overlay == nullptr)
         followProcessor (false);   // back to the chosen view, at once
+
+    if (onOverlayChanged != nullptr)
+        onOverlayChanged (content->overlay != nullptr);   // last: the handler may start an update check
 }
 
 juce::Component* LufsMaxxEditor::getOverlay() const noexcept
@@ -1248,6 +1284,12 @@ void LufsMaxxEditor::setUpdateNotice (std::optional<update::Notice> notice)
 {
     updateNotice = std::move (notice);
     content->setUpdateNotice (updateNotice);
+}
+
+void LufsMaxxEditor::setUpdateSwitch (std::optional<bool> on)
+{
+    updateSwitch = on;
+    content->about.setUpdateSwitch (updateSwitch);
 }
 
 void LufsMaxxEditor::paint (juce::Graphics& g)

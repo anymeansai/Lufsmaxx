@@ -18,11 +18,36 @@ endif()
 option(LUFSMAXX_BUILD_PLUGIN "Build the JUCE plug-in targets" ON)
 option(LUFSMAXX_BUILD_TESTS  "Build the DSP test-suite and tools" ON)
 set(LUFSMAXX_JUCE_PATH "" CACHE PATH "Use a local JUCE checkout instead of downloading it")
-set(LUFSMAXX_PRODUCT_ID "prod_VjZgSzuV1MR3rN" CACHE STRING "AnyMeans Store product ID that LufsMaxx licences are issued for")
+set(LUFSMAXX_PRODUCT_ID "prod_VjZgSzuV1MR3rN" CACHE STRING "AnyMeans Audio store product ID that LufsMaxx licences are issued for")
 option(LUFSMAXX_ACTIVATION "Compile the licence activation into the plug-in (release builds: ON)" ON)
-option(LUFSMAXX_UPDATE_CHECK "Ask the AnyMeans store once a day whether a newer version is out (release builds: ON)" ON)
-set(LUFSMAXX_UPDATE_URL "https://anymeans-store.selfiat-marketing.workers.dev" CACHE STRING
-    "Store the update check asks (<url>/api/version?product=<id>). http:// works only for 127.0.0.1 or localhost (a local test server)")
+option(LUFSMAXX_UPDATE_CHECK "Ask the AnyMeans Audio store once a day whether a newer version is out (release builds: ON)" ON)
+
+# The one store address, for licences (activation) and the update check alike.
+set(LUFSMAXX_STORE_URL_DOC
+    "AnyMeans Audio store for licences and the update check (no path). http:// works only for 127.0.0.1 or localhost (a local test server)")
+
+# LUFSMAXX_UPDATE_URL was renamed. A local test server in an old cache is kept, unless
+# LUFSMAXX_STORE_URL is already set (an explicit -D, or the cache): that choice wins. Any other old
+# value is dropped, so an old build folder never keeps the old store address.
+if(DEFINED CACHE{LUFSMAXX_UPDATE_URL})
+    if(DEFINED CACHE{LUFSMAXX_STORE_URL})
+        message(STATUS "LUFSMAXX_UPDATE_URL is now LUFSMAXX_STORE_URL: dropped the old value, LUFSMAXX_STORE_URL is set")
+    elseif(LUFSMAXX_UPDATE_URL MATCHES "^http://(127\\.0\\.0\\.1|localhost)(:[0-9]+)?/?$")
+        set(LUFSMAXX_STORE_URL "${LUFSMAXX_UPDATE_URL}" CACHE STRING "${LUFSMAXX_STORE_URL_DOC}")
+        message(STATUS "LUFSMAXX_UPDATE_URL is now LUFSMAXX_STORE_URL: kept the local test server")
+    else()
+        message(STATUS "LUFSMAXX_UPDATE_URL is now LUFSMAXX_STORE_URL: dropped the old store address")
+    endif()
+    unset(LUFSMAXX_UPDATE_URL CACHE)
+endif()
+
+set(LUFSMAXX_STORE_URL "https://store.anymeansaudio.com" CACHE STRING "${LUFSMAXX_STORE_URL_DOC}")
+
+# Licences use this address too, so the check holds whether or not the update check is built.
+if(NOT LUFSMAXX_STORE_URL MATCHES "^https://[^/?#]+/?$"
+   AND NOT LUFSMAXX_STORE_URL MATCHES "^http://(127\\.0\\.0\\.1|localhost)(:[0-9]+)?/?$")
+    message(FATAL_ERROR "LUFSMAXX_STORE_URL must be https://<host> or http://127.0.0.1 / localhost (a local test server)")
+endif()
 
 add_subdirectory(third_party)
 add_subdirectory(dsp)

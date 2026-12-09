@@ -561,10 +561,13 @@ Same materials as the editor, so activation looks like part of the product.
   the product, text `#07140f` SG SemiBold 9 caps); engraved rule; help line "One key activates one
   computer. Help: support@anymeansaudio.com". Status/error lines (from `LicenceManager`, verbatim)
   sit above the keys with an `alert` LED for errors, a `jade` LED for success; the keys stay.
-- **About**: the same card: wordmark, "Mastering limiter", version, "AnyMeans Audio"; engraved
-  rule; LICENCE caption with LED + "Activated on this computer", masked key, Deactivate key;
-  footer "Set in Space Grotesk and DM Mono, under the SIL Open Font License 1.1". Close key top
-  right; Escape or a click outside closes it.
+- **About and settings** (the "i" key in the header): the same card: wordmark, "Mastering
+  limiter", version, "AnyMeans Audio"; engraved rule; SETTINGS caption with the **Check for
+  updates** switch (default on; kept in the user settings file; the row is left out when the
+  build has no update check or `LUFSMAXX_NO_UPDATE_CHECK=1` is set); LICENCE caption with LED +
+  "Activated on this computer", masked key, Deactivate key; footer "Set in Space Grotesk and DM
+  Mono, under the SIL Open Font License 1.1". Close key top right; Escape or a click outside
+  closes it. Exact positions: `docs/EMBER.md`.
 - **Preset dialogs** (Save As, Rename, Delete): the same card style, 320 wide.
 
 ---
